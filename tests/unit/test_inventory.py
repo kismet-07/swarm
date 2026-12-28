@@ -235,48 +235,64 @@ def test_invalid_openapi_path_templates_are_skipped() -> None:
     assert inventory.skipped_candidates == 1
 
 
-def test_merges_parameter_metadata_without_duplicate_names() -> None:
-    html = DiscoveryResult(
-        "https://app.example.test/",
-        (
-            EndpointCandidate(
-                "https://app.example.test/users?id=1",
-                "GET",
-                "link",
-                (ParameterCandidate("id", "query", "url"),),
-            ),
-        ),
-        (),
-    )
-    operation = OpenAPIOperationCandidate(
+def test_merges_parameter_metadata_for_same_openapi_operation() -> None:
+    first_operation = OpenAPIOperationCandidate(
         path="/users",
         method="get",
         operation_id="listUsers",
-        parameters=(OpenAPIParameter("id", "query", False, "integer"),),
+        parameters=(OpenAPIParameter("id", "query", False, None),),
         request_content_types=(),
         servers=("https://app.example.test",),
         security_requirements=(),
     )
-    document = OpenAPIResult(
-        "https://app.example.test/openapi.json",
+    richer_operation = OpenAPIOperationCandidate(
+        path="/users",
+        method="GET",
+        operation_id="listUsersV2",
+        parameters=(OpenAPIParameter("id", "query", True, "integer"),),
+        request_content_types=("application/json",),
+        servers=("https://app.example.test/v2",),
+        security_requirements=(),
+    )
+    first_document = OpenAPIResult(
+        "https://app.example.test/openapi-a.json",
         "3.1.0",
         "API",
         "1",
         (),
         (),
         (),
-        (operation,),
+        (first_operation,),
+    )
+    second_document = OpenAPIResult(
+        "https://app.example.test/openapi-b.json",
+        "3.1.0",
+        "API",
+        "2",
+        (),
+        (),
+        (),
+        (richer_operation,),
     )
 
     inventory = build_discovery_inventory(
-        html_results=(html,),
-        openapi_results=(document,),
+        openapi_results=(first_document, second_document),
     )
 
-    assert len(inventory.endpoints) == 2
-    assert inventory.endpoints[0].parameters[0].name == "id"
-    assert inventory.endpoints[0].parameters[0].input_type == "url"
-    assert inventory.endpoints[1].parameters[0].schema_type == "integer"
+    assert len(inventory.endpoints) == 1
+    endpoint = inventory.endpoints[0]
+    assert endpoint.operation_ids == ("listUsers", "listUsersV2")
+    assert endpoint.parameters == (
+        endpoint.parameters[0],
+    )
+    assert endpoint.parameters[0].name == "id"
+    assert endpoint.parameters[0].required is True
+    assert endpoint.parameters[0].schema_type == "integer"
+    assert endpoint.request_content_types == ("application/json",)
+    assert endpoint.servers == (
+        "https://app.example.test",
+        "https://app.example.test/v2",
+    )
 
 
 def test_empty_inputs_produce_empty_inventory() -> None:
@@ -284,3 +300,39 @@ def test_empty_inputs_produce_empty_inventory() -> None:
 
     assert inventory.endpoints == ()
     assert inventory.skipped_candidates == 0
+
+
+
+def test_enforces_aggregate_endpoint_limit() -> None:
+    candidates = tuple(
+        EndpointCandidate(f"https://app.example.test/item/{index}", "GET", "javascript")
+        for index in range(20_001)
+    )
+
+    inventory = build_discovery_inventory(javascript_endpoints=candidates)
+
+    assert len(inventory.endpoints) == 20_000
+    assert inventory.skipped_candidates == 1
+
+
+def test_ignores_invalid_parameter_metadata_without_retaining_control_characters() -> None:
+    html = DiscoveryResult(
+        "https://app.example.test/",
+        (
+            EndpointCandidate(
+                "https://app.example.test/search",
+                "GET",
+                "link",
+                (
+                    ParameterCandidate("valid", "query", "url"),
+                    ParameterCandidate("bad\\nname", "query", "url"),
+                    ParameterCandidate("wrong-location", "unknown", "text"),
+                ),
+            ),
+        ),
+        (),
+    )
+
+    inventory = build_discovery_inventory(html_results=(html,))
+
+    assert [item.name for item in inventory.endpoints[0].parameters] == ["valid"]
