@@ -55,6 +55,7 @@ def _inventory(
         security_alternatives=(
             (("apiKey", ()),),
             (("oauth", ("read", "write")),),
+            (),
         ),
     )
     return DiscoveryInventory((endpoint,), skipped_candidates=0)
@@ -88,7 +89,7 @@ def test_persists_inventory_and_preserves_metadata_without_values(tmp_path) -> N
             assert ("response_status", "200") in metadata
             assert ("request_header_name", "Authorization") in metadata
             assert all("must-not-persist" not in value for _kind, value in metadata)
-            assert session.scalar(select(func.count()).select_from(DiscoverySecurityAlternative)) == 2
+            assert session.scalar(select(func.count()).select_from(DiscoverySecurityAlternative)) == 3
             assert session.scalar(select(func.count()).select_from(DiscoverySecurityScheme)) == 2
             assert session.scalar(select(func.count()).select_from(DiscoverySecurityScope)) == 2
     finally:
@@ -223,5 +224,61 @@ def test_deleting_target_cascades_all_discovery_records(tmp_path) -> None:
                 DiscoverySecurityScope,
             ):
                 assert session.scalar(select(func.count()).select_from(model)) == 0
+    finally:
+        database.close()
+
+
+def test_reimport_enriches_existing_parameter_schema_metadata(tmp_path) -> None:
+    database, target_id = _setup_target(tmp_path)
+    try:
+        first = _inventory(parameters=(InventoryParameter("id", "query"),))
+        second = _inventory(
+            parameters=(
+                InventoryParameter(
+                    "id", "query", input_type="url", required=True, schema_type="integer"
+                ),
+            )
+        )
+        with database.sessions.begin() as session:
+            persist_discovery_inventory(session, target_id=target_id, inventory=first)
+            persist_discovery_inventory(session, target_id=target_id, inventory=second)
+
+        with database.sessions() as session:
+            parameter = session.scalar(select(DiscoveredParameter))
+            assert parameter is not None
+            assert parameter.input_type == "url"
+            assert parameter.required is True
+            assert parameter.schema_type == "integer"
+    finally:
+        database.close()
+
+
+def test_server_userinfo_is_rejected_before_persistence(tmp_path) -> None:
+    database, target_id = _setup_target(tmp_path)
+    try:
+        endpoint = InventoryEndpoint(
+            method="GET",
+            url="https://app.example.test/",
+            url_kind="absolute",
+            sources=("openapi",),
+            parameters=(),
+            request_content_types=(),
+            servers=("https://user:password@api.example.test/",),
+            operation_ids=(),
+            request_header_names=(),
+            cookie_names=(),
+            response_statuses=(),
+            security_alternatives=(),
+        )
+        with database.sessions.begin() as session:
+            with pytest.raises(ValueError, match="Server metadata must not contain user information"):
+                persist_discovery_inventory(
+                    session,
+                    target_id=target_id,
+                    inventory=DiscoveryInventory((endpoint,), skipped_candidates=0),
+                )
+
+        with database.sessions() as session:
+            assert session.scalar(select(func.count()).select_from(DiscoveredEndpoint)) == 0
     finally:
         database.close()
