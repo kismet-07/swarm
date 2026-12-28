@@ -31,7 +31,7 @@ def test_main_window_initialization(qt_app: QApplication, tmp_path) -> None:
     database = Database(settings)
     window = MainWindow(settings=settings, database=database)
     try:
-        assert window.windowTitle() == "Security Workflow and Assessment Research Management v0.1.0"
+        assert window.windowTitle() == "Security Workflow and Assessment Research Management"
         assert window.minimumWidth() == 1040
         assert window.minimumHeight() == 680
         assert window.centralWidget() is not None
