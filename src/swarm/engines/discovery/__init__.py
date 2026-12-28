@@ -13,6 +13,7 @@ from html.parser import HTMLParser
 import heapq
 import ipaddress
 import re
+import xml.etree.ElementTree as ET
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 
@@ -24,6 +25,12 @@ _MAX_FORM_PARAMETERS = 1000
 _MAX_QUERY_PARAMETERS = 256
 _MAX_JAVASCRIPT_CHARS = 2 * 1024 * 1024
 _MAX_JAVASCRIPT_ENDPOINTS = 2000
+
+_MAX_ROBOTS_CHARS = 512 * 1024
+_MAX_ROBOTS_RULES = 10_000
+_MAX_SITEMAP_CHARS = 5 * 1024 * 1024
+_MAX_SITEMAP_LOCATIONS = 5_000
+_MAX_ROBOTS_LINE_CHARS = 8192
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,3 +318,191 @@ def parse_javascript_endpoints(
             return tuple(candidates)
 
     return tuple(candidates)
+
+
+@dataclass(frozen=True, slots=True)
+class RobotsRule:
+    """One Allow/Disallow rule associated with a robots.txt user-agent group."""
+
+    user_agents: tuple[str, ...]
+    directive: str
+    path_pattern: str
+
+
+@dataclass(frozen=True, slots=True)
+class RobotsGroup:
+    """Rules declared for one or more consecutive user-agent records."""
+
+    user_agents: tuple[str, ...]
+    rules: tuple[RobotsRule, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RobotsResult:
+    """Passive robots.txt metadata; rules do not grant scan authorization."""
+
+    robots_url: str
+    sitemaps: tuple[str, ...]
+    groups: tuple[RobotsGroup, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SitemapResult:
+    """Locations extracted from a sitemap URL set or sitemap index."""
+
+    sitemap_url: str
+    sitemap_type: str
+    locations: tuple[str, ...]
+
+
+def parse_robots_txt(source: str, robots_url: str) -> RobotsResult:
+    """Parse caller-supplied robots.txt text without fetching or crawling.
+
+    Sitemap declarations must be absolute HTTP(S) URLs. Allow/Disallow values
+    are retained as path patterns and are not interpreted as authorization.
+    """
+    if not isinstance(source, str):
+        raise TypeError("source must be a string")
+    if not isinstance(robots_url, str):
+        raise TypeError("robots_url must be a string")
+    if len(source) > _MAX_ROBOTS_CHARS:
+        raise ValueError(
+            f"source exceeds the {_MAX_ROBOTS_CHARS}-character parsing limit"
+        )
+
+    normalized_robots_url = _normalize_http_url(robots_url)
+    if normalized_robots_url is None:
+        raise ValueError("robots_url must be a valid absolute HTTP(S) URL")
+
+    sitemap_urls: list[str] = []
+    seen_sitemaps: set[str] = set()
+    groups: list[RobotsGroup] = []
+    agents: list[str] = []
+    rules: list[RobotsRule] = []
+    total_rules = 0
+
+    def finish_group() -> None:
+        nonlocal agents, rules
+        if agents:
+            immutable_agents = tuple(dict.fromkeys(agents))
+            if rules:
+                groups.append(RobotsGroup(immutable_agents, tuple(rules)))
+        agents = []
+        rules = []
+
+    for raw_line in source.splitlines():
+        if len(raw_line) > _MAX_ROBOTS_LINE_CHARS:
+            continue
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            if rules:
+                finish_group()
+            continue
+        if ":" not in line:
+            continue
+
+        field, value = (part.strip() for part in line.split(":", 1))
+        directive = field.casefold()
+        if directive == "sitemap":
+            normalized = _normalize_http_url(value)
+            if normalized is not None and normalized not in seen_sitemaps:
+                seen_sitemaps.add(normalized)
+                sitemap_urls.append(normalized)
+            continue
+
+        if directive == "user-agent":
+            if not value:
+                continue
+            if rules:
+                finish_group()
+            if len(agents) < 100:
+                normalized_agent = value[:256].casefold()
+                if normalized_agent not in agents:
+                    agents.append(normalized_agent)
+            continue
+
+        if directive in {"allow", "disallow"} and agents and value:
+            if not value.startswith(("/", "*")):
+                continue
+            if total_rules >= _MAX_ROBOTS_RULES:
+                continue
+            rule = RobotsRule(tuple(dict.fromkeys(agents)), directive, value)
+            rules.append(rule)
+            total_rules += 1
+
+    finish_group()
+    return RobotsResult(
+        normalized_robots_url,
+        tuple(sitemap_urls),
+        tuple(groups),
+    )
+
+
+def _xml_local_name(tag: str) -> str:
+    """Return an XML element's local name, ignoring an optional namespace."""
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def parse_sitemap_xml(source: str, sitemap_url: str) -> SitemapResult:
+    """Parse supplied sitemap XML without fetching referenced locations.
+
+    Supports the standard urlset and sitemapindex root elements.
+    DTD/entity declarations are rejected. Only absolute HTTP(S) loc values
+    are retained; malformed or unsupported location values are skipped.
+    """
+    if not isinstance(source, str):
+        raise TypeError("source must be a string")
+    if not isinstance(sitemap_url, str):
+        raise TypeError("sitemap_url must be a string")
+    if len(source) > _MAX_SITEMAP_CHARS:
+        raise ValueError(
+            f"source exceeds the {_MAX_SITEMAP_CHARS}-character parsing limit"
+        )
+
+    normalized_sitemap_url = _normalize_http_url(sitemap_url)
+    if normalized_sitemap_url is None:
+        raise ValueError("sitemap_url must be a valid absolute HTTP(S) URL")
+
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", source, flags=re.IGNORECASE):
+        raise ValueError("DTD and entity declarations are not permitted")
+
+    try:
+        root = ET.fromstring(source)
+    except ET.ParseError as exc:
+        raise ValueError("source is not well-formed sitemap XML") from exc
+
+    root_name = _xml_local_name(root.tag).casefold()
+    if root_name == "urlset":
+        entry_name = "url"
+        sitemap_type = "urlset"
+    elif root_name == "sitemapindex":
+        entry_name = "sitemap"
+        sitemap_type = "sitemapindex"
+    else:
+        raise ValueError("XML root must be urlset or sitemapindex")
+
+    locations: list[str] = []
+    seen_locations: set[str] = set()
+    for entry in root:
+        if _xml_local_name(entry.tag).casefold() != entry_name:
+            continue
+        raw_location: str | None = None
+        for child in entry:
+            if _xml_local_name(child.tag).casefold() == "loc":
+                raw_location = child.text
+                break
+        if not raw_location:
+            continue
+        normalized = _normalize_http_url(raw_location.strip())
+        if normalized is None or normalized in seen_locations:
+            continue
+        seen_locations.add(normalized)
+        locations.append(normalized)
+        if len(locations) >= _MAX_SITEMAP_LOCATIONS:
+            break
+
+    return SitemapResult(
+        normalized_sitemap_url,
+        sitemap_type,
+        tuple(locations),
+    )
