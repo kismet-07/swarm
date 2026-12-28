@@ -22,6 +22,12 @@ def scanner_process_entry(
         settings = Settings(**settings_data)
         target = ScannerTarget.from_url(target_url)
 
+        def report_request_started(url: str) -> None:
+            event_queue.put({
+                "type": "request_started",
+                "url": url[:2048],
+            })
+
         def report_progress(done: int, maximum: int, url: str, status: int) -> None:
             event_queue.put({
                 "type": "progress",
@@ -32,7 +38,11 @@ def scanner_process_entry(
             })
 
         result = run_website_scan(
-            settings, target, max_pages=max_pages, progress_callback=report_progress
+            settings,
+            target,
+            max_pages=max_pages,
+            progress_callback=report_progress,
+            request_callback=report_request_started,
         )
         event_queue.put({
             "type": "completed",
