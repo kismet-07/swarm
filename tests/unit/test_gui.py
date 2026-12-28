@@ -2,6 +2,8 @@
 
 import pytest
 import multiprocessing
+
+from sqlalchemy import func, select
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from swarm.config import Settings
@@ -9,6 +11,7 @@ from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow
 from swarm.storage.database import Database
 from swarm.security.scanner_scope import ScannerTarget
 from swarm.storage.models import (
+    Base,
     AuthorizationGrant,
     DiscoveredEndpoint,
     DiscoveryEndpointSource,
@@ -262,9 +265,10 @@ def test_clear_dashboard_deletes_all_assessment_data_and_keeps_schema(window, mo
         session.flush()
         session.add(DiscoveryEndpointSource(endpoint_id=endpoint.id, source="har"))
 
-    revision_before = window.database.engine.connect().exec_driver_sql(
-        "SELECT version_num FROM alembic_version"
-    ).scalar_one()
+    with window.database.engine.connect() as connection:
+        revision_before = connection.exec_driver_sql(
+            "SELECT version_num FROM alembic_version"
+        ).scalar_one()
     monkeypatch.setattr(
         QMessageBox,
         "question",
