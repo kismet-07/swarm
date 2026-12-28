@@ -142,6 +142,13 @@ def persist_dvwa_sqli_result(
         evidence_items: list[dict[str, object]] = []
         for expected_name, item in zip(expected_names, result.observations, strict=True):
             response = item.response
+            expected_payloads = {
+                "baseline": DVWA_BOOLEAN_BASELINE,
+                "boolean_true": DVWA_BOOLEAN_TRUE,
+                "boolean_false": DVWA_BOOLEAN_FALSE,
+            }
+            if item.payload != expected_payloads[expected_name]:
+                raise ValueError("Assessment payload does not match the approved test case.")
             if (
                 response.requested_url != expected_urls[expected_name]
                 or response.status_code != 200
@@ -168,6 +175,11 @@ def persist_dvwa_sqli_result(
             evidence_items.append(
                 {
                     "test": item.test_name,
+                    "payload": item.payload,
+                    "method": "GET",
+                    "endpoint": scope.endpoint_path,
+                    "parameter": "id",
+                    "parameter_location": "query",
                     "observation_id": observation.id,
                     "status_code": response.status_code,
                     "duration_ms": response.duration_ms,
@@ -228,6 +240,12 @@ def result_from_worker_payload(payload: dict[str, object]) -> DvwaSqliResult:
         response_bytes = raw.get("response_bytes")
         body_sha256 = raw.get("body_sha256")
         result_rows = raw.get("result_rows")
+        expected_payloads = {
+            "baseline": DVWA_BOOLEAN_BASELINE,
+            "boolean_true": DVWA_BOOLEAN_TRUE,
+            "boolean_false": DVWA_BOOLEAN_FALSE,
+        }
+        test_payload = raw.get("payload")
         if (
             not isinstance(requested_url, str)
             or requested_url != expected_urls[expected_name]
@@ -240,6 +258,7 @@ def result_from_worker_payload(payload: dict[str, object]) -> DvwaSqliResult:
             or not isinstance(body_sha256, str)
             or len(body_sha256) != 64
             or any(char not in "0123456789abcdef" for char in body_sha256)
+            or test_payload != expected_payloads[expected_name]
             or type(result_rows) is not int
             or not 0 <= result_rows <= 100_000
         ):
@@ -257,6 +276,7 @@ def result_from_worker_payload(payload: dict[str, object]) -> DvwaSqliResult:
                 test_name=expected_name,
                 response=response,
                 result_rows=result_rows,
+                payload=str(test_payload),
             )
         )
 
