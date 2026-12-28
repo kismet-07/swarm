@@ -166,12 +166,6 @@ def _load_document(source: str, document_format: str) -> dict[str, Any]:
         except (json.JSONDecodeError, RecursionError) as exc:
             if document_format == "json":
                 raise ValueError("source is not valid bounded JSON") from exc
-        except ValueError:
-            if document_format == "json":
-                raise
-            # Duplicate keys and explicit bounds failures must not be retried as YAML.
-            if "duplicate JSON" in str(__import__("sys").exc_info()[1]) or "limit" in str(__import__("sys").exc_info()[1]) or "nesting" in str(__import__("sys").exc_info()[1]):
-                raise
 
     loader = _BoundedSafeLoader(source)
     try:
@@ -280,7 +274,7 @@ def _parse_security_schemes(value: Any) -> tuple[OpenAPISecurityScheme, ...]:
             raise ValueError(f"security scheme {name} has an unsupported type")
         location = _text(scheme.get("in"), f"security scheme {name} location", maximum=16)
         parameter_name = _text(scheme.get("name"), f"security scheme {name} parameter name", maximum=256)
-        if scheme_type == "apiKey" and (location not in _PARAMETER_LOCATIONS - {"path", "query"} | {"header", "cookie"} or not parameter_name):
+        if scheme_type == "apiKey" and (location not in {"query", "header", "cookie"} or not parameter_name):
             raise ValueError(f"apiKey security scheme {name} requires a name and header/query/cookie location")
         flows_value = scheme.get("flows")
         flows: tuple[str, ...] = ()
