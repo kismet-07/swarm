@@ -134,6 +134,10 @@ class _BoundedSafeLoader(yaml.SafeLoader):
         return result
 
 
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-standard JSON constant is not permitted: {value}")
+
+
 def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -165,7 +169,11 @@ def _load_document(source: str, document_format: str) -> dict[str, Any]:
 
     if document_format in {"auto", "json"}:
         try:
-            parsed = json.loads(source, object_pairs_hook=_reject_duplicate_json_keys)
+            parsed = json.loads(
+                source,
+                object_pairs_hook=_reject_duplicate_json_keys,
+                parse_constant=_reject_json_constant,
+            )
             _check_tree_bounds(parsed)
             if not isinstance(parsed, dict):
                 raise ValueError("OpenAPI document root must be an object")
