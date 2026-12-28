@@ -136,3 +136,16 @@ def test_rejects_invalid_document_urls(document_url: str) -> None:
 def test_rejects_oversized_html_input() -> None:
     with pytest.raises(ValueError, match="parsing limit"):
         parse_html_document("x" * (2 * 1024 * 1024 + 1), "https://app.example.test/")
+
+
+
+def test_finalizes_form_when_document_ends_without_closing_tag() -> None:
+    result = parse_html_document(
+        '<form action="/submit" method="post"><input name="payload">',
+        "https://app.example.test/",
+    )
+
+    assert len(result.forms) == 1
+    assert result.forms[0].url == "https://app.example.test/submit"
+    assert result.forms[0].method == "POST"
+    assert [parameter.name for parameter in result.forms[0].parameters] == ["payload"]
