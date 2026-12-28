@@ -9,6 +9,13 @@ from swarm.config import Settings
 from swarm.security.local_lab import LocalLabHttpClient, LocalLabResponse, LocalLabScope
 
 
+# Canonical test values are module-level so Core validation does not depend on
+# a detector class that tests or adapters may replace.
+DVWA_BOOLEAN_BASELINE = "1"
+DVWA_BOOLEAN_TRUE = "1' AND '1'='1"
+DVWA_BOOLEAN_FALSE = "1' AND '1'='2"
+
+
 @dataclass(frozen=True)
 class DvwaTestObservation:
     test_name: str
@@ -27,9 +34,9 @@ class DvwaSqliResult:
 class DvwaBooleanSqliDetector:
     """Run three fixed, non-destructive boolean checks against DVWA's SQLi page."""
 
-    BASELINE = "1"
-    TRUE_CONDITION = "1' AND '1'='1"
-    FALSE_CONDITION = "1' AND '1'='2"
+    BASELINE = DVWA_BOOLEAN_BASELINE
+    TRUE_CONDITION = DVWA_BOOLEAN_TRUE
+    FALSE_CONDITION = DVWA_BOOLEAN_FALSE
 
     def __init__(self, settings: Settings) -> None:
         self._client = LocalLabHttpClient(settings)
