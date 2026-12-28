@@ -42,7 +42,7 @@ Architecture rules:
 | HTTP | Initial pinned-socket HTTP/1.1 probe; HTTPX remains a planned engine dependency |
 | Validation | Pydantic |
 | ORM | SQLAlchemy 2.1 |
-| Migrations | Alembic (dependency installed; migration environment still pending) |
+| Migrations | Alembic migrations |
 | Local database | SQLite |
 | Tests | Pytest |
 | Initial development OS | Kali Linux |
@@ -116,7 +116,7 @@ Optional local configuration:
 
 The MVP excludes destructive testing, unrestricted data extraction, arbitrary OS command execution, stealth/evasion, and automatic exploitation.
 
-Further work must address credential isolation, browser traffic enforcement, IPC authentication/schema limits, OS-level worker restrictions, evidence redaction, and proper migration handling before broader scanning is enabled.
+Further work must address credential isolation, browser traffic enforcement, IPC authentication/schema limits, OS-level worker restrictions, evidence redaction, and migration upgrade/downgrade regression coverage before broader scanning is enabled.
 
 SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP uses application-layer boundaries. A future multi-user PostgreSQL service would require RLS, least-privilege roles, and carefully constrained SECURITY DEFINER functions where justified.
 
