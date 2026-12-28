@@ -68,7 +68,7 @@ class DvwaBooleanSqliDetector:
                 "while the false-condition request returned no rows. This is consistent with "
                 "boolean-based SQL injection in the DVWA SQLi id parameter."
             )
-            confidence = 0.98
+            confidence = 0.95
         else:
             summary = (
                 "The three controlled responses did not satisfy the expected boolean-differential "
