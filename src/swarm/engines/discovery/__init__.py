@@ -148,12 +148,16 @@ class _DocumentParser(HTMLParser):
             if len(self._form.parameters) < _MAX_FORM_PARAMETERS:
                 self._form.parameters.append(ParameterCandidate(name, location, input_type))
 
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "form" and self._form is not None:
+    def _finish_form(self) -> None:
+        if self._form is not None:
             self.raw_forms.append(
                 (self._form.action, self._form.method, tuple(self._form.parameters))
             )
             self._form = None
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form":
+            self._finish_form()
 
 
 def parse_html_document(html: str, document_url: str) -> DiscoveryResult:
@@ -179,6 +183,7 @@ def parse_html_document(html: str, document_url: str) -> DiscoveryResult:
     parser = _DocumentParser()
     parser.feed(html)
     parser.close()
+    parser._finish_form()
 
     effective_base = normalized_document_url
     if parser.base_href:
