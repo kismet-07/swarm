@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements. The offline OpenAPI 3.0/3.1 JSON/YAML importer and its regression tests are implemented on the current feature branch and are pending user validation in Kali Linux.
 
 ## Approved architecture
 
@@ -149,11 +149,27 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 - No network requests, crawling, XML external entity resolution, or recursive sitemap fetching are performed.
 - Regression coverage: 34 Discovery tests and 63 project-wide tests passed in Kali Linux; `pip check` reported no broken requirements.
 
+
+
+### Milestone 5: Passive OpenAPI 3.0/3.1 import
+
+**Status: Implemented on the feature branch; pending user validation in Kali Linux.**
+
+- Imports caller-supplied OpenAPI 3.0.x and 3.1.x documents in JSON or YAML format.
+- Parses API title/version, server URL templates, paths, HTTP operations, operation IDs, path/query/header/cookie parameters, request-body media types, security schemes, and security requirements.
+- Supports path-level parameters with operation-level overrides and operation/path/root server precedence.
+- Uses PyYAML 6.0.5 with SafeLoader. YAML aliases, duplicate mapping keys, unsafe Python object tags, multiple YAML documents, excessive nesting, and excessive node counts are rejected.
+- JSON duplicate object keys are rejected. JSON/YAML parsing is bounded to 2 MiB, 100,000 nodes, and 64 levels of nesting.
+- Limits include 5,000 paths, 10,000 operations, 1,000 combined parameters per operation, 32 servers, 100 security schemes, and 100 request media types per operation.
+- Local and remote `$ref` values are not resolved. No external document or server URL is fetched; no code is executed.
+- Server URLs and operation paths are untrusted metadata only. They do not grant authorization or scope. Every future request must pass the central authorization and scope checks.
+- OpenAPI 2.0/Swagger is not supported by this milestone.
+
 ## Not implemented yet
 
 - GUI project/target/authorization management.
 - Background worker process, supervisor, IPC, cancellation, and job queue.
-- Active crawling, OpenAPI import, and HAR import.
+- Active crawling and HAR import.
 - HTTP methods beyond the single GET lab probe.
 - Request/response evidence storage and reporting.
 - SQL injection detection.
