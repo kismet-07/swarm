@@ -15,6 +15,9 @@ from swarm.config import Settings
 from swarm.security.scope import ScopeViolation
 
 
+_ALLOWED_SQLI_VALUES = frozenset({"1", "1' AND '1'='1", "1' AND '1'='2"})
+
+
 @dataclass(frozen=True)
 class LocalLabScope:
     """Only the local DVWA instance on 127.0.0.1:80 is in scope."""
@@ -72,8 +75,8 @@ class LocalLabScope:
         return cls(target_url="http://127.0.0.1:80/dvwa")
 
     def request_url(self, identifier: str) -> str:
-        if not isinstance(identifier, str) or not 1 <= len(identifier) <= 96:
-            raise ValueError("SQLi test value must contain 1 to 96 characters.")
+        if identifier not in _ALLOWED_SQLI_VALUES:
+            raise ValueError("Only the three fixed DVWA boolean-verification values are permitted.")
         if any(ord(char) < 0x20 or ord(char) == 0x7f for char in identifier):
             raise ValueError("SQLi test value contains a control character.")
         query = urlencode((("id", identifier), ("Submit", "Submit")))
