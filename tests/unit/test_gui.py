@@ -77,10 +77,30 @@ def test_main_window_has_dashboard_scanner_and_findings_pages(window):
 def test_scanner_has_general_authorized_target_and_expected_button(window):
     assert window.target_input.text() == ""
     assert window.target_input.isEnabled()
-    assert window.start_button.text() == "Check Vulnerability"
+    assert window.start_button.text() == "SWARM IT"
+    assert window.scan_activity.count() == 0
+    assert window.scan_progress.parentWidget().objectName() == "scanFooter"
     assert not hasattr(window, "authorization_note")
     assert not hasattr(window, "authorization_check")
     assert not hasattr(window, "cookie_input")
+
+
+def test_scanner_activity_lists_started_urls_and_updates_http_status(window):
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    url = "http://127.0.0.1/dvwa/vulnerabilities/sqli/"
+    window._record_scan_request_started(url)
+    assert window.scan_activity.count() == 1
+    assert window.scan_activity.item(0).text() == f"SCANNING  {url}"
+
+    window._record_scan_request_completed(url, 200)
+    assert window.scan_activity.count() == 1
+    assert window.scan_activity.item(0).text() == f"HTTP 200  {url}"
+
+
+def test_scanner_activity_rejects_out_of_scope_urls(window):
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    with pytest.raises(ValueError):
+        window._record_scan_request_started("http://127.0.0.1/admin")
 
 
 def test_dashboard_loads_existing_database_counts(window):
