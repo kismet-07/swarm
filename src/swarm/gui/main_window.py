@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+import json
+import multiprocessing
+import re
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
+
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -34,7 +38,7 @@ from swarm.config import Settings
 from swarm.security.scope import ScopeViolation
 from swarm.security.scanner_scope import ScannerTarget
 from swarm.storage.database import Database
-from swarm.storage.models import Project, SecurityFinding, Target
+from swarm.storage.models import AuthorizationGrant, HttpObservation, Project, SecurityFinding, Target
 
 
 class AssessmentWorkspaceDialog(QDialog):
@@ -92,6 +96,15 @@ class MainWindow(QMainWindow):
         self.settings = settings or Settings.from_environment()
         self.database = database or Database(self.settings)
         self._owns_database = database is None
+        self._scan_process = None
+        self._scan_queue = None
+        self._scan_target: ScannerTarget | None = None
+        self._scan_project_id = None
+        self._scan_target_id = None
+        self._scan_authorization_id = None
+        self._scan_timer = QTimer(self)
+        self._scan_timer.setInterval(100)
+        self._scan_timer.timeout.connect(self._poll_scan_worker)
         self.database.upgrade_schema()
 
         self.setWindowTitle("Security Workflow and Assessment Research Management")
@@ -468,30 +481,231 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def _start_scan(self) -> None:
-        target_url = self.target_input.text().strip()
+        if self._scan_process is not None and self._scan_process.is_alive():
+            return
         try:
-            ScannerTarget.from_url(target_url)
+            target = ScannerTarget.from_url(self.target_input.text().strip())
         except (ScopeViolation, ValueError) as exc:
             QMessageBox.warning(self, "Invalid target", str(exc))
             return
 
-        # Target parsing is path-prefix aware. The scanner orchestrator and
-        # scope-enforced worker are still being implemented.
+        # The Authorized Target field plus explicit start action is the user's
+        # authorization assertion. The internal grant preserves audit linkage.
+        try:
+            with self.database.sessions.begin() as session:
+                project = Project(name="Website assessment")
+                session.add(project)
+                session.flush()
+                target_record = Target(project_id=project.id, base_url=target.target_url)
+                session.add(target_record)
+                session.flush()
+                authorization = AuthorizationGrant(
+                    target_id=target_record.id,
+                    authorization_note="User initiated scan for target entered in Authorized Target field.",
+                    confirmed=True,
+                )
+                session.add(authorization)
+                session.flush()
+                self._scan_project_id = project.id
+                self._scan_target_id = target_record.id
+                self._scan_authorization_id = authorization.id
+        except Exception as exc:
+            QMessageBox.critical(self, "Unable to start scan", f"Could not prepare scan ({type(exc).__name__}).")
+            return
+
+        from swarm.gui.scanner_worker import scanner_process_entry
+        context = multiprocessing.get_context("spawn")
+        self._scan_queue = context.Queue(maxsize=64)
+        self._scan_process = context.Process(
+            target=scanner_process_entry,
+            args=(self._scan_queue, self.settings.model_dump(mode="python"), target.target_url, 25),
+            name="swarm-website-scanner",
+            daemon=True,
+        )
+        self._scan_target = target
+        self.start_button.setEnabled(False)
+        self.target_input.setEnabled(False)
+        self.scan_progress.setRange(0, 25)
+        self.scan_progress.setValue(0)
+        self.scan_progress.setFormat("Scanning: %p%")
+        self.scan_status.setText("Starting isolated scanner worker...")
+        try:
+            self._scan_process.start()
+        except Exception as exc:
+            self._finish_scan_error(type(exc).__name__)
+            return
+        self._scan_timer.start()
+
+    def _poll_scan_worker(self) -> None:
+        if self._scan_queue is None:
+            return
+        received = False
+        while True:
+            try:
+                event = self._scan_queue.get_nowait()
+            except Exception:
+                break
+            received = True
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") == "progress":
+                done, status, url = event.get("done"), event.get("status"), event.get("url")
+                if (
+                    isinstance(done, int) and not isinstance(done, bool) and 0 <= done <= 25
+                    and isinstance(status, int) and 100 <= status <= 599
+                    and isinstance(url, str) and len(url) <= 2048
+                ):
+                    self.scan_progress.setValue(done)
+                    self.scan_status.setText(f"Scanning page {done}/25 · HTTP {status} · {url}")
+            elif event.get("type") == "completed":
+                self._persist_scanner_result(event)
+                return
+            elif event.get("type") == "error":
+                error_type = event.get("error_type")
+                safe_type = error_type if isinstance(error_type, str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}", error_type) else "WorkerError"
+                self._finish_scan_error(safe_type)
+                return
+
+        if self._scan_process is not None and not self._scan_process.is_alive() and not received:
+            self._finish_scan_error("WorkerExitedWithoutResult")
+
+    def _persist_scanner_result(self, payload: dict) -> None:
+        try:
+            target = self._scan_target
+            if target is None or payload.get("target_url") != target.target_url:
+                raise ValueError("Worker target mismatch.")
+            observations = payload.get("observations")
+            findings = payload.get("findings")
+            if not isinstance(observations, list) or len(observations) > 25:
+                raise ValueError("Invalid observation count.")
+            if not isinstance(findings, list) or len(findings) > 200:
+                raise ValueError("Invalid finding count.")
+
+            checked_observations = []
+            for item in observations:
+                if not isinstance(item, dict):
+                    raise ValueError("Invalid observation.")
+                url = item.get("url")
+                self._validate_scanner_url(target, url)
+                status, duration = item.get("status_code"), item.get("duration_ms")
+                size, digest = item.get("response_bytes"), item.get("body_sha256")
+                if (
+                    isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599
+                    or isinstance(duration, bool) or not isinstance(duration, int) or not 0 <= duration <= 120000
+                    or isinstance(size, bool) or not isinstance(size, int) or not 0 <= size <= self.settings.max_response_bytes
+                    or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                ):
+                    raise ValueError("Invalid observation metadata.")
+                checked_observations.append((url, status, duration, size, digest))
+
+            checked_findings = []
+            for item in findings:
+                if not isinstance(item, dict):
+                    raise ValueError("Invalid finding.")
+                endpoint = item.get("endpoint")
+                self._validate_scanner_url(target, endpoint)
+                title, severity = item.get("title"), item.get("severity")
+                confidence, parameter = item.get("confidence"), item.get("parameter")
+                summary = item.get("summary")
+                if (
+                    item.get("vulnerability_type") != "security_misconfiguration"
+                    or not isinstance(title, str) or not 1 <= len(title) <= 200
+                    or severity not in {"info", "low", "medium", "high", "critical"}
+                    or isinstance(confidence, bool) or not isinstance(confidence, int) or not 0 <= confidence <= 100
+                    or not isinstance(parameter, str) or len(parameter) > 128
+                    or not isinstance(summary, str) or not 1 <= len(summary) <= 2000
+                ):
+                    raise ValueError("Invalid finding metadata.")
+                checked_findings.append(item)
+
+            with self.database.sessions.begin() as session:
+                if session.get(Target, self._scan_target_id) is None:
+                    raise ValueError("Target record no longer exists.")
+                if session.get(AuthorizationGrant, self._scan_authorization_id) is None:
+                    raise ValueError("Authorization record no longer exists.")
+                for url, status, duration, size, digest in checked_observations:
+                    session.add(HttpObservation(
+                        target_id=self._scan_target_id,
+                        authorization_id=self._scan_authorization_id,
+                        method="GET", requested_url=url, status_code=status,
+                        duration_ms=duration, response_bytes=size, body_sha256=digest,
+                    ))
+                for item in checked_findings:
+                    session.add(SecurityFinding(
+                        target_id=self._scan_target_id,
+                        authorization_id=self._scan_authorization_id,
+                        vulnerability_type=item["vulnerability_type"],
+                        title=item["title"], severity=item["severity"],
+                        confidence=item["confidence"], endpoint=item["endpoint"],
+                        parameter=item["parameter"], summary=item["summary"],
+                        evidence_json=json.dumps({"method": "GET", "detection": "response_security_header_presence"}),
+                        status="new",
+                    ))
+
+            page_count, finding_count = len(checked_observations), len(checked_findings)
+            skipped = payload.get("skipped_out_of_scope", 0)
+            if isinstance(skipped, bool) or not isinstance(skipped, int) or not 0 <= skipped <= 10000:
+                skipped = 0
+            self.scan_progress.setRange(0, 100)
+            self.scan_progress.setValue(100)
+            self.scan_progress.setFormat("Scan complete")
+            self.scan_status.setText(
+                f"Scan complete. {page_count} pages checked, {finding_count} findings recorded, "
+                f"{skipped} out-of-scope links skipped."
+            )
+            self._refresh_findings()
+            self._refresh_dashboard()
+            self._cleanup_scan_worker()
+        except Exception as exc:
+            self._finish_scan_error(type(exc).__name__)
+
+    @staticmethod
+    def _validate_scanner_url(target: ScannerTarget, url: object) -> None:
+        if not isinstance(url, str) or len(url) > 2048:
+            raise ValueError("Invalid scanner URL.")
+        try:
+            parts = urlsplit(url)
+            port = parts.port if parts.port is not None else (443 if parts.scheme == "https" else 80)
+        except ValueError as exc:
+            raise ValueError("Malformed scanner URL.") from exc
+        if (
+            parts.scheme != target.scheme or parts.hostname is None
+            or parts.hostname.lower() != target.host.lower() or port != target.port
+            or parts.username is not None or parts.password is not None or parts.fragment
+            or not target.allows_path(parts.path or "/")
+        ):
+            raise ValueError("Worker returned a URL outside authorized scope.")
+
+    def _finish_scan_error(self, error_type: str) -> None:
         self.scan_progress.setRange(0, 100)
         self.scan_progress.setValue(0)
-        self.scan_progress.setFormat("Not started")
-        self.scan_status.setText(
-            "Target syntax and exact path-prefix scope validated. The general-purpose scanner engine "
-            "is not connected yet; no network requests were sent."
-        )
-        QMessageBox.information(
-            self,
-            "Scanner engine unavailable",
-            "The general-purpose Scanner engine is not implemented yet. "
-            "SWARM has not sent any requests to this target.",
-        )
+        self.scan_progress.setFormat("Scan failed")
+        self.scan_status.setText(f"Scan failed ({error_type}). No result was persisted.")
+        self._cleanup_scan_worker()
+
+    def _cleanup_scan_worker(self) -> None:
+        self._scan_timer.stop()
+        if self._scan_process is not None:
+            if self._scan_process.is_alive():
+                self._scan_process.terminate()
+            self._scan_process.join(timeout=1)
+            self._scan_process = None
+        if self._scan_queue is not None:
+            self._scan_queue.close()
+            self._scan_queue = None
+        self._scan_target = None
+        self._scan_project_id = None
+        self._scan_target_id = None
+        self._scan_authorization_id = None
+        self.start_button.setEnabled(True)
+        self.target_input.setEnabled(True)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API naming
+        if self._scan_process is not None and self._scan_process.is_alive():
+            QMessageBox.warning(self, "Scan running", "Wait for the active scan to finish before closing SWARM.")
+            event.ignore()
+            return
+        self._cleanup_scan_worker()
         if self._owns_database:
             self.database.close()
         event.accept()
