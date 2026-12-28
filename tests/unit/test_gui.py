@@ -186,3 +186,68 @@ def test_scanner_rejects_invalid_target_without_network_request(window, monkeypa
     window._start_scan()
     assert window.scan_status.text() == "Ready. No scan is currently running."
     assert window.scan_progress.value() == 0
+
+
+
+def test_scanner_result_is_validated_and_persisted(window):
+    from swarm.storage.models import HttpObservation
+
+    with window.database.sessions.begin() as session:
+        project = Project(name="Scanner persistence test")
+        session.add(project)
+        session.flush()
+        target_record = Target(project_id=project.id, base_url="https://example.com/")
+        session.add(target_record)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target_record.id,
+            authorization_note="Authorized scanner test target",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_project_id = project.id
+        window._scan_target_id = target_record.id
+        window._scan_authorization_id = authorization.id
+
+    window._scan_target = ScannerTarget.from_url("https://example.com/")
+    digest = "a" * 64
+    payload = {
+        "type": "completed",
+        "target_url": "https://example.com/",
+        "skipped_out_of_scope": 1,
+        "observations": [{
+            "url": "https://example.com/",
+            "status_code": 200,
+            "duration_ms": 25,
+            "response_bytes": 128,
+            "body_sha256": digest,
+        }],
+        "findings": [{
+            "vulnerability_type": "security_misconfiguration",
+            "title": "Missing Content-Security-Policy header",
+            "severity": "medium",
+            "confidence": 95,
+            "endpoint": "https://example.com/",
+            "parameter": "",
+            "summary": "The response did not include content-security-policy.",
+        }],
+    }
+    window._persist_scanner_result(payload)
+
+    with window.database.sessions() as session:
+        observations = session.query(HttpObservation).all()
+        findings = session.query(SecurityFinding).all()
+        assert len(observations) == 1
+        assert observations[0].requested_url == "https://example.com/"
+        assert len(findings) == 1
+        assert findings[0].endpoint == "https://example.com/"
+        assert findings[0].status == "new"
+    assert window.scan_progress.value() == 100
+    assert "1 findings recorded" in window.scan_status.text()
+
+
+def test_scanner_result_rejects_out_of_scope_worker_url(window):
+    window._scan_target = ScannerTarget.from_url("https://example.com/app")
+    with pytest.raises(ValueError):
+        window._validate_scanner_url(window._scan_target, "https://evil.example/app")
