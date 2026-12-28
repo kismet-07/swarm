@@ -143,9 +143,21 @@ def test_specialized_workspace_receives_selected_finding_context(qt_app):
         dialog.close()
 
 
+def test_scanner_accepts_local_dvwa_path_prefix_without_scope_error(window, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
+    window.target_input.setText("http://127.0.0.1/dvwa")
+    window._start_scan()
+    assert warnings == []
+    assert "path-prefix scope validated" in window.scan_status.text()
+    assert "scanner engine" in window.scan_status.text().lower()
+    assert window.scan_progress.value() == 0
+
+
 def test_scanner_rejects_invalid_target_without_network_request(window, monkeypatch):
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
     window.target_input.setText("file:///etc/passwd")
     window._start_scan()
-    assert "not connected yet" not in window.scan_status.text()
+    assert window.scan_status.text() == "Ready. No scan is currently running."
     assert window.scan_progress.value() == 0
