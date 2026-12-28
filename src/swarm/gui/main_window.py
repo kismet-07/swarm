@@ -589,11 +589,10 @@ class MainWindow(QMainWindow):
                     and isinstance(url, str) and len(url) <= 2048
                 ):
                     try:
-                        self._validate_scanner_url(self._scan_target, url)
+                        self._record_scan_request_completed(url, status)
                     except (ValueError, TypeError):
                         self._finish_scan_error("InvalidWorkerURL")
                         return
-                    self._record_scan_request_completed(url, status)
                     self.scan_progress.setValue(done)
                     self.scan_status.setText(f"Scanned {done}/25 pages · HTTP {status}")
             elif event.get("type") == "completed":
