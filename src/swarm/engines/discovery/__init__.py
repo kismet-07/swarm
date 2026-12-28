@@ -13,6 +13,14 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 
+_MAX_HTML_CHARS = 2 * 1024 * 1024
+_MAX_URL_CHARS = 8192
+_MAX_LINKS = 5000
+_MAX_FORMS = 500
+_MAX_FORM_PARAMETERS = 1000
+_MAX_QUERY_PARAMETERS = 256
+
+
 @dataclass(frozen=True, slots=True)
 class ParameterCandidate:
     """A named parameter observed in a URL or HTML form."""
@@ -76,7 +84,8 @@ def _query_parameters(url: str) -> tuple[ParameterCandidate, ...]:
     parts = urlsplit(url)
     seen: set[str] = set()
     parameters: list[ParameterCandidate] = []
-    for name, _value in parse_qsl(parts.query, keep_blank_values=True):
+    query_parts = parts.query.split("&")[:_MAX_QUERY_PARAMETERS]
+    for name, _value in parse_qsl("&".join(query_parts), keep_blank_values=True):
         if name and name not in seen:
             seen.add(name)
             parameters.append(ParameterCandidate(name, "query", "url"))
@@ -104,10 +113,10 @@ class _DocumentParser(HTMLParser):
             self.base_href = attributes.get("href")
         elif tag in {"a", "area"}:
             href = attributes.get("href")
-            if href:
+            if href and len(self.raw_links) < _MAX_LINKS:
                 self.raw_links.append(href)
         elif tag == "form":
-            if self._form is None:
+            if self._form is None and len(self.raw_forms) < _MAX_FORMS:
                 method = (attributes.get("method") or "get").strip().lower()
                 if method != "dialog":
                     if method not in {"get", "post"}:
@@ -125,7 +134,8 @@ class _DocumentParser(HTMLParser):
             if tag == "input" and input_type in {"submit", "button", "image", "reset"}:
                 return
             location = "query" if self._form.method == "GET" else "body"
-            self._form.parameters.append(ParameterCandidate(name, location, input_type))
+            if len(self._form.parameters) < _MAX_FORM_PARAMETERS:
+                self._form.parameters.append(ParameterCandidate(name, location, input_type))
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "form" and self._form is not None:
@@ -147,6 +157,9 @@ def parse_html_document(html: str, document_url: str) -> DiscoveryResult:
         raise TypeError("html must be a string")
     if not isinstance(document_url, str):
         raise TypeError("document_url must be a string")
+
+    if len(html) > _MAX_HTML_CHARS:
+        raise ValueError(f"html exceeds the {_MAX_HTML_CHARS}-character parsing limit")
 
     normalized_document_url = _normalize_http_url(document_url)
     if normalized_document_url is None:
