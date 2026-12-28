@@ -55,6 +55,14 @@ def test_local_lab_scope_accepts_only_fixed_loopback_target() -> None:
     assert "Submit=Submit" in url
 
 
+def test_local_lab_scope_cannot_be_constructed_with_overridden_fields() -> None:
+    with pytest.raises(ScopeViolation):
+        LocalLabScope(
+            target_url="http://127.0.0.1:80/dvwa",
+            endpoint_path="/admin/",
+        )
+
+
 @pytest.mark.parametrize(
     "cookie",
     [
@@ -107,7 +115,7 @@ def test_boolean_detector_confirms_only_expected_true_false_differential(monkeyp
         GOOD_COOKIE,
     )
     assert result.vulnerable is True
-    assert result.confidence == 0.98
+    assert result.confidence == 0.95
     assert [item.result_rows for item in result.observations] == [1, 1, 0]
 
 
@@ -131,7 +139,7 @@ def test_dvwa_assessment_persists_finding_and_sanitized_evidence(monkeypatch, tm
                 observations.append(DvwaTestObservation(name, response, rows))
             return DvwaSqliResult(
                 vulnerable=True,
-                confidence=0.98,
+                confidence=0.95,
                 summary="Controlled boolean differential confirmed.",
                 observations=tuple(observations),
             )
