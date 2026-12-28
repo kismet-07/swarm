@@ -204,6 +204,42 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 - Imported endpoints remain untrusted candidates. Persistence does not grant authorization or schedule network requests.
 - SQLite has no native row-level security. The single-user desktop application enforces project/target ownership through Core-controlled repository access and SQLite foreign keys. No SECURITY DEFINER functions are applicable to this SQLite design.
 
+
+### Milestone 9: Local DVWA boolean-based SQL injection assessment
+
+**Status: Implemented on `feature/dvwa-sqli-lab`; pending user validation in Kali Linux.**
+
+- Adds a separate local-lab scope that accepts only `http://127.0.0.1/dvwa`, TCP port 80, and the fixed `/dvwa/vulnerabilities/sqli/` endpoint. DNS names, other loopback addresses, LAN/private addresses, other ports, and other paths are rejected.
+- Hardens the general public-target scope to reject private, loopback, reserved, unspecified, and multicast IP literals. Public DNS answers continue to be checked and pinned before connecting.
+- Uses only GET requests with the `id` and `Submit` query parameters. The test sends one baseline value, one boolean-true condition, and one boolean-false condition, with a 500 ms pause between requests.
+- The detector confirms SQL injection only when the baseline and true-condition result-row counts match and the false-condition request returns no rows. It does not enumerate or extract database contents.
+- Requires a logged-in DVWA session cookie supplied interactively. Only `PHPSESSID` and `security=low` are accepted. The cookie is held in memory for the assessment and is not written to logs or the database.
+- Persists authorization, three HTTP observation records, and a finding with bounded evidence metadata (test labels, response hashes, sizes, timings, and result-row counts). Raw response bodies and cookies are not persisted.
+- Adds Alembic revision `0003_security_findings`.
+- This is a fixed DVWA lab verification path, not a general SQL injection scanner. No POST, time-based, error-based, UNION, stacked-query, or arbitrary endpoint testing is implemented.
+
+Run after syncing the feature branch and installing the editable package:
+
+```bash
+git fetch origin
+git switch feature/dvwa-sqli-lab
+git pull --ff-only origin feature/dvwa-sqli-lab
+python -m pip install -e ".[dev]"
+python -m pytest -v
+python -m pip check
+```
+
+Log in to DVWA in the browser, confirm the security level is Low, then open browser developer tools and copy only the `PHPSESSID` and `security` cookie values for `127.0.0.1`. Run:
+
+```bash
+swarm-dvwa-sqli \\
+  --target "http://127.0.0.1/dvwa" \\
+  --authorization-note "Owned local DVWA instance for controlled SQL injection testing" \\
+  --i-am-authorized
+```
+
+The cookie prompt is hidden. Do not paste the cookie into a shell command or commit it to a file. The command will refuse any target other than the fixed local DVWA scope.
+
 ## Not implemented yet
 
 - GUI project/target/authorization management.
