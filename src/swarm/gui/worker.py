@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from queue import Empty
 from typing import Any
 
@@ -15,7 +14,7 @@ from swarm.storage.database import Database
 
 def assessment_process_entry(
     result_queue: Any,
-    database_path: str,
+    settings_data: dict[str, Any],
     target_url: str,
     authorization_note: str,
     cookie_header: str,
@@ -23,7 +22,7 @@ def assessment_process_entry(
     """Run one assessment in a spawned process and return secret-free metadata."""
     database: Database | None = None
     try:
-        settings = Settings(database_path=Path(database_path))
+        settings = Settings(**settings_data)
         database = Database(settings)
         with database.engine.connect() as connection:
             connection.execute(text("SELECT 1"))
