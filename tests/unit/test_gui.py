@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
 from swarm.config import Settings
 from swarm.gui.main_window import MainWindow
 from swarm.storage.database import Database
+from swarm.storage.models import Project
 
 
 @pytest.fixture(scope="session")
@@ -77,7 +78,7 @@ def test_sqli_preflight_requires_explicit_authorization(window, monkeypatch):
 
     assert window._worker_process is None
     with window.database.sessions() as session:
-        assert session.query(__import__("swarm.storage.models", fromlist=["Project"]).Project).count() == 0
+        assert session.query(Project).count() == 0
 
 
 def test_sqli_preflight_rejects_invalid_cookie_before_creating_authorization(
@@ -94,6 +95,4 @@ def test_sqli_preflight_rejects_invalid_cookie_before_creating_authorization(
 
     assert window._worker_process is None
     with window.database.sessions() as session:
-        assert session.query(
-            __import__("swarm.storage.models", fromlist=["Project"]).Project
-        ).count() == 0
+        assert session.query(Project).count() == 0
