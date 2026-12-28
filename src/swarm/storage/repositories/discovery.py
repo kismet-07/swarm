@@ -61,6 +61,8 @@ def _sanitize_server(value: object) -> str:
             raise ValueError("Server metadata must not contain user information.")
         if parts.scheme and parts.scheme.lower() not in {"http", "https"}:
             raise ValueError("Unsupported server metadata scheme.")
+        if parts.scheme and not parts.hostname:
+            raise ValueError("Absolute server metadata must include a hostname.")
         if not parts.scheme and parts.netloc:
             raise ValueError("Protocol-relative server metadata is not accepted.")
         if parts.netloc:
@@ -163,6 +165,7 @@ def _validate_inventory(inventory: DiscoveryInventory):
         if (
             not endpoint.sources
             or any(not isinstance(source, str) or source not in _SOURCE_NAMES for source in endpoint.sources)
+            or len(set(endpoint.sources)) != len(endpoint.sources)
         ):
             raise ValueError("Invalid endpoint source provenance.")
 
@@ -171,10 +174,15 @@ def _validate_inventory(inventory: DiscoveryInventory):
         aggregate_parameters += len(endpoint.parameters)
         if aggregate_parameters > 250_000:
             raise ValueError("Inventory exceeds the aggregate parameter persistence limit.")
+        parameter_identities = set()
         for parameter in endpoint.parameters:
             _safe_text(parameter.name, field="parameter name", max_length=256)
-            if parameter.location not in _PARAMETER_LOCATIONS:
+            if not isinstance(parameter.location, str) or parameter.location not in _PARAMETER_LOCATIONS:
                 raise ValueError("Invalid parameter location.")
+            parameter_identity = (parameter.location, parameter.name)
+            if parameter_identity in parameter_identities:
+                raise ValueError("Duplicate parameter identity in endpoint inventory.")
+            parameter_identities.add(parameter_identity)
             if parameter.input_type is not None:
                 _safe_text(parameter.input_type, field="parameter input type", max_length=64)
             if parameter.schema_type is not None:
@@ -215,8 +223,12 @@ def _validate_inventory(inventory: DiscoveryInventory):
             if len(alternative) > 100:
                 raise ValueError("Too many schemes in a security alternative.")
             aggregate_security_schemes += len(alternative)
+            scheme_names = set()
             for scheme_name, scopes in alternative:
                 _safe_text(scheme_name, field="security scheme name", max_length=128)
+                if scheme_name in scheme_names:
+                    raise ValueError("Duplicate security scheme in one alternative.")
+                scheme_names.add(scheme_name)
                 if len(scopes) > 100:
                     raise ValueError("Too many security scopes.")
                 aggregate_security_scopes += len(scopes)
