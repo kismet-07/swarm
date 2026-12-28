@@ -1,12 +1,17 @@
-"""Tests for the first usable SWARM desktop workflow."""
+"""Tests for SWARM's Scanner and findings interface."""
 
 import pytest
-from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from swarm.config import Settings
-from swarm.gui.main_window import MainWindow
+from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow
 from swarm.storage.database import Database
-from swarm.storage.models import Project
+from swarm.storage.models import (
+    AuthorizationGrant,
+    Project,
+    SecurityFinding,
+    Target,
+)
 
 
 @pytest.fixture(scope="session")
@@ -27,19 +32,53 @@ def window(tmp_path, qt_app):
     database.close()
 
 
-def test_main_window_has_dashboard_sqli_and_findings_pages(window):
+def _insert_finding(window):
+    with window.database.sessions.begin() as session:
+        project = Project(name="GUI test project")
+        session.add(project)
+        session.flush()
+        target = Target(project_id=project.id, base_url="https://example.com/")
+        session.add(target)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target.id,
+            authorization_note="Authorized test fixture",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        finding = SecurityFinding(
+            target_id=target.id,
+            authorization_id=authorization.id,
+            vulnerability_type="sql_injection",
+            title="Possible SQL injection",
+            severity="high",
+            confidence=90,
+            endpoint="/search",
+            parameter="q",
+            summary="Test finding",
+            evidence_json="{}",
+        )
+        session.add(finding)
+        session.flush()
+        return finding.id
+
+
+def test_main_window_has_dashboard_scanner_and_findings_pages(window):
     assert window.pages.count() == 3
     assert window.navigation.count() == 3
     assert window.navigation.item(0).text() == "Dashboard"
-    assert window.navigation.item(1).text() == "SQLi Lab"
+    assert window.navigation.item(1).text() == "Scanner"
     assert window.navigation.item(2).text() == "Findings"
 
 
-def test_sqli_form_is_fixed_to_local_dvwa_and_hides_cookie(window):
-    assert window.target_input.text() == "http://127.0.0.1/dvwa"
-    assert window.target_input.isReadOnly()
-    assert window.cookie_input.echoMode() == QLineEdit.EchoMode.Password
-    assert not window.authorization_check.isChecked()
+def test_scanner_has_general_authorized_target_and_expected_button(window):
+    assert window.target_input.text() == ""
+    assert window.target_input.isEnabled()
+    assert window.start_button.text() == "Check Vulnerability"
+    assert not hasattr(window, "authorization_note")
+    assert not hasattr(window, "authorization_check")
+    assert not hasattr(window, "cookie_input")
 
 
 def test_dashboard_loads_existing_database_counts(window):
@@ -51,48 +90,62 @@ def test_dashboard_loads_existing_database_counts(window):
 def test_navigation_switches_pages_and_updates_header(window):
     window.navigation.setCurrentRow(1)
     assert window.pages.currentIndex() == 1
-    assert window.page_title.text() == "SQLi Lab"
+    assert window.page_title.text() == "Scanner"
 
     window.navigation.setCurrentRow(2)
     assert window.pages.currentIndex() == 2
     assert window.page_title.text() == "Findings"
 
 
-def test_findings_table_is_read_only_and_has_expected_columns(window):
-    assert window.findings_table.columnCount() == 6
+def test_findings_table_is_read_only_and_has_status_column(window):
+    assert window.findings_table.columnCount() == 7
     assert window.findings_table.rowCount() == 0
     assert not window.findings_table.editTriggers()
 
 
-
-def test_sqli_preflight_requires_explicit_authorization(window, monkeypatch):
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
-    window.authorization_note.setPlainText(
-        "Owned local DVWA instance for controlled testing"
+def test_finding_url_includes_parameter_without_inventing_value():
+    result = MainWindow._finding_url(
+        "https://example.com/",
+        "/search",
+        "q",
     )
-    window.cookie_input.setText(
-        "PHPSESSID=abcdefgh12345678; security=low"
-    )
+    assert result == "https://example.com/search?q="
 
-    window._start_assessment()
 
-    assert window._worker_process is None
+def test_findings_navigation_shows_new_finding_count(window):
+    _insert_finding(window)
+    window._refresh_findings()
+    assert window.findings_navigation_item.text() == "Findings (1)"
+
+
+def test_mark_false_positive_persists_status(window):
+    finding_id = _insert_finding(window)
+    window._mark_false_positive(finding_id)
+
     with window.database.sessions() as session:
-        assert session.query(Project).count() == 0
+        finding = session.get(SecurityFinding, finding_id)
+        assert finding.status == "false_positive"
+    assert window.findings_navigation_item.text() == "Findings"
 
 
-def test_sqli_preflight_rejects_invalid_cookie_before_creating_authorization(
-    window, monkeypatch
-):
+def test_specialized_workspace_receives_selected_finding_context(qt_app):
+    finding = {
+        "url": "https://example.com/search?q=",
+        "parameter": "q",
+        "type": "sql_injection",
+    }
+    dialog = AssessmentWorkspaceDialog("SQL Injection", finding)
+    try:
+        assert dialog.url_input.text() == finding["url"]
+        assert dialog.parameter_input.text() == "q"
+        assert dialog.type_input.text() == "sql_injection"
+    finally:
+        dialog.close()
+
+
+def test_scanner_rejects_invalid_target_without_network_request(window, monkeypatch):
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
-    window.authorization_note.setPlainText(
-        "Owned local DVWA instance for controlled testing"
-    )
-    window.authorization_check.setChecked(True)
-    window.cookie_input.setText("PHPSESSID=invalid; security=high")
-
-    window._start_assessment()
-
-    assert window._worker_process is None
-    with window.database.sessions() as session:
-        assert session.query(Project).count() == 0
+    window.target_input.setText("file:///etc/passwd")
+    window._start_scan()
+    assert "not connected yet" not in window.scan_status.text()
+    assert window.scan_progress.value() == 0
