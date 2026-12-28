@@ -273,3 +273,161 @@ def test_javascript_parser_caps_endpoint_candidates() -> None:
     assert len(results) == 2000
     assert results[0].url.endswith("/api/item/0")
     assert results[-1].url.endswith("/api/item/1999")
+
+
+
+def test_parse_robots_txt_extracts_sitemaps_and_grouped_rules() -> None:
+    from swarm.engines.discovery import parse_robots_txt
+
+    result = parse_robots_txt(
+        """
+        User-agent: *
+        User-agent: ExampleBot
+        Disallow: /private
+        Allow: /private/public
+        Disallow: /tmp?draft=1
+
+        User-agent: OtherBot
+        Disallow: /archive
+        Sitemap: https://app.example.test/sitemap.xml
+        Sitemap: https://app.example.test/sitemap.xml
+        Sitemap: http://cdn.example.test/maps/index.xml
+        """,
+        "https://app.example.test/robots.txt",
+    )
+
+    assert result.robots_url == "https://app.example.test/robots.txt"
+    assert result.sitemaps == (
+        "https://app.example.test/sitemap.xml",
+        "http://cdn.example.test/maps/index.xml",
+    )
+    assert len(result.groups) == 2
+    assert result.groups[0].user_agents == ("*", "examplebot")
+    assert [(rule.directive, rule.path_pattern) for rule in result.groups[0].rules] == [
+        ("disallow", "/private"),
+        ("allow", "/private/public"),
+        ("disallow", "/tmp?draft=1"),
+    ]
+    assert result.groups[1].user_agents == ("otherbot",)
+    assert result.groups[1].rules[0].path_pattern == "/archive"
+
+
+def test_robots_parser_ignores_invalid_sitemaps_and_empty_disallow() -> None:
+    from swarm.engines.discovery import parse_robots_txt
+
+    result = parse_robots_txt(
+        """
+        User-agent: *
+        Disallow:
+        Allow: /allowed
+        Sitemap: javascript:alert(1)
+        Sitemap: //cdn.example.test/sitemap.xml
+        Sitemap: https://user:pass@app.example.test/sitemap.xml
+        """,
+        "https://app.example.test/robots.txt",
+    )
+
+    assert result.sitemaps == ()
+    assert len(result.groups) == 1
+    assert [(rule.directive, rule.path_pattern) for rule in result.groups[0].rules] == [
+        ("allow", "/allowed")
+    ]
+
+
+def test_robots_parser_rejects_invalid_url_and_oversized_input() -> None:
+    from swarm.engines.discovery import parse_robots_txt
+
+    with pytest.raises(ValueError, match="valid absolute HTTP"):
+        parse_robots_txt("User-agent: *", "file:///etc/robots.txt")
+    with pytest.raises(ValueError, match="parsing limit"):
+        parse_robots_txt(
+            "x" * (512 * 1024 + 1),
+            "https://app.example.test/robots.txt",
+        )
+
+
+def test_robots_parser_rejects_non_string_input() -> None:
+    from swarm.engines.discovery import parse_robots_txt
+
+    with pytest.raises(TypeError, match="source must be a string"):
+        parse_robots_txt(None, "https://app.example.test/robots.txt")
+
+
+def test_parse_sitemap_urlset_with_namespace_and_deduplication() -> None:
+    from swarm.engines.discovery import parse_sitemap_xml
+
+    result = parse_sitemap_xml(
+        """<?xml version="1.0" encoding="UTF-8"?>
+        <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <url><loc>https://app.example.test/</loc></url>
+          <url><loc>https://app.example.test/products?page=2</loc></url>
+          <url><loc>https://app.example.test/</loc></url>
+          <url><loc>javascript:alert(1)</loc></url>
+          <url><loc>https://user:pass@app.example.test/private</loc></url>
+        </urlset>
+        """,
+        "https://app.example.test/sitemap.xml",
+    )
+
+    assert result.sitemap_type == "urlset"
+    assert result.locations == (
+        "https://app.example.test/",
+        "https://app.example.test/products?page=2",
+    )
+
+
+def test_parse_sitemap_index() -> None:
+    from swarm.engines.discovery import parse_sitemap_xml
+
+    result = parse_sitemap_xml(
+        """<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <sitemap><loc>https://app.example.test/sitemap-pages.xml</loc></sitemap>
+          <sitemap><loc>https://app.example.test/sitemap-products.xml</loc></sitemap>
+        </sitemapindex>""",
+        "https://app.example.test/sitemap-index.xml",
+    )
+
+    assert result.sitemap_type == "sitemapindex"
+    assert result.locations == (
+        "https://app.example.test/sitemap-pages.xml",
+        "https://app.example.test/sitemap-products.xml",
+    )
+
+
+def test_sitemap_parser_rejects_dtd_entities_and_malformed_xml() -> None:
+    from swarm.engines.discovery import parse_sitemap_xml
+
+    with pytest.raises(ValueError, match="DTD and entity"):
+        parse_sitemap_xml(
+            '<!DOCTYPE urlset [<!ENTITY x "boom">]><urlset/>',
+            "https://app.example.test/sitemap.xml",
+        )
+    with pytest.raises(ValueError, match="well-formed"):
+        parse_sitemap_xml(
+            "<urlset><url></urlset>",
+            "https://app.example.test/sitemap.xml",
+        )
+
+
+def test_sitemap_parser_rejects_unknown_root_and_invalid_source_url() -> None:
+    from swarm.engines.discovery import parse_sitemap_xml
+
+    with pytest.raises(ValueError, match="root must be urlset"):
+        parse_sitemap_xml(
+            "<html/>",
+            "https://app.example.test/sitemap.xml",
+        )
+    with pytest.raises(ValueError, match="valid absolute HTTP"):
+        parse_sitemap_xml("<urlset/>", "file:///tmp/sitemap.xml")
+
+
+def test_sitemap_parser_enforces_size_and_type_limits() -> None:
+    from swarm.engines.discovery import parse_sitemap_xml
+
+    with pytest.raises(ValueError, match="parsing limit"):
+        parse_sitemap_xml(
+            " " * (5 * 1024 * 1024 + 1),
+            "https://app.example.test/sitemap.xml",
+        )
+    with pytest.raises(TypeError, match="source must be a string"):
+        parse_sitemap_xml(None, "https://app.example.test/sitemap.xml")
