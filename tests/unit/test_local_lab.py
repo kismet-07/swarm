@@ -37,6 +37,7 @@ GOOD_COOKIE = "PHPSESSID=Abcdef1234567890; security=low"
         "http://192.168.1.10/dvwa",
         "http://10.0.0.5/dvwa",
         "http://127.0.0.1:8080/dvwa",
+        "http://127.0.0.1:/dvwa",
         "http://127.0.0.1/dvwa/vulnerabilities/sqli/",
         "http://127.0.0.1/dvwa?x=1",
         "http://user@127.0.0.1/dvwa",
