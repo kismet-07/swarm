@@ -162,7 +162,7 @@ def test_dvwa_assessment_persists_finding_and_sanitized_evidence(monkeypatch, tm
         def __init__(self, _settings):
             pass
 
-        def assess(self, scope, _cookie):
+        def assess(self, scope, _cookie, progress_callback=None):
             observations = []
             checks = (
                 ("baseline", "1", 1),
@@ -179,6 +179,8 @@ def test_dvwa_assessment_persists_finding_and_sanitized_evidence(monkeypatch, tm
                     body_sha256="b" * 64,
                     body=body,
                 )
+                if progress_callback is not None:
+                    progress_callback(name, value, scope.endpoint_path)
                 observations.append(DvwaTestObservation(name, response, rows, value))
             return DvwaSqliResult(
                 vulnerable=True,
@@ -215,6 +217,11 @@ def test_dvwa_assessment_persists_finding_and_sanitized_evidence(monkeypatch, tm
                 "baseline", "boolean_true", "boolean_false"
             ]
             assert GOOD_COOKIE not in findings[0].evidence_json
+            assert [item["payload"] for item in evidence] == [
+                "1", "1' AND '1'='1", "1' AND '1'='2"
+            ]
+            assert all(item["endpoint"] == "/dvwa/vulnerabilities/sqli/" for item in evidence)
+            assert all(item["method"] == "GET" and item["parameter"] == "id" for item in evidence)
     finally:
         database.close()
 
