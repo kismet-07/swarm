@@ -199,6 +199,9 @@ class SqlInjectionLabDialog(QDialog):
         }
         name = event.get("test_name")
         payload = event.get("payload")
+        expected_order = ("baseline", "boolean_true", "boolean_false")
+        if self.payload_table.rowCount() >= len(expected_order) or name != expected_order[self.payload_table.rowCount()]:
+            raise ValueError("Worker emitted SQLi tests out of the approved sequence.")
         endpoint = event.get("endpoint")
         if (
             name not in expected
@@ -224,6 +227,8 @@ class SqlInjectionLabDialog(QDialog):
         if name not in names:
             raise ValueError("Worker returned an unknown SQLi test result.")
         row = names[name]
+        if row >= self.payload_table.rowCount():
+            raise ValueError("SQLi response arrived before its payload row was displayed.")
         status = event.get("status_code")
         duration = event.get("duration_ms")
         size = event.get("response_bytes")
