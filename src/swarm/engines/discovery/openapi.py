@@ -218,6 +218,8 @@ def _validate_server_url(value: Any, document_url: str) -> str:
     if server.count("{") != server.count("}") or re.search(r"\{[^{}]*\}", server) is None and "{" in server:
         raise ValueError("server URL contains an invalid template variable")
     probe = re.sub(r"\{[A-Za-z0-9_]+\}", "swarm-variable", server)
+    if "{" in probe or "}" in probe:
+        raise ValueError("server URL contains an invalid template variable")
     try:
         resolved = urljoin(document_url, probe)
         parts = urlsplit(resolved)
@@ -329,7 +331,10 @@ def _parse_operation_parameters(path_parameters: Any, operation_parameters: Any)
         for raw in raw_list:
             parameter = _parse_parameter(raw)
             if parameter is not None:
-                merged[(parameter.name, parameter.location)] = parameter
+                key = (parameter.name, parameter.location)
+                if key not in merged and len(merged) >= _MAX_PARAMETERS_PER_OPERATION:
+                    raise ValueError("combined path and operation parameters exceed the configured limit")
+                merged[key] = parameter
     return tuple(merged.values())
 
 
