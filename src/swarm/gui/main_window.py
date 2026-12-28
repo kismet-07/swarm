@@ -31,14 +31,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from swarm import __version__
 from swarm.config import Settings
 from swarm.security.scope import ScopeViolation
 from swarm.security.scanner_scope import ScannerTarget
 from swarm.storage.database import Database
-from swarm.storage.models import AuthorizationGrant, HttpObservation, Project, SecurityFinding, Target
+from swarm.storage.models import Base, AuthorizationGrant, HttpObservation, Project, SecurityFinding, Target
 
 
 class AssessmentWorkspaceDialog(QDialog):
@@ -210,6 +210,14 @@ class MainWindow(QMainWindow):
         info_layout.addWidget(info_title)
         info_layout.addWidget(info_copy)
         layout.addWidget(info)
+
+        dashboard_actions = QHBoxLayout()
+        dashboard_actions.addStretch()
+        self.clear_dashboard_button = QPushButton("Clear")
+        self.clear_dashboard_button.setObjectName("dangerButton")
+        self.clear_dashboard_button.clicked.connect(self._clear_dashboard_data)
+        dashboard_actions.addWidget(self.clear_dashboard_button)
+        layout.addLayout(dashboard_actions)
         layout.addStretch()
         return page
 
@@ -256,7 +264,7 @@ class MainWindow(QMainWindow):
         self.start_button = QPushButton("SWARM IT")
         self.start_button.setObjectName("primaryButton")
         self.start_button.setMinimumWidth(132)
-        self.start_button.clicked.connect(self._start_scan)
+        self.start_button.clicked.connect(self._handle_scan_button)
         target_row.addWidget(self.start_button)
         form.addRow("Authorized Target", target_row)
         layout.addWidget(form_card)
@@ -325,9 +333,16 @@ class MainWindow(QMainWindow):
         self.findings_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.findings_table.customContextMenuRequested.connect(self._show_finding_context_menu)
         layout.addWidget(self.findings_table)
+        findings_actions = QHBoxLayout()
+        findings_actions.addStretch()
+        self.clear_findings_button = QPushButton("Clear Findings")
+        self.clear_findings_button.setObjectName("dangerButton")
+        self.clear_findings_button.clicked.connect(self._clear_findings)
+        findings_actions.addWidget(self.clear_findings_button)
         refresh = QPushButton("Refresh findings")
         refresh.clicked.connect(self._refresh_findings)
-        layout.addWidget(refresh, 0, Qt.AlignmentFlag.AlignRight)
+        findings_actions.addWidget(refresh)
+        layout.addLayout(findings_actions)
         return page
 
     def _apply_style(self) -> None:
@@ -371,6 +386,75 @@ class MainWindow(QMainWindow):
                 self._refresh_dashboard()
             elif index == 2:
                 self._refresh_findings()
+
+    def _clear_findings(self) -> None:
+        """Permanently delete all findings after explicit confirmation."""
+        if self._scan_process is not None and self._scan_process.is_alive():
+            QMessageBox.warning(
+                self, "Scan running",
+                "Wait for the active scan to finish or cancel it before clearing findings.",
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Clear Findings",
+            "Permanently delete every finding, including historical findings? This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            with self.database.sessions.begin() as session:
+                session.execute(delete(SecurityFinding))
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Unable to clear findings",
+                f"Could not delete findings ({type(exc).__name__}).",
+            )
+            return
+        self._refresh_findings()
+        self._refresh_dashboard()
+
+    def _clear_dashboard_data(self) -> None:
+        """Permanently clear every application data table, retaining schema/migrations."""
+        if self._scan_process is not None and self._scan_process.is_alive():
+            QMessageBox.warning(
+                self, "Scan running",
+                "Wait for the active scan to finish or cancel it before clearing all data.",
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Clear Dashboard Data",
+            "Permanently delete ALL SWARM assessment data, including projects, targets, "
+            "authorization records, findings, HTTP observations, and discovery inventory? "
+            "The database schema will remain. This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            with self.database.sessions.begin() as session:
+                # Delete child tables before parents. Base metadata excludes Alembic's
+                # version table, so migration history and schema are preserved.
+                for table in reversed(Base.metadata.sorted_tables):
+                    session.execute(delete(table))
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Unable to clear dashboard",
+                f"Could not clear stored assessment data ({type(exc).__name__}).",
+            )
+            return
+        self.scan_activity.clear()
+        self._scan_activity_rows.clear()
+        self.scan_progress.setRange(0, 100)
+        self.scan_progress.setValue(0)
+        self.scan_progress.setFormat("Idle")
+        self.scan_status.setText("All stored assessment data has been cleared.")
+        self._refresh_findings()
+        self._refresh_dashboard()
 
     def _refresh_dashboard(self) -> None:
         with self.database.sessions() as session:
@@ -503,6 +587,74 @@ class MainWindow(QMainWindow):
         dialog = AssessmentWorkspaceDialog(engine_name, finding, self)
         dialog.exec()
 
+    def _handle_scan_button(self) -> None:
+        """Start a scan or request cancellation of the active worker."""
+        if self._scan_process is not None:
+            if not self._scan_process.is_alive():
+                self._poll_scan_worker()
+                if self._scan_process is None:
+                    return
+            self._cancel_scan_with_confirmation()
+            return
+        self._start_scan()
+
+    def _cancel_scan_with_confirmation(self) -> None:
+        """Ask before terminating the active scanner worker."""
+        if self._scan_process is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Cancel scan?",
+            "Are you sure you want to cancel the active scan?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        process = self._scan_process
+        self._scan_timer.stop()
+        try:
+            if process is not None and process.is_alive():
+                process.terminate()
+                process.join(timeout=2)
+                if process.is_alive():
+                    process.kill()
+                    process.join(timeout=2)
+            self._discard_cancelled_scan_records()
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Unable to cancel scan",
+                f"Could not stop and clean up the scan ({type(exc).__name__}).",
+            )
+            return
+
+        self.scan_progress.setRange(0, 100)
+        self.scan_progress.setValue(0)
+        self.scan_progress.setFormat("Cancelled")
+        self.scan_status.setText(
+            "Scan cancelled. No partial observations or findings were persisted."
+        )
+        self._cleanup_scan_worker()
+
+    def _discard_cancelled_scan_records(self) -> None:
+        """Remove the empty project/target/authorization created for a cancelled scan."""
+        target_id = self._scan_target_id
+        project_id = self._scan_project_id
+        authorization_id = self._scan_authorization_id
+        with self.database.sessions.begin() as session:
+            if target_id:
+                session.execute(delete(SecurityFinding).where(SecurityFinding.target_id == target_id))
+                session.execute(delete(HttpObservation).where(HttpObservation.target_id == target_id))
+            if authorization_id:
+                session.execute(
+                    delete(AuthorizationGrant).where(AuthorizationGrant.id == authorization_id)
+                )
+            if target_id:
+                session.execute(delete(Target).where(Target.id == target_id))
+            if project_id:
+                session.execute(delete(Project).where(Project.id == project_id))
+
     def _start_scan(self) -> None:
         if self._scan_process is not None and self._scan_process.is_alive():
             return
@@ -548,7 +700,8 @@ class MainWindow(QMainWindow):
         self._scan_target = target
         self.scan_activity.clear()
         self._scan_activity_rows.clear()
-        self.start_button.setEnabled(False)
+        self.start_button.setText("CANCEL")
+        self.start_button.setEnabled(True)
         self.target_input.setEnabled(False)
         self.scan_progress.setRange(0, 25)
         self.scan_progress.setValue(0)
@@ -759,6 +912,7 @@ class MainWindow(QMainWindow):
         self._scan_project_id = None
         self._scan_target_id = None
         self._scan_authorization_id = None
+        self.start_button.setText("SWARM IT")
         self.start_button.setEnabled(True)
         self.target_input.setEnabled(True)
 
