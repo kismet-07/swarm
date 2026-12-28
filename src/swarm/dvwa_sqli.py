@@ -10,6 +10,7 @@ from sqlalchemy import text
 
 from swarm.config import Settings
 from swarm.core.dvwa_assessment import run_dvwa_sqli_assessment
+from swarm.security.local_lab import LocalLabScope
 from swarm.storage.database import Database
 
 
@@ -44,12 +45,22 @@ def main(argv: list[str] | None = None) -> int:
         print("Refusing to run without --i-am-authorized.", file=sys.stderr)
         return 2
 
-    cookie_header = getpass.getpass(
-        "Paste the DVWA browser Cookie header (PHPSESSID=...; security=low): "
-    )
-    settings = Settings.from_environment()
-    database = Database(settings)
+    # Reject invalid scope and authorization metadata before requesting a session secret.
     try:
+        LocalLabScope.from_target_url(args.target)
+        if len(args.authorization_note.strip()) < 12:
+            raise ValueError("Authorization note must contain at least 12 characters.")
+    except ValueError as exc:
+        print(f"Preflight validation failed: {exc}", file=sys.stderr)
+        return 2
+
+    database: Database | None = None
+    try:
+        cookie_header = getpass.getpass(
+            "Paste the DVWA browser Cookie header (PHPSESSID=...; security=low): "
+        )
+        settings = Settings.from_environment()
+        database = Database(settings)
         with database.engine.connect() as connection:
             connection.execute(text("SELECT 1"))
         database.upgrade_schema()
@@ -85,7 +96,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"DVWA assessment failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     finally:
-        database.close()
+        if database is not None:
+            database.close()
 
 
 if __name__ == "__main__":
