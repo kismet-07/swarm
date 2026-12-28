@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. This feature branch adds local configuration, SQLite persistence, explicit authorization recording, and a minimal GET-only lab probe. The new code has not yet been executed in the user's Kali environment.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The initial SQLite persistence and one-request lab probe are implemented on this feature branch. Hostname-aware exact-origin scope and pinned-IP HTTP transport are now implemented but are awaiting Kali test execution.
 
 ## Approved architecture
 
@@ -39,7 +39,7 @@ Architecture rules:
 |---|---|
 | Python | 3.14.x primary; 3.13 secondary |
 | Desktop GUI | PySide6 |
-| HTTP | HTTPX |
+| HTTP | Initial pinned-socket HTTP/1.1 probe; HTTPX remains a planned engine dependency |
 | Validation | Pydantic |
 | ORM | SQLAlchemy 2.1 |
 | Migrations | Alembic (dependency installed; migration environment still pending) |
@@ -67,14 +67,16 @@ Architecture rules:
 - SQLite foreign-key enforcement, WAL mode, five-second busy timeout, and NORMAL synchronous mode.
 - Initial relational schema: projects, targets, authorization grants, and HTTP observations.
 - Explicit CLI authorization confirmation and a required authorization note.
-- Exact IP-literal target scope. DNS names, wildcard targets, non-HTTP(S) schemes, query strings, fragments, non-root paths, malformed URLs, unspecified IPs, and multicast IPs are rejected.
-- One GET request only. Redirects and environment proxies are disabled; TLS verification remains enabled.
+- Exact-origin scope for IP literals and fully-qualified DNS hostnames. Wildcards, credentials, alternate hosts, schemes, ports, query strings, fragments, and non-root paths are rejected.
+- DNS answers are resolved once. Every returned address must be globally routable; private, loopback, link-local, reserved, multicast, unspecified, and IPv4-mapped IPv6 answers are blocked.
+- The TCP socket connects directly to the validated IP literal, avoiding a second DNS lookup. HTTPS uses the exact authorized hostname for TLS SNI and certificate verification.
+- One GET request only. Redirects are not followed. The transport does not use environment proxies.
 - Response body is not stored. Only status, elapsed time, inspected byte count, and SHA-256 digest are persisted.
-- Automated tests cover settings, scope boundaries, SQLite pragmas/schema, HTTP transport behavior, and persistence.
+- Automated tests cover settings, scope boundaries, DNS validation, pinned-IP connection behavior, SQLite pragmas/schema, and persistence.
 
 **Important implementation boundary:** The first CLI uses SQLAlchemy metadata creation as a temporary bootstrap. Alembic migration scripts and the production migration startup path are not yet complete. The CLI is a development lab probe, not a complete scanner and not yet the final worker-process architecture.
 
-## Run the lab probe
+## Run the PortSwigger lab probe
 
 Sync this branch in Kali, activate the project's virtual environment, and install the editable package:
 
@@ -84,22 +86,22 @@ git switch --track origin/feature/config-sqlite-lab-http
 python -m pip install -e ".[dev]"
 ```
 
-Run the unit tests first:
+Run unit tests:
 
 ```bash
 python -m pytest -v
 ```
 
-Then probe only a lab machine you own or are explicitly authorized to test. Example target below is illustrative; replace it with your actual lab machine IP and HTTP port:
+Then probe only your active PortSwigger Academy lab instance or another system you are explicitly authorized to test:
 
 ```bash
 python -m swarm.lab_probe \
-  --target http://192.168.56.101:8080/ \
-  --authorization-note "Owned local lab machine; authorized for this assessment" \
+  --target "https://your-lab-id.web-security-academy.net/" \
+  --authorization-note "My active PortSwigger Web Security Academy lab instance" \
   --i-am-authorized
 ```
 
-The probe sends exactly one GET request to the exact origin-root URL. It does not crawl, fuzz, submit forms, follow redirects, or attempt exploitation.
+The probe sends exactly one GET request to the exact origin-root URL. It does not crawl, fuzz, submit forms, follow redirects, or attempt exploitation. DNS resolution is pinned to a validated public IP for the connection; TLS certificate verification remains enabled.
 
 Database default: `~/.local/share/swarm/swarm.db`.
 
@@ -112,7 +114,7 @@ Optional local configuration:
 
 The MVP excludes destructive testing, unrestricted data extraction, arbitrary OS command execution, stealth/evasion, and automatic exploitation.
 
-Further work must address DNS rebinding, resolved-IP validation, redirect revalidation, credential isolation, browser traffic enforcement, IPC authentication/schema limits, OS-level worker restrictions, evidence redaction, and proper migration handling before broader scanning is enabled.
+Further work must address credential isolation, browser traffic enforcement, IPC authentication/schema limits, OS-level worker restrictions, evidence redaction, and proper migration handling before broader scanning is enabled.
 
 SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP uses application-layer boundaries. A future multi-user PostgreSQL service would require RLS, least-privilege roles, and carefully constrained SECURITY DEFINER functions where justified.
 
