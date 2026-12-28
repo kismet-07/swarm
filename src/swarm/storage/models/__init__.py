@@ -80,7 +80,7 @@ class HttpObservation(Base):
 
 
 class DiscoveredEndpoint(Base):
-    """A passive endpoint candidate attached to one authorized project target."""
+    """A passive endpoint candidate associated with one project target."""
 
     __tablename__ = "discovered_endpoints"
     __table_args__ = (
