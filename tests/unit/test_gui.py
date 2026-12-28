@@ -347,6 +347,11 @@ def test_cancel_scan_no_keeps_worker_running(window, monkeypatch):
     assert window._scan_process is process
     assert window.start_button.text() == "CANCEL"
 
+    # The fake process intentionally remains alive during the assertion above.
+    # Clear the test double before fixture teardown so closeEvent does not open
+    # a real modal "scan running" dialog and block the pytest process.
+    window._scan_process = None
+
 
 def test_cancel_scan_yes_stops_worker_and_removes_empty_scan_records(window, monkeypatch):
     class RunningProcess:
