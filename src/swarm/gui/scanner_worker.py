@@ -1,0 +1,65 @@
+"""Spawned worker for the general website scanner.
+
+The worker performs network I/O only. It never opens or writes the database.
+Only bounded, body-free metadata crosses the process boundary.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from swarm.config import Settings
+from swarm.engines.scanner import run_website_scan
+from swarm.security.scanner_scope import ScannerTarget
+
+
+def scanner_process_entry(
+    event_queue: Any,
+    settings_data: dict[str, Any],
+    target_url: str,
+    max_pages: int = 25,
+) -> None:
+    try:
+        settings = Settings(**settings_data)
+        target = ScannerTarget.from_url(target_url)
+
+        def report_progress(done: int, maximum: int, url: str, status: int) -> None:
+            event_queue.put({
+                "type": "progress",
+                "done": done,
+                "maximum": maximum,
+                "url": url[:2048],
+                "status": status,
+            })
+
+        result = run_website_scan(
+            settings, target, max_pages=max_pages, progress_callback=report_progress
+        )
+        event_queue.put({
+            "type": "completed",
+            "target_url": result.target_url,
+            "skipped_out_of_scope": result.skipped_out_of_scope,
+            "observations": [
+                {
+                    "url": item.url,
+                    "status_code": item.status_code,
+                    "duration_ms": item.duration_ms,
+                    "response_bytes": item.response_bytes,
+                    "body_sha256": item.body_sha256,
+                }
+                for item in result.observations
+            ],
+            "findings": [
+                {
+                    "vulnerability_type": item.vulnerability_type,
+                    "title": item.title,
+                    "severity": item.severity,
+                    "confidence": item.confidence,
+                    "endpoint": item.endpoint,
+                    "parameter": item.parameter,
+                    "summary": item.summary,
+                }
+                for item in result.findings
+            ],
+        })
+    except Exception as exc:
+        event_queue.put({"type": "error", "error_type": type(exc).__name__})
