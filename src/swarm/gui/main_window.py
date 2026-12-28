@@ -31,7 +31,8 @@ from sqlalchemy import func, select
 
 from swarm import __version__
 from swarm.config import Settings
-from swarm.security.scope import ScopeViolation, TargetScope
+from swarm.security.scope import ScopeViolation
+from swarm.security.scanner_scope import ScannerTarget
 from swarm.storage.database import Database
 from swarm.storage.models import Project, SecurityFinding, Target
 
@@ -469,18 +470,18 @@ class MainWindow(QMainWindow):
     def _start_scan(self) -> None:
         target_url = self.target_input.text().strip()
         try:
-            TargetScope.from_target_url(target_url)
+            ScannerTarget.from_url(target_url)
         except (ScopeViolation, ValueError) as exc:
             QMessageBox.warning(self, "Invalid target", str(exc))
             return
 
-        # The GUI is deliberately honest until the general-purpose scanner
-        # orchestrator and its scope-enforced worker are implemented.
+        # Target parsing is path-prefix aware. The scanner orchestrator and
+        # scope-enforced worker are still being implemented.
         self.scan_progress.setRange(0, 100)
         self.scan_progress.setValue(0)
         self.scan_progress.setFormat("Not started")
         self.scan_status.setText(
-            "Target syntax and exact-origin scope validated. The general-purpose scanner engine "
+            "Target syntax and exact path-prefix scope validated. The general-purpose scanner engine "
             "is not connected yet; no network requests were sent."
         )
         QMessageBox.information(
