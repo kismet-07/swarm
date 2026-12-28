@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers have now been implemented, with Kali regression validation pending.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements.
 
 ## Approved architecture
 
@@ -137,7 +137,7 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 
 ### Milestone 4: Passive robots.txt and sitemap discovery
 
-**Status: Implemented; Kali Linux regression validation pending.**
+**Status: Implemented and verified in Kali Linux by the user.**
 
 - Parses caller-supplied robots.txt text without fetching it.
 - Extracts absolute HTTP(S) sitemap declarations and deduplicates them.
@@ -147,7 +147,7 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 - Rejects DTD/entity declarations and malformed XML; ignores invalid or non-HTTP(S) location values.
 - Applies bounded input sizes and candidate limits: 512 KiB / 10,000 rules for robots.txt, and 5 MiB / 5,000 locations for sitemap XML.
 - No network requests, crawling, XML external entity resolution, or recursive sitemap fetching are performed.
-- Regression tests have been added; results are pending execution in Kali Linux.
+- Regression coverage: 34 Discovery tests and 63 project-wide tests passed in Kali Linux; `pip check` reported no broken requirements.
 
 ## Not implemented yet
 
