@@ -1,7 +1,7 @@
 """Tests for the first usable SWARM desktop workflow."""
 
 import pytest
-from PySide6.QtWidgets import QApplication, QLineEdit
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
 
 from swarm.config import Settings
 from swarm.gui.main_window import MainWindow
@@ -61,3 +61,39 @@ def test_findings_table_is_read_only_and_has_expected_columns(window):
     assert window.findings_table.columnCount() == 6
     assert window.findings_table.rowCount() == 0
     assert not window.findings_table.editTriggers()
+
+
+
+def test_sqli_preflight_requires_explicit_authorization(window, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
+    window.authorization_note.setPlainText(
+        "Owned local DVWA instance for controlled testing"
+    )
+    window.cookie_input.setText(
+        "PHPSESSID=abcdefgh12345678; security=low"
+    )
+
+    window._start_assessment()
+
+    assert window._worker_process is None
+    with window.database.sessions() as session:
+        assert session.query(__import__("swarm.storage.models", fromlist=["Project"]).Project).count() == 0
+
+
+def test_sqli_preflight_rejects_invalid_cookie_before_creating_authorization(
+    window, monkeypatch
+):
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
+    window.authorization_note.setPlainText(
+        "Owned local DVWA instance for controlled testing"
+    )
+    window.authorization_check.setChecked(True)
+    window.cookie_input.setText("PHPSESSID=invalid; security=high")
+
+    window._start_assessment()
+
+    assert window._worker_process is None
+    with window.database.sessions() as session:
+        assert session.query(
+            __import__("swarm.storage.models", fromlist=["Project"]).Project
+        ).count() == 0
