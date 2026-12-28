@@ -517,5 +517,6 @@ from .openapi import (  # noqa: E402
     OpenAPIResult,
     OpenAPISecurityRequirement,
     OpenAPISecurityScheme,
+    OpenAPISecuritySchemeRequirement,
     parse_openapi_document,
 )
