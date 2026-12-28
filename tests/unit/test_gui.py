@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from swarm.config import Settings
 from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow
+from swarm.gui.sqli_workspace import SqlInjectionLabDialog
 from swarm.storage.database import Database
 from swarm.security.scanner_scope import ScannerTarget
 from swarm.storage.models import (
@@ -84,6 +85,7 @@ def test_scanner_has_general_authorized_target_and_expected_button(window):
     assert window.target_input.text() == ""
     assert window.target_input.isEnabled()
     assert window.start_button.text() == "SWARM IT"
+    assert window.sqli_lab_button.text() == "SQL INJECTION LAB (LOCAL DVWA)"
     assert window.scan_activity.count() == 0
     assert window.scan_progress.parentWidget().objectName() == "scanFooter"
     assert not hasattr(window, "authorization_note")
@@ -471,3 +473,26 @@ def test_scanner_result_rejects_out_of_scope_worker_url(window):
     window._scan_target = ScannerTarget.from_url("https://example.com/app")
     with pytest.raises(ValueError):
         window._validate_scanner_url(window._scan_target, "https://evil.example/app")
+
+
+
+def test_sql_injection_lab_displays_exact_payload_and_endpoint(window, qt_app):
+    dialog = SqlInjectionLabDialog(window.database, window.settings)
+    try:
+        dialog._add_test_event({
+            "type": "test_started",
+            "test_name": "boolean_true",
+            "payload": "1' AND '1'='1",
+            "endpoint": "/dvwa/vulnerabilities/sqli/",
+            "method": "GET",
+            "parameter": "id",
+            "parameter_location": "query",
+        })
+        assert dialog.payload_table.rowCount() == 1
+        assert dialog.payload_table.item(0, 1).text() == "1' AND '1'='1"
+        assert dialog.payload_table.item(0, 2).text() == "/dvwa/vulnerabilities/sqli/"
+        assert dialog.payload_table.item(0, 3).text() == "GET"
+        assert dialog.payload_table.item(0, 4).text() == "id (query)"
+        assert dialog.cookie_field.echoMode() == dialog.cookie_field.EchoMode.Password
+    finally:
+        dialog.close()
