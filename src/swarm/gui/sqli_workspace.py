@@ -42,6 +42,7 @@ class SqlInjectionLabDialog(QDialog):
         self.context = None
         self.process = None
         self.event_queue = None
+        self._cookie_sender = None
         self._terminal_event_received = False
 
         self.setWindowTitle("SWARM - SQL Injection Lab")
@@ -153,15 +154,15 @@ class SqlInjectionLabDialog(QDialog):
 
         context = multiprocessing.get_context("spawn")
         self.event_queue = context.Queue(maxsize=16)
+        from swarm.gui.sqli_worker import sqli_lab_process_entry
+        cookie_receiver, self._cookie_sender = context.Pipe(duplex=False)
         self.process = context.Process(
-            target=__import__(
-                "swarm.gui.sqli_worker", fromlist=["sqli_lab_process_entry"]
-            ).sqli_lab_process_entry,
+            target=sqli_lab_process_entry,
             args=(
                 self.event_queue,
                 self.settings.model_dump(mode="python"),
                 self.TARGET_URL,
-                cookie,
+                cookie_receiver,
             ),
             name="swarm-dvwa-sqli-worker",
             daemon=True,
@@ -174,8 +175,10 @@ class SqlInjectionLabDialog(QDialog):
         self.payload_table.setRowCount(0)
         try:
             self.process.start()
-            # Drop the parent's copy of process arguments after spawn.
-            self.process._args = ()
+            self._cookie_sender.send(cookie)
+            self._cookie_sender.close()
+            self._cookie_sender = None
+            cookie = ""
         except Exception as exc:
             self._cleanup_worker()
             self.status_label.setText(
@@ -281,7 +284,13 @@ class SqlInjectionLabDialog(QDialog):
             if self.process.is_alive():
                 self.process.terminate()
                 self.process.join(timeout=2)
-            self.process.close()
+            try:
+                self.process.close()
+            except ValueError:
+                pass
+        if self._cookie_sender is not None:
+            self._cookie_sender.close()
+            self._cookie_sender = None
         if self.event_queue is not None:
             self.event_queue.close()
             self.event_queue.join_thread()
