@@ -31,11 +31,23 @@ def sqli_lab_process_entry(
                 "parameter_location": "query",
             })
 
+        def report_result(test_name: str, response, result_rows: int | None) -> None:
+            event_queue.put({
+                "type": "test_completed",
+                "test_name": test_name,
+                "status_code": response.status_code,
+                "duration_ms": response.duration_ms,
+                "response_bytes": response.response_bytes,
+                "body_sha256": response.body_sha256,
+                "result_rows": result_rows,
+            })
+
         result = run_dvwa_sqli_probe(
             settings,
             target_url=target_url,
             cookie_header=cookie_header,
             progress_callback=report_test,
+            result_callback=report_result,
         )
         event_queue.put({
             "type": "completed",
