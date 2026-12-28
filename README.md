@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers have now been implemented, with Kali regression validation pending.
 
 ## Approved architecture
 
@@ -135,11 +135,25 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 - JavaScript extraction is heuristic, not a JavaScript interpreter. Dynamic expressions and template literals are ignored; false positives are possible. It performs no execution or network access.
 - Combined Discovery regression coverage: 23 tests passed in Kali Linux. The complete project suite passed with 52 tests and 0 failures; `pip check` reported no broken requirements.
 
+### Milestone 4: Passive robots.txt and sitemap discovery
+
+**Status: Implemented; Kali Linux regression validation pending.**
+
+- Parses caller-supplied robots.txt text without fetching it.
+- Extracts absolute HTTP(S) sitemap declarations and deduplicates them.
+- Groups User-agent declarations with Allow and Disallow path patterns.
+- Does not interpret robots rules as authorization or scope permission.
+- Parses sitemap XML urlset documents and sitemapindex documents, including namespaced XML.
+- Rejects DTD/entity declarations and malformed XML; ignores invalid or non-HTTP(S) location values.
+- Applies bounded input sizes and candidate limits: 512 KiB / 10,000 rules for robots.txt, and 5 MiB / 5,000 locations for sitemap XML.
+- No network requests, crawling, XML external entity resolution, or recursive sitemap fetching are performed.
+- Regression tests have been added; results are pending execution in Kali Linux.
+
 ## Not implemented yet
 
 - GUI project/target/authorization management.
 - Background worker process, supervisor, IPC, cancellation, and job queue.
-- Active crawling, robots.txt/sitemap parsing, OpenAPI import, and HAR import.
+- Active crawling, OpenAPI import, and HAR import.
 - HTTP methods beyond the single GET lab probe.
 - Request/response evidence storage and reporting.
 - SQL injection detection.
