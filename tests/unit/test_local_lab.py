@@ -3,6 +3,7 @@ import json
 import pytest
 from sqlalchemy import select
 
+from swarm import dvwa_sqli
 from swarm.config import Settings
 from swarm.core import dvwa_assessment
 from swarm.core.dvwa_assessment import run_dvwa_sqli_assessment
@@ -43,6 +44,36 @@ GOOD_COOKIE = "PHPSESSID=Abcdef1234567890; security=low"
         "http://user@127.0.0.1/dvwa",
     ],
 )
+
+def test_cli_rejects_invalid_target_before_prompting_for_cookie(monkeypatch, capsys) -> None:
+    def unexpected_prompt(*_args, **_kwargs):
+        pytest.fail("CLI must validate the target before requesting the session cookie.")
+
+    monkeypatch.setattr(dvwa_sqli.getpass, "getpass", unexpected_prompt)
+    exit_code = dvwa_sqli.main(
+        [
+            "--target", "http://example.com/",
+            "--authorization-note", "Authorized local test target",
+            "--i-am-authorized",
+        ]
+    )
+    assert exit_code == 2
+    assert "Preflight validation failed" in capsys.readouterr().err
+
+
+def test_cli_rejects_short_authorization_note_before_prompting_for_cookie(monkeypatch) -> None:
+    def unexpected_prompt(*_args, **_kwargs):
+        pytest.fail("CLI must validate authorization metadata before requesting the cookie.")
+
+    monkeypatch.setattr(dvwa_sqli.getpass, "getpass", unexpected_prompt)
+    exit_code = dvwa_sqli.main(
+        [
+            "--authorization-note", "short",
+            "--i-am-authorized",
+        ]
+    )
+    assert exit_code == 2
+
 def test_local_lab_scope_rejects_anything_outside_fixed_target(url: str) -> None:
     with pytest.raises(ScopeViolation):
         LocalLabScope.from_target_url(url)
