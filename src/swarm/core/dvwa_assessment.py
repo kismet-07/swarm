@@ -7,6 +7,9 @@ from dataclasses import dataclass
 
 from swarm.config import Settings
 from swarm.engines.sql.dvwa import (
+    DVWA_BOOLEAN_BASELINE,
+    DVWA_BOOLEAN_FALSE,
+    DVWA_BOOLEAN_TRUE,
     DvwaBooleanSqliDetector,
     DvwaSqliResult,
     DvwaTestObservation,
@@ -105,9 +108,9 @@ def persist_dvwa_sqli_result(
 
     expected_names = ("baseline", "boolean_true", "boolean_false")
     expected_urls = {
-        "baseline": scope.request_url(DvwaBooleanSqliDetector.BASELINE),
-        "boolean_true": scope.request_url(DvwaBooleanSqliDetector.TRUE_CONDITION),
-        "boolean_false": scope.request_url(DvwaBooleanSqliDetector.FALSE_CONDITION),
+        "baseline": scope.request_url(DVWA_BOOLEAN_BASELINE),
+        "boolean_true": scope.request_url(DVWA_BOOLEAN_TRUE),
+        "boolean_false": scope.request_url(DVWA_BOOLEAN_FALSE),
     }
     if tuple(item.test_name for item in result.observations) != expected_names:
         raise ValueError("Assessment result does not contain the three expected checks.")
