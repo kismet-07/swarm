@@ -16,7 +16,7 @@ import ssl
 import time
 from collections import deque
 from dataclasses import dataclass
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from swarm.config import Settings
 from swarm.engines.discovery import parse_html_document
@@ -223,7 +223,20 @@ def run_website_scan(
                     summary=f"The response from {urlsplit(url).netloc} did not include {header}.",
                 )
 
-        if depth >= _MAX_DEPTH or observation.status_code in _REDIRECT_STATUSES:
+        if observation.status_code in _REDIRECT_STATUSES:
+            location = response_headers.get("location")
+            if location and len(location) <= _MAX_URL_LENGTH:
+                redirected = urljoin(url, location)
+                try:
+                    _request_url(target, redirected)
+                except ScopeViolation:
+                    skipped += 1
+                else:
+                    if redirected not in queued and len(queued) < 500:
+                        queued.add(redirected)
+                        queue.appendleft((redirected, depth))
+            continue
+        if depth >= _MAX_DEPTH:
             continue
         media_type = observation.content_type.split(";", 1)[0].strip().lower()
         if media_type not in {"text/html", "application/xhtml+xml"}:
