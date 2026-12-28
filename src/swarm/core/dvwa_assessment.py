@@ -167,6 +167,12 @@ def result_from_worker_payload(payload: dict[str, object]) -> DvwaSqliResult:
 
     observations: list[DvwaTestObservation] = []
     expected_names = ("baseline", "boolean_true", "boolean_false")
+    scope = LocalLabScope.from_target_url("http://127.0.0.1/dvwa")
+    expected_urls = {
+        "baseline": scope.request_url(DvwaBooleanSqliDetector.BASELINE),
+        "boolean_true": scope.request_url(DvwaBooleanSqliDetector.TRUE_CONDITION),
+        "boolean_false": scope.request_url(DvwaBooleanSqliDetector.FALSE_CONDITION),
+    }
     for expected_name, raw in zip(expected_names, raw_observations, strict=True):
         if not isinstance(raw, dict) or raw.get("test_name") != expected_name:
             raise ValueError("Worker result contains an invalid check identity.")
@@ -178,18 +184,18 @@ def result_from_worker_payload(payload: dict[str, object]) -> DvwaSqliResult:
         result_rows = raw.get("result_rows")
         if (
             not isinstance(requested_url, str)
-            or not requested_url.startswith("http://127.0.0.1:80/dvwa/vulnerabilities/sqli/")
-            or not isinstance(status_code, int)
+            or requested_url != expected_urls[expected_name]
+            or type(status_code) is not int
             or status_code != 200
-            or not isinstance(duration_ms, int)
-            or duration_ms < 0
-            or not isinstance(response_bytes, int)
-            or response_bytes < 0
+            or type(duration_ms) is not int
+            or not 0 <= duration_ms <= 60_000
+            or type(response_bytes) is not int
+            or not 0 <= response_bytes <= 10_485_760
             or not isinstance(body_sha256, str)
             or len(body_sha256) != 64
             or any(char not in "0123456789abcdef" for char in body_sha256)
-            or not isinstance(result_rows, int)
-            or result_rows < 0
+            or type(result_rows) is not int
+            or not 0 <= result_rows <= 100_000
         ):
             raise ValueError("Worker result contains invalid observation metadata.")
         response = LocalLabResponse(
@@ -219,8 +225,15 @@ def result_from_worker_payload(payload: dict[str, object]) -> DvwaSqliResult:
         or len(summary) > 2000
     ):
         raise ValueError("Worker result summary is invalid.")
-    if vulnerable != (confidence > 0):
-        raise ValueError("Worker vulnerability and confidence values disagree.")
+    expected_vulnerable = (
+        observations[0].result_rows > 0
+        and observations[1].result_rows == observations[0].result_rows
+        and observations[2].result_rows == 0
+    )
+    if vulnerable != expected_vulnerable:
+        raise ValueError("Worker vulnerability result does not match its observations.")
+    if confidence != (0.95 if expected_vulnerable else 0.0):
+        raise ValueError("Worker confidence does not match the fixed detector policy.")
 
     return DvwaSqliResult(
         vulnerable=vulnerable,
