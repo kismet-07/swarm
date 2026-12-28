@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The 27-test pre-migration baseline passed in Kali. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The post-migration full test suite is still pending.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The first passive HTML discovery parser and its regression tests have now been added; their Kali test run is pending.
 
 ## Approved architecture
 
@@ -124,7 +124,7 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 
 - GUI project/target/authorization management.
 - Background worker process, supervisor, IPC, cancellation, and job queue.
-- Discovery/crawling.
+- Active crawling, JavaScript endpoint extraction, robots.txt/sitemap parsing, OpenAPI import, and HAR import.
 - HTTP methods beyond the single GET lab probe.
 - Request/response evidence storage and reporting.
 - SQL injection detection.
