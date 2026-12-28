@@ -80,6 +80,11 @@ class _MutableEndpoint:
             values.append(value)
 
     def add_parameter(self, parameter: InventoryParameter) -> None:
+        if (not isinstance(parameter.name, str) or not parameter.name
+                or len(parameter.name) > _MAX_PARAMETER_NAME_CHARS
+                or any(ord(char) < 0x20 or ord(char) == 0x7F for char in parameter.name)
+                or parameter.location not in {"path", "query", "header", "cookie", "body"}):
+            return
         identity = (parameter.name, parameter.location)
         for index, existing in enumerate(self.parameters):
             if (existing.name, existing.location) == identity:
@@ -108,9 +113,12 @@ def _canonical_absolute_url(value: object) -> str | None:
         scheme = parts.scheme.lower()
         if scheme not in {"http", "https"} or not parts.hostname:
             return None
-        if parts.username is not None or parts.password is not None or "%" in parts.hostname:
+        if (parts.username is not None or parts.password is not None
+                or "%" in parts.hostname or parts.hostname.endswith(".")):
             return None
         port = parts.port
+        if port == 0:
+            return None
         try:
             address = ipaddress.ip_address(parts.hostname)
             host = address.compressed
