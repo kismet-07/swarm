@@ -34,6 +34,7 @@ def test_accepts_public_origin_with_path_prefix():
         "http://127.0.0.1/dvwa#fragment",
         "http://127.0.0.1/dvwa/../admin",
         "http://127.0.0.1/dvwa%2fadmin",
+        "http://127.0.0.1/dvwa/%2e%2e/admin",
         "http://127.0.0.1:/dvwa",
         "http://127.0.0.1\\/dvwa",
     ],
