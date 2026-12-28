@@ -218,7 +218,10 @@ The repository retains the narrowly scoped DVWA boolean-SQLi adapter as a regres
 - Replaces **SQLi Lab** with **Scanner**.
 - Removes the visible Authorization Record, explicit DVWA ownership checkbox, and DVWA cookie input.
 - Scanner target input is editable and labeled **Authorized Target**; primary action is **Check Vulnerability**.
-- Adds a progress indicator placeholder. It must only display real worker progress after the scanner orchestrator is connected; no fabricated completion percentage is allowed.
+- Connects the Scanner action to a spawned, network-only worker. The Core GUI process owns database writes and validates worker results before persistence.
+- Performs bounded same-origin, same-port, path-prefix GET crawling (maximum 25 pages, depth 2, bounded links and response bodies), with DNS pinning and TLS verification. Redirects are not followed, forms are not submitted, and discovered query values are not replayed.
+- Reports actual page progress and completion state in the progress bar. Persists HTTP observation metadata and findings through the Core process.
+- Initial active detection coverage is limited to missing HTTP security headers (CSP, HSTS on HTTPS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy). This is not yet a comprehensive vulnerability scanner and does not currently test SQL injection, XSS, authentication, authorization, or business logic.
 - Findings supports a right-click context menu: Copy URL, Mark as False Positive, Send to SQL Injection, and Send to XSS.
 - Copy URL reconstructs the endpoint and parameter name without inventing or exposing an injection value.
 - Adds finding lifecycle status and a sidebar count for findings with status `new`.
@@ -226,7 +229,7 @@ The repository retains the narrowly scoped DVWA boolean-SQLi adapter as a regres
 - Adds Alembic revision `0004_finding_status`; existing findings receive status `new`.
 - The visible authorization form is removed. Internal authorization records remain in the data model for auditability and to preserve the finding-to-authorization relationship.
 
-**Implementation boundary:** the general-purpose scanner worker and the SQL Injection/XSS verification engines are not implemented by this GUI refactor. The Scanner action validates the exact-origin target but does not send a request. The two specialized workspaces currently load the selected finding context but do not execute verification. These are the next implementation tasks, not completed capabilities.
+**Implementation boundary:** the first active Scanner worker is now connected, but its detection coverage is deliberately narrow and requires user validation in Kali. The SQL Injection/XSS verification engines are still not connected; their workspaces currently load finding context only. The current header checks are hardening observations, not proof of exploitable vulnerabilities.
 
 ## Product module direction
 
@@ -240,8 +243,8 @@ Both modules share project/target management, authorization, centralized scope e
 ## Not implemented yet
 
 - GUI project/target/authorization management.
-- Background worker process, supervisor, IPC, cancellation, and job queue.
-- Active crawling.
+- Generic worker supervisor, versioned/authenticated IPC, cancellation, and job queue.
+- Comprehensive web vulnerability coverage and specialized SQLi/XSS verification.
 - HTTP methods beyond the single GET lab probe.
 - General-purpose evidence management and reporting.
 - General-purpose SQL injection detection beyond the fixed DVWA lab check.
