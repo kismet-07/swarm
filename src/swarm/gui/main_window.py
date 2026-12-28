@@ -528,11 +528,11 @@ class MainWindow(QMainWindow):
         self._refresh_findings()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API naming
-        if self._worker_process is not None and self._worker_process.is_alive():
+        if self._worker_process is not None:
             QMessageBox.information(
                 self,
-                "Assessment still running",
-                "Wait for the active assessment to finish before closing SWARM.",
+                "Assessment result pending",
+                "Wait for the worker result to be collected and saved before closing SWARM.",
             )
             event.ignore()
             return
