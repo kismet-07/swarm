@@ -183,13 +183,30 @@ def _add_candidate(
     )
     if normalized_url is None:
         return None
-    key = (url_kind, normalized_method, normalized_url)
+    # Query-string names are parameter metadata, not endpoint identity.
+    # This merges /path?a=1 and /path?b=2 while retaining only blank values.
+    parts = urlsplit(normalized_url)
+    identity_url = (
+        urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+        if url_kind == "absolute"
+        else normalized_url
+    )
+    key = (url_kind, normalized_method, identity_url)
     endpoint = inventory.get(key)
     if endpoint is None:
         if len(inventory) >= _MAX_INVENTORY_ENDPOINTS:
             return None
         endpoint = _MutableEndpoint(normalized_method, normalized_url, url_kind)
         inventory[key] = endpoint
+    if url_kind == "absolute":
+        for name, _value in parse_qsl(
+            parts.query,
+            keep_blank_values=True,
+            max_num_fields=_MAX_PARAMETERS_PER_ENDPOINT,
+        ):
+            endpoint.add_parameter(
+                InventoryParameter(name=name, location="query", input_type="url")
+            )
     endpoint.add_unique("sources", source)
     return endpoint
 
