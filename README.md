@@ -83,8 +83,8 @@ Architecture rules:
 Sync this branch in Kali, activate the project's virtual environment, and install the editable package:
 
 ```bash
-git fetch origin
-git switch --track origin/feature/config-sqlite-lab-http
+git switch main
+git pull --ff-only origin main
 python -m pip install -e ".[dev]"
 ```
 
