@@ -231,21 +231,21 @@ _JS_ENDPOINT_PATTERNS = (
     (
         "GET",
         re.compile(
-            r"""\\bfetch\\s*\\(\\s*(?P<quote>['"])(?P<url>[^'"\\\\\\r\\n]{1,8192})(?P=quote)""",
+            r"""\bfetch\s*\(\s*(?P<quote>['"])(?P<url>[^'"\\\r\n]{1,8192})(?P=quote)""",
             re.IGNORECASE,
         ),
     ),
     (
         None,
         re.compile(
-            r"""\\baxios\\s*\\.\\s*(?P<method>get|post|put|patch|delete|head|options)\\s*\\(\\s*(?P<quote>['"])(?P<url>[^'"\\\\\\r\\n]{1,8192})(?P=quote)""",
+            r"""\baxios\s*\.\s*(?P<method>get|post|put|patch|delete|head|options)\s*\(\s*(?P<quote>['"])(?P<url>[^'"\\\r\n]{1,8192})(?P=quote)""",
             re.IGNORECASE,
         ),
     ),
     (
         None,
         re.compile(
-            r"""\\.\\s*open\\s*\\(\\s*(?P<method_quote>['"])(?P<method>GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?P=method_quote)\\s*,\\s*(?P<quote>['"])(?P<url>[^'"\\\\\\r\\n]{1,8192})(?P=quote)""",
+            r"""\.\s*open\s*\(\s*(?P<method_quote>['"])(?P<method>GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?P=method_quote)\s*,\s*(?P<quote>['"])(?P<url>[^'"\\\r\n]{1,8192})(?P=quote)""",
             re.IGNORECASE,
         ),
     ),
