@@ -23,7 +23,7 @@ class HttpProbeResult:
 
 
 class HttpAssessmentClient:
-    """GET-only initial transport; redirects and environment proxies are disabled."""
+    """GET-only initial transport; redirects, proxies, and compression are disabled."""
 
     def __init__(self, settings: Settings) -> None:
         self._timeout = settings.http_timeout_seconds
@@ -39,9 +39,16 @@ class HttpAssessmentClient:
             trust_env=False,
             limits=httpx.Limits(max_connections=1, max_keepalive_connections=0),
         ) as client:
-            with client.stream("GET", scope.target_url, headers={"User-Agent": "SWARM-LabProbe/0.1"}) as response:
+            with client.stream(
+                "GET",
+                scope.target_url,
+                headers={
+                    "User-Agent": "SWARM-LabProbe/0.1",
+                    "Accept-Encoding": "identity",
+                },
+            ) as response:
                 body = bytearray()
-                for chunk in response.iter_bytes():
+                for chunk in response.iter_raw():
                     remaining = self._max_response_bytes - len(body)
                     if remaining <= 0:
                         break
