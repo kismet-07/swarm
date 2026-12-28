@@ -155,6 +155,9 @@ def test_boolean_detector_confirms_only_expected_true_false_differential(monkeyp
     assert result.vulnerable is True
     assert result.confidence == 0.95
     assert [item.result_rows for item in result.observations] == [1, 1, 0]
+    assert [item.payload for item in result.observations] == [
+        "1", "1' AND '1'='1", "1' AND '1'='2"
+    ]
 
 
 def test_dvwa_assessment_persists_finding_and_sanitized_evidence(monkeypatch, tmp_path) -> None:
@@ -242,3 +245,40 @@ def test_dvwa_assessment_requires_explicit_authorization(tmp_path) -> None:
             )
     finally:
         database.close()
+
+
+
+def test_worker_payload_parser_rejects_modified_payload_and_accepts_exact_payloads() -> None:
+    from swarm.core.dvwa_assessment import result_from_worker_payload
+    from swarm.security.local_lab import LocalLabScope
+
+    scope = LocalLabScope.from_target_url("http://127.0.0.1/dvwa")
+    cases = (
+        ("baseline", "1", 1),
+        ("boolean_true", "1' AND '1'='1", 1),
+        ("boolean_false", "1' AND '1'='2", 0),
+    )
+    payload = {
+        "vulnerable": True,
+        "confidence": 0.95,
+        "summary": "Controlled boolean differential confirmed.",
+        "observations": [
+            {
+                "test_name": name,
+                "payload": value,
+                "requested_url": scope.request_url(value),
+                "status_code": 200,
+                "duration_ms": 10,
+                "response_bytes": 100,
+                "body_sha256": "c" * 64,
+                "result_rows": rows,
+            }
+            for name, value, rows in cases
+        ],
+    }
+    parsed = result_from_worker_payload(payload)
+    assert [item.payload for item in parsed.observations] == [value for _, value, _ in cases]
+
+    payload["observations"][1]["payload"] = "1 OR 1=1"
+    with pytest.raises(ValueError, match="invalid observation metadata"):
+        result_from_worker_payload(payload)
