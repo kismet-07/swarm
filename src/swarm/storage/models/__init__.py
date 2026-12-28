@@ -230,3 +230,39 @@ class DiscoverySecurityScope(Base):
     )
     scope: Mapped[str] = mapped_column(String(256), nullable=False)
     scheme: Mapped[DiscoverySecurityScheme] = relationship(back_populates="scopes")
+
+
+
+class SecurityFinding(Base):
+    """A verified security finding with bounded, non-secret evidence metadata."""
+
+    __tablename__ = "security_findings"
+    __table_args__ = (
+        CheckConstraint(
+            "severity IN ('info', 'low', 'medium', 'high', 'critical')",
+            name="ck_security_finding_severity",
+        ),
+        CheckConstraint(
+            "confidence >= 0 AND confidence <= 100",
+            name="ck_security_finding_confidence",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    target_id: Mapped[str] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    authorization_id: Mapped[str] = mapped_column(
+        ForeignKey("authorization_grants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    vulnerability_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)
+    confidence: Mapped[int] = mapped_column(Integer, nullable=False)
+    endpoint: Mapped[str] = mapped_column(String(2048), nullable=False)
+    parameter: Mapped[str] = mapped_column(String(128), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
