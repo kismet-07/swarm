@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import ipaddress
+import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from . import DiscoveryResult, EndpointCandidate, SitemapResult
@@ -20,6 +21,7 @@ _MAX_INVENTORY_ENDPOINTS = 20_000
 _MAX_PARAMETERS_PER_ENDPOINT = 512
 _MAX_PARAMETER_NAME_CHARS = 256
 _MAX_URL_CHARS = 8_192
+_HTTP_TOKEN = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +85,12 @@ class _MutableEndpoint:
         if (not isinstance(parameter.name, str) or not parameter.name
                 or len(parameter.name) > _MAX_PARAMETER_NAME_CHARS
                 or any(ord(char) < 0x20 or ord(char) == 0x7F for char in parameter.name)
+                or not isinstance(parameter.location, str)
                 or parameter.location not in {"path", "query", "header", "cookie", "body"}):
+            return
+        try:
+            parameter.name.encode("utf-8")
+        except UnicodeEncodeError:
             return
         identity = (parameter.name, parameter.location)
         for index, existing in enumerate(self.parameters):
@@ -125,7 +132,9 @@ def _canonical_absolute_url(value: object) -> str | None:
             netloc = f"[{host}]" if address.version == 6 else host
         except ValueError:
             host = parts.hostname.encode("idna").decode("ascii").lower()
-            if not host:
+            labels = host.split(".")
+            label_pattern = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+            if not host or any(not label_pattern.fullmatch(label) for label in labels):
                 return None
             netloc = host
         if port is not None and port != (443 if scheme == "https" else 80):
