@@ -184,7 +184,7 @@ def test_security_schemes_and_oauth_flow_names_are_metadata_only() -> None:
                 "oidc": {"type": "openIdConnect", "openIdConnectUrl": "https://auth.example.test/.well-known/openid-configuration"},
             }
         },
-        "security": [{"apiKey": [], "oauth": ["read:items"]}],
+        "security": [{"apiKey": [], "oauth": ["read:items"]}, {"oidc": []}, {}],
         "paths": {"/items": {"get": {"responses": {"200": {"description": "OK"}}}}},
     }
     result = parse_openapi_document(json.dumps(source), DOCUMENT_URL)
@@ -194,7 +194,9 @@ def test_security_schemes_and_oauth_flow_names_are_metadata_only() -> None:
     assert schemes["oauth"].oauth_flows == ("clientCredentials",)
     assert schemes["oidc"].open_id_connect_url == "https://auth.example.test/.well-known/openid-configuration"
     assert result.security_requirements[0].schemes[1].scopes == ("read:items",)
-    assert len(result.security_requirements) == 1
+    assert len(result.security_requirements) == 3
+    assert result.security_requirements[1].schemes[0].scheme_name == "oidc"
+    assert result.security_requirements[2].schemes == ()
 
 
 @pytest.mark.parametrize("format_name,source", [
