@@ -43,6 +43,7 @@ class SqlInjectionLabDialog(QDialog):
         self.process = None
         self.event_queue = None
         self._cookie_sender = None
+        self._cookie_receiver = None
         self._terminal_event_received = False
 
         self.setWindowTitle("SWARM - SQL Injection Lab")
@@ -109,7 +110,7 @@ class SqlInjectionLabDialog(QDialog):
         self.run_button = QPushButton("RUN SQLi LAB")
         self.run_button.clicked.connect(self._start_assessment)
         self.close_button = QPushButton("Close")
-        self.close_button.clicked.connect(self.reject)
+        self.close_button.clicked.connect(self.close)
         actions.addStretch()
         actions.addWidget(self.run_button)
         actions.addWidget(self.close_button)
@@ -155,14 +156,14 @@ class SqlInjectionLabDialog(QDialog):
         context = multiprocessing.get_context("spawn")
         self.event_queue = context.Queue(maxsize=16)
         from swarm.gui.sqli_worker import sqli_lab_process_entry
-        cookie_receiver, self._cookie_sender = context.Pipe(duplex=False)
+        self._cookie_receiver, self._cookie_sender = context.Pipe(duplex=False)
         self.process = context.Process(
             target=sqli_lab_process_entry,
             args=(
                 self.event_queue,
                 self.settings.model_dump(mode="python"),
                 self.TARGET_URL,
-                cookie_receiver,
+                self._cookie_receiver,
             ),
             name="swarm-dvwa-sqli-worker",
             daemon=True,
@@ -175,6 +176,8 @@ class SqlInjectionLabDialog(QDialog):
         self.payload_table.setRowCount(0)
         try:
             self.process.start()
+            self._cookie_receiver.close()
+            self._cookie_receiver = None
             self._cookie_sender.send(cookie)
             self._cookie_sender.close()
             self._cookie_sender = None
@@ -288,6 +291,9 @@ class SqlInjectionLabDialog(QDialog):
                 self.process.close()
             except ValueError:
                 pass
+        if self._cookie_receiver is not None:
+            self._cookie_receiver.close()
+            self._cookie_receiver = None
         if self._cookie_sender is not None:
             self._cookie_sender.close()
             self._cookie_sender = None
