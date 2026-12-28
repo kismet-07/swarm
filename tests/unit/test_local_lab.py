@@ -63,6 +63,12 @@ def test_local_lab_scope_cannot_be_constructed_with_overridden_fields() -> None:
         )
 
 
+def test_local_lab_scope_rejects_arbitrary_injection_values() -> None:
+    scope = LocalLabScope.from_target_url("http://127.0.0.1/dvwa")
+    with pytest.raises(ValueError, match="three fixed"):
+        scope.request_url("1 UNION SELECT user, password FROM users")
+
+
 @pytest.mark.parametrize(
     "cookie",
     [
