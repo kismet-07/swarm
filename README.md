@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements. The offline OpenAPI 3.0/3.1 JSON/YAML importer and its regression tests are implemented on the current feature branch and are pending user validation in Kali Linux.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements. The offline OpenAPI 3.0/3.1 JSON/YAML importer and regression tests are user-reported green in Kali Linux. The offline HAR 1.2 importer and its regression tests are user-validated green in Kali Linux.
 
 ## Approved architecture
 
@@ -83,8 +83,8 @@ Architecture rules:
 Sync this branch in Kali, activate the project's virtual environment, and install the editable package:
 
 ```bash
-git fetch origin
-git switch --track origin/feature/config-sqlite-lab-http
+git switch main
+git pull --ff-only origin main
 python -m pip install -e ".[dev]"
 ```
 
@@ -153,7 +153,7 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 
 ### Milestone 5: Passive OpenAPI 3.0/3.1 import
 
-**Status: Implemented on the feature branch; pending user validation in Kali Linux.**
+**Status: Implemented and user-validated in Kali Linux; focused and full test suites were reported green.**
 
 - Imports caller-supplied OpenAPI 3.0.x and 3.1.x documents in JSON or YAML format.
 - Parses API title/version, server URL templates, paths, HTTP operations, operation IDs, path/query/header/cookie parameters, request-body media types, security schemes, and security requirements.
@@ -165,11 +165,23 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 - Server URLs and operation paths are untrusted metadata only. They do not grant authorization or scope. Every future request must pass the central authorization and scope checks.
 - OpenAPI 2.0/Swagger is not supported by this milestone.
 
+### Milestone 6: Passive HAR 1.2 import
+
+**Status: Implemented and user-validated in Kali Linux; focused and full test suites reported green.**
+
+- Parses caller-supplied HAR 1.2 JSON offline. It performs no network requests and does not execute imported content.
+- Extracts request method, sanitized URL, request header names, cookie names, query/body parameter names, request content type, response status, and response content type.
+- Removes query-string values from returned URLs; retains parameter names only. Header, cookie, form/body, and response-body values are never copied into result objects.
+- Path segments are preserved and may contain identifiers. Treat all imported URLs as untrusted candidates and enforce centralized authorization and exact scope before any future request.
+- Invalid/non-HTTP URLs and invalid methods are counted as skipped entries. Malformed document structure fails the import instead of silently discarding entries.
+- Limits: 10 MiB input, 5,000 entries, 100,000 JSON nodes, 64 nesting levels, 8,192 characters per URL, 200 header/cookie names, and 256 query/body parameter names per location.
+- Rejects duplicate JSON keys and non-standard JSON constants. Response content, request body text, header values, cookie values, and parameter values are not retained.
+- No HAR network replay, authentication replay, or request scheduling is implemented.
 ## Not implemented yet
 
 - GUI project/target/authorization management.
 - Background worker process, supervisor, IPC, cancellation, and job queue.
-- Active crawling and HAR import.
+- Active crawling.
 - HTTP methods beyond the single GET lab probe.
 - Request/response evidence storage and reporting.
 - SQL injection detection.
