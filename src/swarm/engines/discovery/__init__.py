@@ -276,28 +276,34 @@ def parse_javascript_endpoints(
     if normalized_script_url is None:
         raise ValueError("script_url must be a valid absolute HTTP(S) URL")
 
+    matches = [
+        (match.start(), fixed_method, match)
+        for fixed_method, pattern in _JS_ENDPOINT_PATTERNS
+        for match in pattern.finditer(source)
+    ]
+    matches.sort(key=lambda item: item[0])
+
     candidates: list[EndpointCandidate] = []
     seen: set[tuple[str, str]] = set()
-    for fixed_method, pattern in _JS_ENDPOINT_PATTERNS:
-        for match in pattern.finditer(source):
-            raw_url = match.group("url")
-            url = _normalize_http_url(raw_url, base_url=normalized_script_url)
-            if url is None:
-                continue
-            method = (
-                match.groupdict().get("fetch_method")
-                or fixed_method
-                or match.groupdict().get("method")
-                or "GET"
-            ).upper()
-            key = (method, url)
-            if key in seen:
-                continue
-            seen.add(key)
-            candidates.append(
-                EndpointCandidate(url, method, "javascript", _query_parameters(url))
-            )
-            if len(candidates) >= _MAX_JAVASCRIPT_ENDPOINTS:
-                return tuple(candidates)
+    for _position, fixed_method, match in matches:
+        raw_url = match.group("url")
+        url = _normalize_http_url(raw_url, base_url=normalized_script_url)
+        if url is None:
+            continue
+        method = (
+            match.groupdict().get("fetch_method")
+            or fixed_method
+            or match.groupdict().get("method")
+            or "GET"
+        ).upper()
+        key = (method, url)
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(
+            EndpointCandidate(url, method, "javascript", _query_parameters(url))
+        )
+        if len(candidates) >= _MAX_JAVASCRIPT_ENDPOINTS:
+            return tuple(candidates)
 
     return tuple(candidates)
