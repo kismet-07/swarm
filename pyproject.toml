@@ -24,6 +24,7 @@ dev = [
 
 [project.scripts]
 swarm = "swarm.app:main"
+swarm-lab-probe = "swarm.lab_probe:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
