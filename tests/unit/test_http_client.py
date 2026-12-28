@@ -5,7 +5,6 @@ import socket
 import pytest
 
 from swarm.config import Settings
-from swarm.engines import http as http_package
 from swarm.engines.http.client import HttpAssessmentClient, _resolve_pinned_address
 from swarm.security.scope import ScopeViolation, TargetScope
 
@@ -16,7 +15,8 @@ LAB_HOST = "0a12002d041087318247513800b80039.web-security-academy.net"
 def test_dns_resolution_rejects_private_or_mixed_answers(monkeypatch) -> None:
     def fake_getaddrinfo(*_args, **_kwargs):
         return [
-            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("203.0.113.10", 443)),
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 443)),
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("10.0.0.7", 443)),
         ]
 
     monkeypatch.setattr("swarm.engines.http.client.socket.getaddrinfo", fake_getaddrinfo)
@@ -97,3 +97,14 @@ def test_http_probe_rejects_out_of_scope_url_before_network(monkeypatch) -> None
     scope = TargetScope.from_target_url(f"https://{LAB_HOST}/")
     with pytest.raises(ScopeViolation):
         scope.validate_request_url("https://other.web-security-academy.net/")
+
+
+
+def test_dns_resolution_failure_is_denied(monkeypatch) -> None:
+    def fail_resolution(*_args, **_kwargs):
+        raise socket.gaierror("temporary DNS failure")
+
+    monkeypatch.setattr("swarm.engines.http.client.socket.getaddrinfo", fail_resolution)
+    scope = TargetScope.from_target_url(f"https://{LAB_HOST}/")
+    with pytest.raises(ScopeViolation, match="DNS resolution failed"):
+        _resolve_pinned_address(scope)
