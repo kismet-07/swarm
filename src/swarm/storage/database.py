@@ -1,9 +1,11 @@
-"""SQLite engine and session lifecycle management."""
+"""SQLite engine, migrations, and session lifecycle management."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -43,6 +45,20 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, class_=Session, expire_on_commit=False, autoflush=False)
 
 
+def upgrade_database(engine: Engine) -> None:
+    """Apply all packaged Alembic migrations to the supplied SQLite engine."""
+    migration_directory = Path(__file__).with_name("migrations")
+    config = Config()
+    config.set_main_option("script_location", str(migration_directory))
+    config.set_main_option("sqlalchemy.url", engine.url.render_as_string(hide_password=False).replace("%", "%%"))
+
+    # Reuse the application's configured engine so SQLite pragmas and the exact
+    # database file are consistent with normal application connections.
+    with engine.connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+
+
 class Database:
     """Own the engine and session lifecycle for the Core application."""
 
@@ -54,6 +70,10 @@ class Database:
         """Create metadata directly; production startup must use Alembic migrations."""
         from swarm.storage.models import Base
         Base.metadata.create_all(self.engine)
+
+    def upgrade_schema(self) -> None:
+        """Bring the local database to the latest packaged schema revision."""
+        upgrade_database(self.engine)
 
     def close(self) -> None:
         self.engine.dispose()
