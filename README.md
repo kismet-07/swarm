@@ -1,18 +1,12 @@
 # SWARM
 
-**SWARM (Security Workflow and Assessment Research/Management platform)** is an independent modular desktop platform for authorized web application, API, and database security assessments.
+SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Project status:** Early development. The application bootstrap is implemented and has been reported working in the Kali Linux development environment. Security assessment functionality is not implemented yet.
-
-## Project goals
-
-SWARM is intended to provide a desktop environment for structured, evidence-based security assessments. It is being developed as an independent platform rather than a thin wrapper around existing scanners.
-
-The initial supported development environment is Kali Linux. Windows is a planned supported platform.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. This feature branch adds local configuration, SQLite persistence, explicit authorization recording, and a minimal GET-only lab probe. The new code has not yet been executed in the user's Kali environment.
 
 ## Approved architecture
 
-SWARM follows a **modular monolith** architecture with a separate background worker process.
+SWARM is a modular monolith with a process-isolated scan worker planned for the next stages.
 
 ```text
 SWARM Desktop GUI
@@ -32,223 +26,115 @@ SQLite + controlled local evidence files
 ```
 
 Architecture rules:
-
-- The core application owns SQLite writes. Workers return structured results over IPC and must not write directly to the database.
-- One active scan worker at a time in the initial release. Additional jobs are queued.
-- Every active network request must pass through centralized authorization and scope enforcement.
-- Browser-originated traffic, if browser crawling is added, must receive the same scope enforcement as HTTP engine traffic.
-- Scope enforcement is default-deny. Explicit exclusions override allow rules.
-- Authorization and scope are revalidated before a scan, at stage boundaries, and before each network request.
-- Local storage uses SQLite. Large evidence artifacts are stored as controlled local files; credentials are held through OS credential storage rather than plaintext database values.
+- The Core application owns SQLite writes. Workers must return structured results over validated IPC and must not write directly to the database.
+- Initial concurrency policy: one active scan, additional jobs queued.
+- Every active network request must pass centralized authorization and scope enforcement.
+- Scope is default-deny; explicit exclusions override allow rules.
+- Authorization and scope must be revalidated before scans, at stage boundaries, and before every request.
+- The first lab probe is a temporary direct Core diagnostic. It is not yet the final worker architecture.
 
 ## Technology baseline
 
-| Area | Selected technology |
+| Area | Technology |
 |---|---|
-| Language | Python 3.14.x |
-| Secondary Python target | Python 3.13 |
+| Python | 3.14.x primary; 3.13 secondary |
 | Desktop GUI | PySide6 |
-| HTTP transport | HTTPX |
-| Data validation | Pydantic |
+| HTTP | HTTPX |
+| Validation | Pydantic |
 | ORM | SQLAlchemy 2.1 |
-| Database migrations | Alembic |
+| Migrations | Alembic (dependency installed; migration environment still pending) |
 | Local database | SQLite |
-| Automated tests | Pytest |
-| Optional browser automation | Playwright |
+| Tests | Pytest |
 | Initial development OS | Kali Linux |
 | Planned additional OS | Windows |
 
-The project currently pins its direct dependencies in `pyproject.toml`. Dependency lockfile generation and a reproducible cross-platform packaging pipeline remain future setup work.
-
-## Implemented progress
+## Implemented
 
 ### Milestone 1: Application bootstrap
 
-**Status: Implemented; user-reported working in Kali Linux.**
+**Status: User-reported working in Kali Linux.**
 
-Implemented files:
+- PySide6 desktop application shell.
+- `python -m swarm` launch entry point.
+- Initial application metadata and GUI tests.
 
-- `src/swarm/__init__.py`: application name and version metadata.
-- `src/swarm/app.py`: minimal PySide6 main window and application entry point.
-- `src/swarm/__main__.py`: supports launching with `python -m swarm`.
-- `tests/unit/test_application.py`: initial tests for application metadata and main window initialization.
-- `pyproject.toml`: package metadata, Python version range, direct dependencies, development dependency, and console-script entry point.
-- `.gitignore`: excludes virtual environments, build artifacts, local databases, logs, secrets, evidence, and generated reports.
+### Milestone 2: Configuration, SQLite, and first lab HTTP probe
 
-The initial window displays the SWARM name, platform description, and idle status. This is a bootstrap interface, not the final UI design.
+**Status: Implemented on this feature branch; awaiting Kali test execution.**
 
-### Development environment validation
+- Typed, immutable Pydantic settings with conservative HTTP timeout and response-size limits.
+- SQLite engine lifecycle and Core-owned SQLAlchemy session factory.
+- SQLite foreign-key enforcement, WAL mode, five-second busy timeout, and NORMAL synchronous mode.
+- Initial relational schema: projects, targets, authorization grants, and HTTP observations.
+- Explicit CLI authorization confirmation and a required authorization note.
+- Exact IP-literal target scope. DNS names, wildcard targets, non-HTTP(S) schemes, query strings, fragments, non-root paths, malformed URLs, unspecified IPs, and multicast IPs are rejected.
+- One GET request only. Redirects and environment proxies are disabled; TLS verification remains enabled.
+- Response body is not stored. Only status, elapsed time, inspected byte count, and SHA-256 digest are persisted.
+- Automated tests cover settings, scope boundaries, SQLite pragmas/schema, HTTP transport behavior, and persistence.
 
-The following were observed in the Kali development environment during setup:
+**Important implementation boundary:** The first CLI uses SQLAlchemy metadata creation as a temporary bootstrap. Alembic migration scripts and the production migration startup path are not yet complete. The CLI is a development lab probe, not a complete scanner and not yet the final worker-process architecture.
 
-- Python 3.14.10
-- SQLite 3.54.1
-- PySide6 6.12.1 / Qt 6.12.1
-- HTTPX 0.29.0
-- SQLAlchemy 2.1.10
-- Alembic 1.20.1
-- Pydantic 2.14.4
-- Pytest 9.2.0
+## Run the lab probe
 
-The Qt GUI smoke test successfully displayed a window on the user's Kali desktop. The application bootstrap was subsequently reported working after synchronization from GitHub.
-
-## Planned MVP scope
-
-The initial MVP is limited to three core assessment capabilities plus supporting infrastructure.
-
-### 1. Discovery engine
-
-Planned capabilities:
-
-- HTML link and form discovery.
-- JavaScript endpoint extraction.
-- Sitemap and robots.txt parsing.
-- OpenAPI and HAR import.
-- Endpoint and parameter inventory.
-- Optional browser-assisted crawling, disabled by default.
-
-### 2. HTTP engine
-
-Planned capabilities:
-
-- Controlled HTTP methods: GET, POST, PUT, PATCH, DELETE, HEAD, and OPTIONS.
-- Form, multipart, JSON, XML, and raw request support.
-- Explicit authentication and cookie handling.
-- Redirect validation and credential isolation across origins.
-- TLS verification, timeout controls, cancellation, and rate limiting.
-- Centralized scope checks before every request.
-
-The HTTP engine will be the only approved network transport for MVP assessment engines. Individual engines must not create unrestricted HTTP clients.
-
-### 3. SQL injection assessment engine
-
-Planned technique families:
-
-- Boolean-based
-- Error-based
-- Time-based
-- UNION-based
-- Stacked-query
-- Inline-query
-
-Technique support will be tied to verified database dialect and adapter capabilities. Identifying a DBMS does not imply that every technique is supported for it.
-
-### Supporting infrastructure
-
-- Project, target, authorization, and scope management.
-- Scan orchestration and job queue.
-- Process-isolated worker and validated IPC.
-- SQLite persistence and migrations.
-- Evidence capture, redaction, confidence scoring, and reproducibility.
-- Reporting in HTML, PDF, JSON, and CSV.
-
-These capabilities are planned and must not be represented as implemented until code and tests demonstrate them.
-
-## Security boundaries
-
-The MVP is designed for authorized assessments only.
-
-Explicitly excluded from the MVP:
-
-- Destructive testing.
-- Unrestricted data extraction.
-- Arbitrary operating-system command execution.
-- Stealth or evasion features.
-- Automatic exploitation.
-- Unrestricted network access outside authorized scope.
-
-Additional security requirements include:
-
-- Default-deny authorization and scope evaluation.
-- Deny rules taking precedence over allow rules.
-- DNS rebinding and resolved-IP validation protections.
-- Redirect scope revalidation and no cross-origin forwarding of authentication secrets.
-- IPv4 and IPv6 normalization and private/loopback/link-local address protections.
-- IPC schema validation, message size limits, protocol versioning, authenticated worker handshake, and bounded queues.
-- Secret redaction in logs and reports.
-- Database foreign keys, transactions, migrations, and a centralized core write path.
-- Worker process isolation with explicit resource and filesystem restrictions. Process separation alone is not considered a complete sandbox.
-
-SQLite does not provide PostgreSQL-style native row-level security. The single-user desktop MVP will enforce access boundaries in the application layer. If a future server or multi-user PostgreSQL deployment is introduced, database RLS and least-privilege roles will be designed as part of that architecture.
-
-## Development setup
-
-### Requirements
-
-- Python >= 3.13 and < 3.15
-- Git
-- Kali Linux for the current development workflow
-
-### Create and activate a virtual environment
+Sync this branch in Kali, activate the project's virtual environment, and install the editable package:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-### Install the project and development dependencies
-
-```bash
+git fetch origin
+git switch --track origin/feature/config-sqlite-lab-http
 python -m pip install -e ".[dev]"
 ```
 
-### Launch the desktop application
-
-```bash
-python -m swarm
-```
-
-### Run automated tests
+Run the unit tests first:
 
 ```bash
 python -m pytest -v
 ```
 
-### Check installed dependency consistency
+Then probe only a lab machine you own or are explicitly authorized to test. Example target below is illustrative; replace it with your actual lab machine IP and HTTP port:
 
 ```bash
+python -m swarm.lab_probe \
+  --target http://192.168.56.101:8080/ \
+  --authorization-note "Owned local lab machine; authorized for this assessment" \
+  --i-am-authorized
+```
+
+The probe sends exactly one GET request to the exact origin-root URL. It does not crawl, fuzz, submit forms, follow redirects, or attempt exploitation.
+
+Database default: `~/.local/share/swarm/swarm.db`.
+
+Optional local configuration:
+- `SWARM_DATABASE_PATH`
+- `SWARM_HTTP_TIMEOUT_SECONDS` (default 10 seconds, maximum 30)
+- `SWARM_MAX_RESPONSE_BYTES` (default 1 MiB, maximum 10 MiB)
+
+## Security boundaries
+
+The MVP excludes destructive testing, unrestricted data extraction, arbitrary OS command execution, stealth/evasion, and automatic exploitation.
+
+Further work must address DNS rebinding, resolved-IP validation, redirect revalidation, credential isolation, browser traffic enforcement, IPC authentication/schema limits, OS-level worker restrictions, evidence redaction, and proper migration handling before broader scanning is enabled.
+
+SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP uses application-layer boundaries. A future multi-user PostgreSQL service would require RLS, least-privilege roles, and carefully constrained SECURITY DEFINER functions where justified.
+
+## Not implemented yet
+
+- Alembic migration environment and initial migration.
+- GUI project/target/authorization management.
+- Background worker process, supervisor, IPC, cancellation, and job queue.
+- Discovery/crawling.
+- HTTP methods beyond the single GET lab probe.
+- Request/response evidence storage and reporting.
+- SQL injection detection.
+- Windows packaging and cross-platform validation.
+
+Do not treat a planned feature as supported until implementation and tests verify it.
+
+## Development commands
+
+```bash
+python -m swarm
+python -m pytest -v
 python -m pip check
 ```
 
-## Git development workflow
-
-- `main`: stable, verified code.
-- `develop`: integration branch for completed features.
-- `feature/*`: individual feature work.
-- `fix/*`: bug fixes.
-
-Feature work should be reviewed and tested before integration into `main`. Do not commit virtual environments, credentials, local databases, scan evidence, or generated artifacts.
-
-## Current limitations
-
-At this stage, SWARM is only an application shell. It does not yet:
-
-- Create or manage projects and targets.
-- Store authorization or scope records.
-- Create or migrate the SQLite database.
-- Start background workers or manage scan jobs.
-- Crawl websites or issue assessment requests.
-- Detect SQL injection.
-- Capture assessment evidence or generate reports.
-
-No scanning capability should be considered available until its implementation, security controls, and tests are complete.
-
-## Next development milestone
-
-**Configuration Management and SQLite Infrastructure**
-
-Planned deliverables:
-
-1. Typed application configuration and safe defaults.
-2. SQLite connection and engine lifecycle management.
-3. SQLAlchemy declarative base and initial metadata.
-4. Alembic migration environment and first migration.
-5. Foreign-key enforcement, WAL configuration, and busy timeout.
-6. Core-owned persistence boundary and transaction handling.
-7. Unit and integration tests for database creation, migrations, rollback, integrity, and failure handling.
-
-No assessment engine will be connected to persistence until this foundation passes its acceptance tests.
-
-## Authorization
-
-Use SWARM only against systems for which explicit authorization has been obtained. Authorization records, scope enforcement, safe request handling, and evidence protection are foundational requirements of the platform.
+Use SWARM only against systems for which explicit authorization has been obtained.
