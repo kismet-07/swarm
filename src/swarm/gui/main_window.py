@@ -1,0 +1,936 @@
+"""Main PySide6 window for SWARM's scanner and findings workflow."""
+
+from __future__ import annotations
+
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+import json
+import multiprocessing
+import re
+
+from PySide6.QtCore import Qt, QTimer
+
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+from sqlalchemy import delete, func, select
+
+from swarm import __version__
+from swarm.config import Settings
+from swarm.security.scope import ScopeViolation
+from swarm.security.scanner_scope import ScannerTarget
+from swarm.storage.database import Database
+from swarm.storage.models import Base, AuthorizationGrant, HttpObservation, Project, SecurityFinding, Target
+
+
+class AssessmentWorkspaceDialog(QDialog):
+    """Dedicated assessment workspace opened from a finding's context menu."""
+
+    def __init__(self, engine_name: str, finding: dict[str, str], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"SWARM - {engine_name} Assessment")
+        self.setMinimumSize(760, 420)
+        layout = QVBoxLayout(self)
+        heading = QLabel(f"{engine_name} Assessment")
+        heading.setObjectName("sectionTitle")
+        description = QLabel(
+            "The selected finding is loaded as the assessment starting point. "
+            "The specialized verification engine is not yet connected."
+        )
+        description.setWordWrap(True)
+        description.setObjectName("muted")
+        layout.addWidget(heading)
+        layout.addWidget(description)
+
+        form = QFormLayout()
+        self.url_input = QLineEdit(finding["url"])
+        self.url_input.setReadOnly(True)
+        self.parameter_input = QLineEdit(finding["parameter"])
+        self.parameter_input.setReadOnly(True)
+        self.type_input = QLineEdit(finding["type"])
+        self.type_input.setReadOnly(True)
+        form.addRow("Finding URL", self.url_input)
+        form.addRow("Parameter", self.parameter_input)
+        form.addRow("Finding type", self.type_input)
+        layout.addLayout(form)
+
+        self.engine_status = QLabel(
+            "Finding context loaded. No additional network requests have been sent."
+        )
+        self.engine_status.setObjectName("statusPanel")
+        self.engine_status.setWordWrap(True)
+        layout.addWidget(self.engine_status)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        buttons.accepted.connect(self.accept)
+        layout.addWidget(buttons)
+
+
+class MainWindow(QMainWindow):
+    """Dashboard, general Scanner entry point, and centralized findings manager."""
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        database: Database | None = None,
+    ) -> None:
+        super().__init__()
+        self.settings = settings or Settings.from_environment()
+        self.database = database or Database(self.settings)
+        self._owns_database = database is None
+        self._scan_process = None
+        self._scan_queue = None
+        self._scan_target: ScannerTarget | None = None
+        self._scan_project_id = None
+        self._scan_target_id = None
+        self._scan_authorization_id = None
+        self._scan_timer = QTimer(self)
+        self._scan_timer.setInterval(100)
+        self._scan_timer.timeout.connect(self._poll_scan_worker)
+        self.database.upgrade_schema()
+
+        self.setWindowTitle("Security Workflow and Assessment Research Management")
+        self.setMinimumSize(1040, 680)
+        self.resize(1280, 820)
+
+        self._build_ui()
+        self._apply_style()
+        self._refresh_dashboard()
+        self._refresh_findings()
+
+    def _build_ui(self) -> None:
+        root = QWidget(self)
+        root_layout = QHBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(218)
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(18, 24, 18, 18)
+
+        brand = QLabel("SWARM")
+        brand.setObjectName("brand")
+        sidebar_layout.addWidget(brand)
+        sidebar_layout.addSpacing(28)
+
+        self.navigation = QListWidget()
+        self.navigation.setObjectName("navigation")
+        self.navigation.addItems(["Dashboard", "Scanner", "Findings"])
+        self.findings_navigation_item = self.navigation.item(2)
+        self.navigation.setCurrentRow(0)
+        sidebar_layout.addWidget(self.navigation)
+        sidebar_layout.addStretch()
+
+        version = QLabel(f"Version {__version__}\nKali Linux · Local")
+        version.setObjectName("sidebarFooter")
+        sidebar_layout.addWidget(version)
+
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(30, 24, 30, 24)
+        content_layout.setSpacing(18)
+
+        header = QHBoxLayout()
+        self.page_title = QLabel("Dashboard")
+        self.page_title.setObjectName("pageTitle")
+        self.system_status = QLabel("LOCAL DATABASE CONNECTED")
+        self.system_status.setObjectName("systemStatus")
+        header.addWidget(self.page_title)
+        header.addStretch()
+        header.addWidget(self.system_status)
+        content_layout.addLayout(header)
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self._build_dashboard_page())
+        self.pages.addWidget(self._build_scanner_page())
+        self.pages.addWidget(self._build_findings_page())
+        content_layout.addWidget(self.pages)
+
+        root_layout.addWidget(sidebar)
+        root_layout.addWidget(content, 1)
+        self.setCentralWidget(root)
+        self.navigation.currentRowChanged.connect(self._change_page)
+
+    def _build_dashboard_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 8, 0, 0)
+
+        intro = QLabel("Assessment overview")
+        intro.setObjectName("sectionTitle")
+        description = QLabel(
+            "Manage authorized targets, review findings, and route findings to specialized assessment workspaces."
+        )
+        description.setWordWrap(True)
+        description.setObjectName("muted")
+        layout.addWidget(intro)
+        layout.addWidget(description)
+
+        metrics = QHBoxLayout()
+        self.metric_projects = self._metric_card("PROJECTS", "0")
+        self.metric_targets = self._metric_card("TARGETS", "0")
+        self.metric_findings = self._metric_card("FINDINGS", "0")
+        metrics.addWidget(self.metric_projects)
+        metrics.addWidget(self.metric_targets)
+        metrics.addWidget(self.metric_findings)
+        layout.addLayout(metrics)
+
+        info = QFrame()
+        info.setObjectName("contentCard")
+        info_layout = QVBoxLayout(info)
+        info_title = QLabel("Assessment workflow")
+        info_title.setObjectName("cardTitle")
+        info_copy = QLabel(
+            "Scanner discovers potential issues. Findings stores and tracks them. "
+            "Right-click a finding to copy its URL, mark it as a false positive, "
+            "or send it to a specialized SQL Injection or XSS workspace."
+        )
+        info_copy.setWordWrap(True)
+        info_copy.setObjectName("muted")
+        info_layout.addWidget(info_title)
+        info_layout.addWidget(info_copy)
+        layout.addWidget(info)
+
+        dashboard_actions = QHBoxLayout()
+        dashboard_actions.addStretch()
+        self.clear_dashboard_button = QPushButton("Clear")
+        self.clear_dashboard_button.setObjectName("dangerButton")
+        self.clear_dashboard_button.clicked.connect(self._clear_dashboard_data)
+        dashboard_actions.addWidget(self.clear_dashboard_button)
+        layout.addLayout(dashboard_actions)
+        layout.addStretch()
+        return page
+
+    def _metric_card(self, caption: str, value: str) -> QFrame:
+        card = QFrame()
+        card.setObjectName("metricCard")
+        card_layout = QVBoxLayout(card)
+        label = QLabel(caption)
+        label.setObjectName("metricLabel")
+        value_label = QLabel(value)
+        value_label.setObjectName("metricValue")
+        card_layout.addWidget(label)
+        card_layout.addWidget(value_label)
+        card.value_label = value_label  # type: ignore[attr-defined]
+        return card
+
+    def _build_scanner_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 8, 0, 0)
+
+        title = QLabel("Website Vulnerability Scanner")
+        title.setObjectName("sectionTitle")
+        intro = QLabel(
+            "Enter the exact authorized website origin. The initial scope is limited to that origin; "
+            "subdomains, additional ports, and external API origins require separate scope configuration."
+        )
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        layout.addWidget(title)
+        layout.addWidget(intro)
+
+        form_card = QFrame()
+        form_card.setObjectName("contentCard")
+        form = QFormLayout(form_card)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        self.target_input = QLineEdit()
+        self.target_input.setObjectName("targetInput")
+        self.target_input.setPlaceholderText("https://www.example.com")
+
+        target_row = QHBoxLayout()
+        target_row.setContentsMargins(0, 0, 0, 0)
+        target_row.addWidget(self.target_input, 1)
+        self.start_button = QPushButton("SWARM IT")
+        self.start_button.setObjectName("primaryButton")
+        self.start_button.setMinimumWidth(132)
+        self.start_button.clicked.connect(self._handle_scan_button)
+        target_row.addWidget(self.start_button)
+        form.addRow("Authorized Target", target_row)
+        layout.addWidget(form_card)
+
+        activity_heading = QLabel("Scan activity")
+        activity_heading.setObjectName("sectionTitle")
+        layout.addWidget(activity_heading)
+
+        self.scan_activity = QListWidget()
+        self.scan_activity.setObjectName("scanActivity")
+        self.scan_activity.setAlternatingRowColors(True)
+        self.scan_activity.setMinimumHeight(180)
+        layout.addWidget(self.scan_activity, 1)
+        self._scan_activity_rows: dict[str, int] = {}
+
+        footer = QFrame()
+        footer.setObjectName("scanFooter")
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(12, 8, 12, 8)
+        footer_layout.setSpacing(6)
+
+        self.scan_status = QLabel("Ready. No scan is currently running.")
+        self.scan_status.setObjectName("statusPanel")
+        self.scan_status.setWordWrap(True)
+        footer_layout.addWidget(self.scan_status)
+
+        self.scan_progress = QProgressBar()
+        self.scan_progress.setObjectName("scanProgress")
+        self.scan_progress.setRange(0, 100)
+        self.scan_progress.setValue(0)
+        self.scan_progress.setTextVisible(True)
+        self.scan_progress.setFormat("Idle")
+        footer_layout.addWidget(self.scan_progress)
+        layout.addWidget(footer)
+        return page
+
+    def _build_findings_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 8, 0, 0)
+        title = QLabel("Security findings")
+        title.setObjectName("sectionTitle")
+        description = QLabel(
+            "Right-click a finding to copy its complete URL, mark it as a false positive, "
+            "or send it to a specialized assessment workspace."
+        )
+        description.setWordWrap(True)
+        description.setObjectName("muted")
+        layout.addWidget(title)
+        layout.addWidget(description)
+
+        self.findings_table = QTableWidget(0, 7)
+        self.findings_table.setObjectName("findingsTable")
+        self.findings_table.setHorizontalHeaderLabels(
+            ["Severity", "Finding", "Full URL", "Parameter", "Confidence", "Status", "Created"]
+        )
+        self.findings_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.findings_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
+        self.findings_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.findings_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.findings_table.setAlternatingRowColors(True)
+        self.findings_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.findings_table.customContextMenuRequested.connect(self._show_finding_context_menu)
+        layout.addWidget(self.findings_table)
+        findings_actions = QHBoxLayout()
+        findings_actions.addStretch()
+        self.clear_findings_button = QPushButton("Clear Findings")
+        self.clear_findings_button.setObjectName("dangerButton")
+        self.clear_findings_button.clicked.connect(self._clear_findings)
+        findings_actions.addWidget(self.clear_findings_button)
+        refresh = QPushButton("Refresh findings")
+        refresh.clicked.connect(self._refresh_findings)
+        findings_actions.addWidget(refresh)
+        layout.addLayout(findings_actions)
+        return page
+
+    def _apply_style(self) -> None:
+        self.setStyleSheet(
+            """
+            QMainWindow, QWidget { background: #10151d; color: #e7edf5; font-size: 13px; }
+            #sidebar { background: #0b1017; border-right: 1px solid #263241; }
+            #brand { color: #f4f7fb; font-size: 27px; font-weight: 800; letter-spacing: 2px; }
+            #sidebarFooter, #metricLabel { color: #8392a6; font-size: 10px; font-weight: 700; }
+            #navigation { background: transparent; border: 0; outline: 0; }
+            #navigation::item { padding: 13px 12px; border-radius: 6px; color: #aab7c8; }
+            #navigation::item:selected { background: #1c2b3d; color: #ffffff; }
+            #pageTitle { font-size: 21px; font-weight: 700; }
+            #sectionTitle { font-size: 19px; font-weight: 700; }
+            #cardTitle { font-size: 15px; font-weight: 700; }
+            #muted { color: #9aa9ba; }
+            #systemStatus { color: #74d5a1; font-size: 10px; font-weight: 700; }
+            #metricCard, #contentCard { background: #171f2b; border: 1px solid #2a3748; border-radius: 9px; }
+            #metricValue { font-size: 28px; font-weight: 700; }
+            QLineEdit, QTableWidget { background: #0e141d; border: 1px solid #344255; border-radius: 5px; padding: 8px; selection-background-color: #315a83; }
+            QTableWidget { gridline-color: #293647; }
+            QHeaderView::section { background: #1a2532; color: #bdc9d8; border: 0; padding: 9px; font-weight: 700; }
+            QPushButton { background: #263548; border: 1px solid #3b4c61; border-radius: 5px; padding: 9px 14px; }
+            QPushButton:hover { background: #31465f; }
+            QPushButton:disabled { color: #6e7c8e; background: #202a36; }
+            #primaryButton { background: #2367a5; border: 1px solid #347fbe; color: white; font-weight: 700; }
+            #primaryButton:hover { background: #2c78bb; }
+            #dangerButton { background: #6f3038; border: 1px solid #9a4652; color: #ffffff; font-weight: 700; }
+            #dangerButton:hover { background: #873945; }
+            #statusPanel { background: #171f2b; border: 1px solid #2a3748; border-radius: 6px; padding: 8px 10px; }
+            #scanFooter { background: #141d28; border: 1px solid #2a3748; border-radius: 7px; }
+            #scanActivity { background: #111923; border: 1px solid #2a3748; border-radius: 6px; padding: 5px; }
+            QProgressBar { background: #0e141d; border: 1px solid #344255; border-radius: 5px; min-height: 18px; text-align: center; }
+            QProgressBar::chunk { background: #2879b8; border-radius: 4px; }
+            """
+        )
+
+    def _change_page(self, index: int) -> None:
+        if 0 <= index < self.pages.count():
+            self.pages.setCurrentIndex(index)
+            self.page_title.setText(["Dashboard", "Scanner", "Findings"][index])
+            if index == 0:
+                self._refresh_dashboard()
+            elif index == 2:
+                self._refresh_findings()
+
+    def _clear_findings(self) -> None:
+        """Permanently delete all findings after explicit confirmation."""
+        if self._scan_process is not None:
+            QMessageBox.warning(
+                self, "Scan running",
+                "Wait for the active scan to finish or cancel it before clearing findings.",
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Clear Findings",
+            "Permanently delete every finding, including historical findings? This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            with self.database.sessions.begin() as session:
+                session.execute(delete(SecurityFinding))
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Unable to clear findings",
+                f"Could not delete findings ({type(exc).__name__}).",
+            )
+            return
+        self._refresh_findings()
+        self._refresh_dashboard()
+
+    def _clear_dashboard_data(self) -> None:
+        """Permanently clear every application data table, retaining schema/migrations."""
+        if self._scan_process is not None:
+            QMessageBox.warning(
+                self, "Scan running",
+                "Wait for the active scan to finish or cancel it before clearing all data.",
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Clear Dashboard Data",
+            "Permanently delete ALL SWARM assessment data, including projects, targets, "
+            "authorization records, findings, HTTP observations, and discovery inventory? "
+            "The database schema will remain. This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            with self.database.sessions.begin() as session:
+                # Delete child tables before parents. Base metadata excludes Alembic's
+                # version table, so migration history and schema are preserved.
+                for table in reversed(Base.metadata.sorted_tables):
+                    session.execute(delete(table))
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Unable to clear dashboard",
+                f"Could not clear stored assessment data ({type(exc).__name__}).",
+            )
+            return
+        self.scan_activity.clear()
+        self._scan_activity_rows.clear()
+        self.scan_progress.setRange(0, 100)
+        self.scan_progress.setValue(0)
+        self.scan_progress.setFormat("Idle")
+        self.scan_status.setText("All stored assessment data has been cleared.")
+        self._refresh_findings()
+        self._refresh_dashboard()
+
+    def _refresh_dashboard(self) -> None:
+        with self.database.sessions() as session:
+            projects = session.scalar(select(func.count()).select_from(Project)) or 0
+            targets = session.scalar(select(func.count()).select_from(Target)) or 0
+            findings = session.scalar(select(func.count()).select_from(SecurityFinding)) or 0
+        self.metric_projects.value_label.setText(str(projects))
+        self.metric_targets.value_label.setText(str(targets))
+        self.metric_findings.value_label.setText(str(findings))
+
+    @staticmethod
+    def _finding_url(target_url: str, endpoint: str, parameter: str) -> str:
+        """Build a copyable URL without inventing or retaining an injection payload."""
+        if endpoint.startswith(("http://", "https://")):
+            base = endpoint
+        else:
+            target_parts = urlsplit(target_url)
+            if endpoint.startswith("/"):
+                base = urlunsplit((target_parts.scheme, target_parts.netloc, endpoint, "", ""))
+            else:
+                base = urljoin(target_url.rstrip("/") + "/", endpoint)
+        parts = urlsplit(base)
+        # Findings must show the exact affected URL for manual reproduction.
+        # The scanner's request/evidence layer is responsible for secret redaction.
+        query = parts.query
+        if parameter and not any(
+            key == parameter for key, _value in parse_qsl(query, keep_blank_values=True)
+        ):
+            query = "&".join(part for part in (query, urlencode({parameter: ""})) if part)
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
+
+    def _refresh_findings(self) -> None:
+        with self.database.sessions() as session:
+            records = session.execute(
+                select(SecurityFinding, Target.base_url)
+                .join(Target, SecurityFinding.target_id == Target.id)
+                .order_by(SecurityFinding.created_at.desc())
+                .limit(500)
+            ).all()
+
+        self.findings_table.setRowCount(len(records))
+        new_count = 0
+        for row, (finding, target_url) in enumerate(records):
+            status = getattr(finding, "status", "new")
+            if status == "new":
+                new_count += 1
+            full_url = self._finding_url(target_url, finding.endpoint, finding.parameter)
+            values = [
+                finding.severity.upper(),
+                finding.title,
+                full_url,
+                finding.parameter,
+                f"{finding.confidence}%",
+                status.replace("_", " ").title(),
+                finding.created_at.strftime("%Y-%m-%d %H:%M"),
+            ]
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                if column == 0:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if column == 2:
+                    item.setToolTip(full_url)
+                self.findings_table.setItem(row, column, item)
+            self.findings_table.item(row, 0).setData(Qt.ItemDataRole.UserRole, finding.id)
+            self.findings_table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 1, full_url)
+            self.findings_table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 2, finding.parameter)
+            self.findings_table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 3, finding.vulnerability_type)
+            self.findings_table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 4, status)
+
+        self.findings_navigation_item.setText(
+            f"Findings ({new_count})" if new_count else "Findings"
+        )
+
+    def _selected_finding_context(self, row: int) -> dict[str, str] | None:
+        item = self.findings_table.item(row, 0)
+        if item is None:
+            return None
+        return {
+            "id": str(item.data(Qt.ItemDataRole.UserRole)),
+            "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
+            "parameter": str(item.data(Qt.ItemDataRole.UserRole + 2) or ""),
+            "type": str(item.data(Qt.ItemDataRole.UserRole + 3) or ""),
+            "status": str(item.data(Qt.ItemDataRole.UserRole + 4) or "new"),
+        }
+
+    def _show_finding_context_menu(self, position) -> None:
+        index = self.findings_table.indexAt(position)
+        if not index.isValid():
+            return
+        self.findings_table.selectRow(index.row())
+        finding = self._selected_finding_context(index.row())
+        if finding is None:
+            return
+
+        menu = QMenu(self)
+        copy_action = menu.addAction("Copy URL")
+        false_positive_action = menu.addAction("Mark as False Positive")
+        menu.addSeparator()
+        sqli_action = menu.addAction("Send to SQL Injection")
+        xss_action = menu.addAction("Send to XSS")
+        if finding["status"] == "false_positive":
+            false_positive_action.setEnabled(False)
+        selected = menu.exec(self.findings_table.viewport().mapToGlobal(position))
+        if selected == copy_action:
+            QApplication.clipboard().setText(finding["url"])
+        elif selected == false_positive_action:
+            self._mark_false_positive(finding["id"])
+        elif selected == sqli_action:
+            self._open_assessment_workspace("SQL Injection", finding)
+        elif selected == xss_action:
+            self._open_assessment_workspace("XSS", finding)
+
+    def _mark_false_positive(self, finding_id: str) -> None:
+        try:
+            with self.database.sessions.begin() as session:
+                finding = session.get(SecurityFinding, finding_id)
+                if finding is None:
+                    raise ValueError("Finding no longer exists.")
+                finding.status = "false_positive"
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Unable to update finding",
+                f"Could not mark this finding as false positive ({type(exc).__name__}).",
+            )
+            return
+        self._refresh_findings()
+        self._refresh_dashboard()
+
+    def _open_assessment_workspace(self, engine_name: str, finding: dict[str, str]) -> None:
+        dialog = AssessmentWorkspaceDialog(engine_name, finding, self)
+        dialog.exec()
+
+    def _handle_scan_button(self) -> None:
+        """Start a scan or request cancellation of the active worker."""
+        if self._scan_process is not None:
+            if not self._scan_process.is_alive():
+                self._poll_scan_worker()
+                if self._scan_process is None:
+                    return
+            self._cancel_scan_with_confirmation()
+            return
+        self._start_scan()
+
+    def _cancel_scan_with_confirmation(self) -> None:
+        """Ask before terminating the active scanner worker."""
+        if self._scan_process is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Cancel scan?",
+            "Are you sure you want to cancel the active scan?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        process = self._scan_process
+        self._scan_timer.stop()
+        try:
+            if process is not None and process.is_alive():
+                process.terminate()
+                process.join(timeout=2)
+                if process.is_alive():
+                    process.kill()
+                    process.join(timeout=2)
+            self._discard_cancelled_scan_records()
+        except Exception as exc:
+            self._cleanup_scan_worker()
+            self.scan_progress.setRange(0, 100)
+            self.scan_progress.setValue(0)
+            self.scan_progress.setFormat("Cancellation failed")
+            self.scan_status.setText(
+                f"Cancellation failed ({type(exc).__name__}). Check the worker state before restarting."
+            )
+            QMessageBox.critical(
+                self, "Unable to cancel scan",
+                f"Could not fully cancel and clean up the scan ({type(exc).__name__}).",
+            )
+            return
+
+        self.scan_progress.setRange(0, 100)
+        self.scan_progress.setValue(0)
+        self.scan_progress.setFormat("Cancelled")
+        self.scan_status.setText(
+            "Scan cancelled. No partial observations or findings were persisted."
+        )
+        self._cleanup_scan_worker()
+
+    def _discard_cancelled_scan_records(self) -> None:
+        """Remove the empty project/target/authorization created for a cancelled scan."""
+        target_id = self._scan_target_id
+        project_id = self._scan_project_id
+        authorization_id = self._scan_authorization_id
+        with self.database.sessions.begin() as session:
+            if target_id:
+                session.execute(delete(SecurityFinding).where(SecurityFinding.target_id == target_id))
+                session.execute(delete(HttpObservation).where(HttpObservation.target_id == target_id))
+            if authorization_id:
+                session.execute(
+                    delete(AuthorizationGrant).where(AuthorizationGrant.id == authorization_id)
+                )
+            if target_id:
+                session.execute(delete(Target).where(Target.id == target_id))
+            if project_id:
+                session.execute(delete(Project).where(Project.id == project_id))
+
+    def _start_scan(self) -> None:
+        if self._scan_process is not None and self._scan_process.is_alive():
+            return
+        try:
+            target = ScannerTarget.from_url(self.target_input.text().strip())
+        except (ScopeViolation, ValueError) as exc:
+            QMessageBox.warning(self, "Invalid target", str(exc))
+            return
+
+        # The Authorized Target field plus explicit start action is the user's
+        # authorization assertion. The internal grant preserves audit linkage.
+        try:
+            with self.database.sessions.begin() as session:
+                project = Project(name="Website assessment")
+                session.add(project)
+                session.flush()
+                target_record = Target(project_id=project.id, base_url=target.target_url)
+                session.add(target_record)
+                session.flush()
+                authorization = AuthorizationGrant(
+                    target_id=target_record.id,
+                    authorization_note="User initiated scan for target entered in Authorized Target field.",
+                    confirmed=True,
+                )
+                session.add(authorization)
+                session.flush()
+                self._scan_project_id = project.id
+                self._scan_target_id = target_record.id
+                self._scan_authorization_id = authorization.id
+        except Exception as exc:
+            QMessageBox.critical(self, "Unable to start scan", f"Could not prepare scan ({type(exc).__name__}).")
+            return
+
+        from swarm.gui.scanner_worker import scanner_process_entry
+        context = multiprocessing.get_context("spawn")
+        self._scan_queue = context.Queue(maxsize=64)
+        self._scan_process = context.Process(
+            target=scanner_process_entry,
+            args=(self._scan_queue, self.settings.model_dump(mode="python"), target.target_url, 25),
+            name="swarm-website-scanner",
+            daemon=True,
+        )
+        self._scan_target = target
+        self.scan_activity.clear()
+        self._scan_activity_rows.clear()
+        self.start_button.setText("CANCEL")
+        self.start_button.setEnabled(True)
+        self.target_input.setEnabled(False)
+        self.scan_progress.setRange(0, 25)
+        self.scan_progress.setValue(0)
+        self.scan_progress.setFormat("Scanning: %p%")
+        self.scan_status.setText("Starting isolated scanner worker...")
+        try:
+            self._scan_process.start()
+        except Exception as exc:
+            self._finish_scan_error(type(exc).__name__)
+            return
+        self._scan_timer.start()
+
+    def _poll_scan_worker(self) -> None:
+        if self._scan_queue is None:
+            return
+        received = False
+        while True:
+            try:
+                event = self._scan_queue.get_nowait()
+            except Exception:
+                break
+            received = True
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") == "request_started":
+                url = event.get("url")
+                if isinstance(url, str) and len(url) <= 2048 and self._scan_target is not None:
+                    try:
+                        self._record_scan_request_started(url)
+                    except ValueError:
+                        self._finish_scan_error("InvalidWorkerURL")
+                        return
+            elif event.get("type") == "progress":
+                done, status, url = event.get("done"), event.get("status"), event.get("url")
+                if (
+                    isinstance(done, int) and not isinstance(done, bool) and 0 <= done <= 25
+                    and isinstance(status, int) and 100 <= status <= 599
+                    and isinstance(url, str) and len(url) <= 2048
+                ):
+                    try:
+                        self._record_scan_request_completed(url, status)
+                    except (ValueError, TypeError):
+                        self._finish_scan_error("InvalidWorkerURL")
+                        return
+                    self.scan_progress.setValue(done)
+                    self.scan_status.setText(f"Scanned {done}/25 pages · HTTP {status}")
+            elif event.get("type") == "completed":
+                self._persist_scanner_result(event)
+                return
+            elif event.get("type") == "error":
+                error_type = event.get("error_type")
+                safe_type = error_type if isinstance(error_type, str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}", error_type) else "WorkerError"
+                self._finish_scan_error(safe_type)
+                return
+
+        if self._scan_process is not None and not self._scan_process.is_alive() and not received:
+            self._finish_scan_error("WorkerExitedWithoutResult")
+
+    def _record_scan_request_started(self, url: str) -> None:
+        """Add a validated in-scope URL to the live activity list."""
+        if self._scan_target is None:
+            raise ValueError("No active scan target.")
+        self._validate_scanner_url(self._scan_target, url)
+        if url in self._scan_activity_rows:
+            return
+        row = self.scan_activity.count()
+        self.scan_activity.addItem(f"SCANNING  {url}")
+        self._scan_activity_rows[url] = row
+        self.scan_activity.scrollToBottom()
+
+    def _record_scan_request_completed(self, url: str, status: int) -> None:
+        """Update the matching activity row with the HTTP response status."""
+        if self._scan_target is None:
+            raise ValueError("No active scan target.")
+        self._validate_scanner_url(self._scan_target, url)
+        row = self._scan_activity_rows.get(url)
+        if row is None:
+            self._record_scan_request_started(url)
+            row = self._scan_activity_rows[url]
+        self.scan_activity.item(row).setText(f"HTTP {status}  {url}")
+        self.scan_activity.scrollToBottom()
+
+    def _persist_scanner_result(self, payload: dict) -> None:
+        try:
+            target = self._scan_target
+            if target is None or payload.get("target_url") != target.target_url:
+                raise ValueError("Worker target mismatch.")
+            observations = payload.get("observations")
+            findings = payload.get("findings")
+            if not isinstance(observations, list) or len(observations) > 25:
+                raise ValueError("Invalid observation count.")
+            if not isinstance(findings, list) or len(findings) > 200:
+                raise ValueError("Invalid finding count.")
+
+            checked_observations = []
+            for item in observations:
+                if not isinstance(item, dict):
+                    raise ValueError("Invalid observation.")
+                url = item.get("url")
+                self._validate_scanner_url(target, url)
+                status, duration = item.get("status_code"), item.get("duration_ms")
+                size, digest = item.get("response_bytes"), item.get("body_sha256")
+                if (
+                    isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599
+                    or isinstance(duration, bool) or not isinstance(duration, int) or not 0 <= duration <= 120000
+                    or isinstance(size, bool) or not isinstance(size, int) or not 0 <= size <= self.settings.max_response_bytes
+                    or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                ):
+                    raise ValueError("Invalid observation metadata.")
+                checked_observations.append((url, status, duration, size, digest))
+
+            checked_findings = []
+            for item in findings:
+                if not isinstance(item, dict):
+                    raise ValueError("Invalid finding.")
+                endpoint = item.get("endpoint")
+                self._validate_scanner_url(target, endpoint)
+                title, severity = item.get("title"), item.get("severity")
+                confidence, parameter = item.get("confidence"), item.get("parameter")
+                summary = item.get("summary")
+                if (
+                    item.get("vulnerability_type") != "security_misconfiguration"
+                    or not isinstance(title, str) or not 1 <= len(title) <= 200
+                    or severity not in {"info", "low", "medium", "high", "critical"}
+                    or isinstance(confidence, bool) or not isinstance(confidence, int) or not 0 <= confidence <= 100
+                    or not isinstance(parameter, str) or len(parameter) > 128
+                    or not isinstance(summary, str) or not 1 <= len(summary) <= 2000
+                ):
+                    raise ValueError("Invalid finding metadata.")
+                checked_findings.append(item)
+
+            with self.database.sessions.begin() as session:
+                if session.get(Target, self._scan_target_id) is None:
+                    raise ValueError("Target record no longer exists.")
+                if session.get(AuthorizationGrant, self._scan_authorization_id) is None:
+                    raise ValueError("Authorization record no longer exists.")
+                for url, status, duration, size, digest in checked_observations:
+                    session.add(HttpObservation(
+                        target_id=self._scan_target_id,
+                        authorization_id=self._scan_authorization_id,
+                        method="GET", requested_url=url, status_code=status,
+                        duration_ms=duration, response_bytes=size, body_sha256=digest,
+                    ))
+                for item in checked_findings:
+                    session.add(SecurityFinding(
+                        target_id=self._scan_target_id,
+                        authorization_id=self._scan_authorization_id,
+                        vulnerability_type=item["vulnerability_type"],
+                        title=item["title"], severity=item["severity"],
+                        confidence=item["confidence"], endpoint=item["endpoint"],
+                        parameter=item["parameter"], summary=item["summary"],
+                        evidence_json=json.dumps({"method": "GET", "detection": "response_security_header_presence"}),
+                        status="new",
+                    ))
+
+            page_count, finding_count = len(checked_observations), len(checked_findings)
+            skipped = payload.get("skipped_out_of_scope", 0)
+            if isinstance(skipped, bool) or not isinstance(skipped, int) or not 0 <= skipped <= 10000:
+                skipped = 0
+            self.scan_progress.setRange(0, 100)
+            self.scan_progress.setValue(100)
+            self.scan_progress.setFormat("Scan complete")
+            self.scan_status.setText(
+                f"Scan complete. {page_count} pages checked, {finding_count} findings recorded, "
+                f"{skipped} out-of-scope links skipped."
+            )
+            self._refresh_findings()
+            self._refresh_dashboard()
+            self._cleanup_scan_worker()
+        except Exception as exc:
+            self._finish_scan_error(type(exc).__name__)
+
+    @staticmethod
+    def _validate_scanner_url(target: ScannerTarget, url: object) -> None:
+        if not isinstance(url, str) or len(url) > 2048:
+            raise ValueError("Invalid scanner URL.")
+        try:
+            parts = urlsplit(url)
+            port = parts.port if parts.port is not None else (443 if parts.scheme == "https" else 80)
+        except ValueError as exc:
+            raise ValueError("Malformed scanner URL.") from exc
+        if (
+            parts.scheme != target.scheme or parts.hostname is None
+            or parts.hostname.lower() != target.host.lower() or port != target.port
+            or parts.username is not None or parts.password is not None or parts.fragment
+            or not target.allows_path(parts.path or "/")
+        ):
+            raise ValueError("Worker returned a URL outside authorized scope.")
+
+    def _finish_scan_error(self, error_type: str) -> None:
+        self.scan_progress.setRange(0, 100)
+        self.scan_progress.setValue(0)
+        self.scan_progress.setFormat("Scan failed")
+        self.scan_status.setText(f"Scan failed ({error_type}). No result was persisted.")
+        self._cleanup_scan_worker()
+
+    def _cleanup_scan_worker(self) -> None:
+        self._scan_timer.stop()
+        if self._scan_process is not None:
+            if self._scan_process.is_alive():
+                self._scan_process.terminate()
+            self._scan_process.join(timeout=1)
+            self._scan_process = None
+        if self._scan_queue is not None:
+            self._scan_queue.close()
+            self._scan_queue = None
+        self._scan_target = None
+        self._scan_project_id = None
+        self._scan_target_id = None
+        self._scan_authorization_id = None
+        self.start_button.setText("SWARM IT")
+        self.start_button.setEnabled(True)
+        self.target_input.setEnabled(True)
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt API naming
+        if self._scan_process is not None and self._scan_process.is_alive():
+            QMessageBox.warning(self, "Scan running", "Wait for the active scan to finish before closing SWARM.")
+            event.ignore()
+            return
+        self._cleanup_scan_worker()
+        if self._owns_database:
+            self.database.close()
+        event.accept()

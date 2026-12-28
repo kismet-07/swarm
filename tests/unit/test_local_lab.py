@@ -162,12 +162,17 @@ def test_dvwa_assessment_persists_finding_and_sanitized_evidence(monkeypatch, tm
         def __init__(self, _settings):
             pass
 
-        def assess(self, _scope, _cookie):
+        def assess(self, scope, _cookie):
             observations = []
-            for name, rows in (("baseline", 1), ("boolean_true", 1), ("boolean_false", 0)):
+            checks = (
+                ("baseline", "1", 1),
+                ("boolean_true", "1' AND '1'='1", 1),
+                ("boolean_false", "1' AND '1'='2", 0),
+            )
+            for name, value, rows in checks:
                 body = b"First name: lab<br />Surname: user" if rows else b"No rows"
                 response = LocalLabResponse(
-                    requested_url="http://127.0.0.1:80/dvwa/vulnerabilities/sqli/?id=test",
+                    requested_url=scope.request_url(value),
                     status_code=200,
                     duration_ms=3,
                     response_bytes=len(body),

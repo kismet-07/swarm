@@ -1,0 +1,286 @@
+"""Bounded, GET-only website discovery scanner.
+
+This first active scanner performs same-scope HTML crawling and passive
+security-header checks. It never submits forms, mutates state, follows redirects,
+or tests injection payloads. Same-scope redirects are manually revalidated;
+query-bearing redirect candidates are skipped. Every request is checked against
+ScannerTarget and uses a DNS-pinned socket.
+"""
+from __future__ import annotations
+
+import hashlib
+import http.client
+import ipaddress
+import re
+import socket
+import ssl
+import time
+from collections import deque
+from dataclasses import dataclass
+from urllib.parse import urljoin, urlsplit, urlunsplit
+
+from swarm.config import Settings
+from swarm.engines.discovery import parse_html_document
+from swarm.security.scanner_scope import ScannerTarget
+from swarm.security.scope import ScopeViolation
+
+_MAX_PAGES = 25
+_MAX_DEPTH = 2
+_MAX_LINKS_PER_PAGE = 200
+_MAX_URL_LENGTH = 2048
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+_SECURITY_HEADERS = {
+    "strict-transport-security": ("Missing HTTP Strict-Transport-Security header", "medium"),
+    "content-security-policy": ("Missing Content-Security-Policy header", "medium"),
+    "x-content-type-options": ("Missing X-Content-Type-Options header", "low"),
+    "referrer-policy": ("Missing Referrer-Policy header", "low"),
+    "permissions-policy": ("Missing Permissions-Policy header", "low"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ScannerObservation:
+    url: str
+    status_code: int
+    duration_ms: int
+    response_bytes: int
+    body_sha256: str
+    content_type: str
+    headers: tuple[tuple[str, str], ...]
+    body: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class ScannerFinding:
+    vulnerability_type: str
+    title: str
+    severity: str
+    confidence: int
+    endpoint: str
+    parameter: str
+    summary: str
+
+
+@dataclass(frozen=True, slots=True)
+class ScannerResult:
+    target_url: str
+    observations: tuple[ScannerObservation, ...]
+    findings: tuple[ScannerFinding, ...]
+    discovered_urls: tuple[str, ...]
+    skipped_out_of_scope: int
+
+
+def _resolve_pinned_ip(target: ScannerTarget) -> str:
+    if target.is_ip_literal:
+        return target.host
+    try:
+        records = socket.getaddrinfo(
+            target.host, target.port, family=socket.AF_UNSPEC,
+            type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP,
+        )
+    except socket.gaierror as exc:
+        raise ScopeViolation("Target DNS resolution failed.") from exc
+    addresses: list[str] = []
+    for record in records:
+        raw = record[4][0]
+        if "%" in raw:
+            raise ScopeViolation("Scoped DNS addresses are not permitted.")
+        try:
+            address = ipaddress.ip_address(raw)
+        except ValueError as exc:
+            raise ScopeViolation("DNS returned an invalid address.") from exc
+        if target.is_loopback:
+            if not address.is_loopback:
+                raise ScopeViolation("Loopback target resolved outside loopback.")
+        elif not address.is_global or address.is_multicast or address.is_unspecified:
+            raise ScopeViolation("Target DNS resolved to a non-public address; request blocked.")
+        value = address.compressed
+        if value not in addresses:
+            addresses.append(value)
+    if not addresses:
+        raise ScopeViolation("Target DNS returned no usable addresses.")
+    return addresses[0]
+
+
+def _request_url(target: ScannerTarget, url: str) -> tuple[str, str]:
+    if not isinstance(url, str) or len(url) > _MAX_URL_LENGTH:
+        raise ScopeViolation("Discovered URL is empty or too long.")
+    try:
+        parts = urlsplit(url)
+        port = parts.port if parts.port is not None else (443 if parts.scheme == "https" else 80)
+    except ValueError as exc:
+        raise ScopeViolation("Discovered URL is malformed.") from exc
+    host = parts.hostname
+    if (
+        parts.scheme != target.scheme or host is None
+        or host.lower() != target.host.lower() or port != target.port
+        or parts.username is not None or parts.password is not None
+        or parts.fragment
+    ):
+        raise ScopeViolation("Discovered URL is outside the exact authorized host and port.")
+    path = parts.path or "/"
+    if (not path.isascii() or re.search(r"%(?![0-9a-fA-F]{2})", path)
+            or re.search(r"%(?:2e|2f|5c|00)", path, re.I)
+            or any(segment in {".", ".."} for segment in path.split("/"))):
+        raise ScopeViolation("Discovered path contains ambiguous or encoded traversal characters.")
+    if not target.allows_path(path):
+        raise ScopeViolation("Discovered URL is outside the authorized path prefix.")
+    request_target = path
+    if parts.query:
+        request_target += "?" + parts.query
+    if len(request_target) > _MAX_URL_LENGTH:
+        raise ScopeViolation("Discovered request target is too long.")
+    return request_target, path
+
+
+def _fetch(target: ScannerTarget, url: str, settings: Settings) -> ScannerObservation:
+    request_target, _path = _request_url(target, url)
+    pinned_ip = _resolve_pinned_ip(target)
+    started = time.monotonic()
+    raw_socket: socket.socket | None = None
+    tls_socket: ssl.SSLSocket | None = None
+    response: http.client.HTTPResponse | None = None
+    try:
+        raw_socket = socket.create_connection((pinned_ip, target.port), timeout=settings.http_timeout_seconds)
+        if target.scheme == "https":
+            tls_socket = ssl.create_default_context().wrap_socket(raw_socket, server_hostname=target.host)
+            connection_socket = tls_socket
+        else:
+            connection_socket = raw_socket
+        host_header = f"[{target.host}]" if ":" in target.host else target.host
+        default_port = 443 if target.scheme == "https" else 80
+        if target.port != default_port:
+            host_header += f":{target.port}"
+        request = (
+            f"GET {request_target} HTTP/1.1\r\n"
+            f"Host: {host_header}\r\n"
+            "User-Agent: SWARM-WebsiteScanner/0.1\r\n"
+            "Accept: text/html,application/xhtml+xml,application/json;q=0.8,*/*;q=0.5\r\n"
+            "Accept-Encoding: identity\r\n"
+            "Connection: close\r\n\r\n"
+        ).encode("ascii")
+        connection_socket.sendall(request)
+        response = http.client.HTTPResponse(connection_socket)
+        response.begin()
+        body = response.read(settings.max_response_bytes + 1)
+        if len(body) > settings.max_response_bytes:
+            body = body[:settings.max_response_bytes]
+        headers = tuple((name.lower(), value[:2048]) for name, value in response.getheaders()[:100])
+        content_type = response.getheader("Content-Type", "")[:256]
+        elapsed = round((time.monotonic() - started) * 1000)
+        return ScannerObservation(
+            url=url, status_code=response.status, duration_ms=elapsed,
+            response_bytes=len(body), body_sha256=hashlib.sha256(body).hexdigest(),
+            content_type=content_type, headers=headers, body=body,
+        )
+    except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+        raise RuntimeError(f"Scanner HTTP request failed: {type(exc).__name__}.") from exc
+    finally:
+        if response is not None:
+            response.close()
+        if tls_socket is not None:
+            tls_socket.close()
+        elif raw_socket is not None:
+            raw_socket.close()
+
+
+def run_website_scan(
+    settings: Settings,
+    target: ScannerTarget,
+    *,
+    max_pages: int = _MAX_PAGES,
+    progress_callback=None,
+    request_callback=None,
+) -> ScannerResult:
+    """Crawl same-scope HTML pages with bounded GET-only requests."""
+    if isinstance(max_pages, bool) or not isinstance(max_pages, int) or not 1 <= max_pages <= _MAX_PAGES:
+        raise ValueError(f"max_pages must be between 1 and {_MAX_PAGES}")
+    queue: deque[tuple[str, int]] = deque([(target.target_url, 0)])
+    queued = {target.target_url}
+    visited: set[str] = set()
+    observations: list[ScannerObservation] = []
+    findings: dict[tuple[str, str], ScannerFinding] = {}
+    skipped = 0
+
+    while queue and len(observations) < max_pages:
+        url, depth = queue.popleft()
+        if url in visited:
+            continue
+        visited.add(url)
+        if request_callback is not None:
+            request_callback(url)
+        observation = _fetch(target, url, settings)
+        observations.append(observation)
+        if progress_callback is not None:
+            progress_callback(len(observations), max_pages, url, observation.status_code)
+        response_headers = {name: value for name, value in observation.headers}
+        for header, (title, severity) in _SECURITY_HEADERS.items():
+            if header == "strict-transport-security" and target.scheme != "https":
+                continue
+            if header not in response_headers:
+                key = (url, header)
+                findings[key] = ScannerFinding(
+                    vulnerability_type="security_misconfiguration",
+                    title=title,
+                    severity=severity,
+                    confidence=95,
+                    endpoint=url,
+                    parameter="",
+                    summary=f"The response from {urlsplit(url).netloc} did not include {header}.",
+                )
+
+        if observation.status_code in _REDIRECT_STATUSES:
+            location = response_headers.get("location")
+            if location and len(location) <= _MAX_URL_LENGTH:
+                redirected = urljoin(url, location)
+                redirect_parts = urlsplit(redirected)
+                # A query-bearing redirect is not converted into a different,
+                # query-free endpoint. Parameter handling belongs to a later
+                # dedicated engine, so skip this redirect candidate entirely.
+                if redirect_parts.query:
+                    skipped += 1
+                    continue
+                redirected = urlunsplit((redirect_parts.scheme, redirect_parts.netloc, redirect_parts.path, "", ""))
+                try:
+                    _request_url(target, redirected)
+                except ScopeViolation:
+                    skipped += 1
+                else:
+                    if redirected not in queued and len(queued) < 500:
+                        queued.add(redirected)
+                        queue.appendleft((redirected, depth))
+            continue
+        if depth >= _MAX_DEPTH:
+            continue
+        media_type = observation.content_type.split(";", 1)[0].strip().lower()
+        if media_type not in {"text/html", "application/xhtml+xml"}:
+            continue
+        try:
+            document = parse_html_document(observation.body.decode("utf-8", errors="replace"), url)
+        except (TypeError, ValueError):
+            continue
+        for candidate in document.links[:_MAX_LINKS_PER_PAGE]:
+            candidate_parts = urlsplit(candidate.url)
+            # Do not replay query-string values or silently turn a parameterized
+            # URL into a different path-only endpoint. Query handling belongs
+            # to the dedicated SQLi/XSS engines.
+            if candidate_parts.query:
+                skipped += 1
+                continue
+            safe_url = urlunsplit((candidate_parts.scheme, candidate_parts.netloc, candidate_parts.path, "", ""))
+            try:
+                _request_url(target, safe_url)
+            except ScopeViolation:
+                skipped += 1
+                continue
+            if safe_url not in queued and len(queued) < 500:
+                queued.add(safe_url)
+                queue.append((safe_url, depth + 1))
+
+    return ScannerResult(
+        target_url=target.target_url,
+        observations=tuple(observations),
+        findings=tuple(findings.values()),
+        discovered_urls=tuple(sorted(visited)),
+        skipped_out_of_scope=skipped,
+    )

@@ -1,0 +1,473 @@
+"""Tests for SWARM's Scanner and findings interface."""
+
+import pytest
+import multiprocessing
+
+from sqlalchemy import func, select
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+
+from swarm.config import Settings
+from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow
+from swarm.storage.database import Database
+from swarm.security.scanner_scope import ScannerTarget
+from swarm.storage.models import (
+    Base,
+    AuthorizationGrant,
+    DiscoveredEndpoint,
+    DiscoveryEndpointSource,
+    HttpObservation,
+    Project,
+    SecurityFinding,
+    Target,
+)
+
+
+@pytest.fixture(scope="session")
+def qt_app():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    yield app
+
+
+@pytest.fixture
+def window(tmp_path, qt_app):
+    settings = Settings(database_path=tmp_path / "swarm-gui-test.db")
+    database = Database(settings)
+    instance = MainWindow(settings=settings, database=database)
+    yield instance
+    instance.close()
+    database.close()
+
+
+def _insert_finding(window):
+    with window.database.sessions.begin() as session:
+        project = Project(name="GUI test project")
+        session.add(project)
+        session.flush()
+        target = Target(project_id=project.id, base_url="https://example.com/")
+        session.add(target)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target.id,
+            authorization_note="Authorized test fixture",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        finding = SecurityFinding(
+            target_id=target.id,
+            authorization_id=authorization.id,
+            vulnerability_type="sql_injection",
+            title="Possible SQL injection",
+            severity="high",
+            confidence=90,
+            endpoint="/search",
+            parameter="q",
+            summary="Test finding",
+            evidence_json="{}",
+        )
+        session.add(finding)
+        session.flush()
+        return finding.id
+
+
+def test_main_window_has_dashboard_scanner_and_findings_pages(window):
+    assert window.pages.count() == 3
+    assert window.navigation.count() == 3
+    assert window.navigation.item(0).text() == "Dashboard"
+    assert window.navigation.item(1).text() == "Scanner"
+    assert window.navigation.item(2).text() == "Findings"
+
+
+def test_scanner_has_general_authorized_target_and_expected_button(window):
+    assert window.target_input.text() == ""
+    assert window.target_input.isEnabled()
+    assert window.start_button.text() == "SWARM IT"
+    assert window.scan_activity.count() == 0
+    assert window.scan_progress.parentWidget().objectName() == "scanFooter"
+    assert not hasattr(window, "authorization_note")
+    assert not hasattr(window, "authorization_check")
+    assert not hasattr(window, "cookie_input")
+
+
+def test_scanner_activity_lists_started_urls_and_updates_http_status(window):
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    url = "http://127.0.0.1/dvwa/vulnerabilities/sqli/"
+    window._record_scan_request_started(url)
+    assert window.scan_activity.count() == 1
+    assert window.scan_activity.item(0).text() == f"SCANNING  {url}"
+
+    window._record_scan_request_completed(url, 200)
+    assert window.scan_activity.count() == 1
+    assert window.scan_activity.item(0).text() == f"HTTP 200  {url}"
+
+
+def test_scanner_activity_rejects_out_of_scope_urls(window):
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    with pytest.raises(ValueError):
+        window._record_scan_request_started("http://127.0.0.1/admin")
+
+
+def test_dashboard_loads_existing_database_counts(window):
+    assert window.metric_projects.value_label.text() == "0"
+    assert window.metric_targets.value_label.text() == "0"
+    assert window.metric_findings.value_label.text() == "0"
+
+
+def test_navigation_switches_pages_and_updates_header(window):
+    window.navigation.setCurrentRow(1)
+    assert window.pages.currentIndex() == 1
+    assert window.page_title.text() == "Scanner"
+
+    window.navigation.setCurrentRow(2)
+    assert window.pages.currentIndex() == 2
+    assert window.page_title.text() == "Findings"
+
+
+def test_findings_table_is_read_only_and_has_status_column(window):
+    assert window.findings_table.columnCount() == 7
+    assert window.findings_table.rowCount() == 0
+    assert not window.findings_table.editTriggers()
+
+
+def test_finding_url_includes_parameter_without_inventing_value():
+    result = MainWindow._finding_url(
+        "https://example.com/",
+        "/search",
+        "q",
+    )
+    assert result == "https://example.com/search?q="
+
+
+def test_finding_url_preserves_query_values_for_exact_manual_reproduction():
+    result = MainWindow._finding_url(
+        "https://example.com/",
+        "https://example.com/search?id=1%27%20OR%201%3D1",
+        "",
+    )
+    assert result == "https://example.com/search?id=1%27%20OR%201%3D1"
+
+
+def test_findings_table_displays_complete_url_without_context_menu(window):
+    _insert_finding(window)
+    window._refresh_findings()
+
+    assert window.findings_table.horizontalHeaderItem(2).text() == "Full URL"
+    assert window.findings_table.item(0, 2).text() == "https://example.com/search?q="
+
+
+def test_findings_navigation_shows_new_finding_count(window):
+    _insert_finding(window)
+    window._refresh_findings()
+    assert window.findings_navigation_item.text() == "Findings (1)"
+
+
+def test_mark_false_positive_persists_status(window):
+    finding_id = _insert_finding(window)
+    window._mark_false_positive(finding_id)
+
+    with window.database.sessions() as session:
+        finding = session.get(SecurityFinding, finding_id)
+        assert finding.status == "false_positive"
+    assert window.findings_navigation_item.text() == "Findings"
+
+
+def test_specialized_workspace_receives_selected_finding_context(qt_app):
+    finding = {
+        "url": "https://example.com/search?q=",
+        "parameter": "q",
+        "type": "sql_injection",
+    }
+    dialog = AssessmentWorkspaceDialog("SQL Injection", finding)
+    try:
+        assert dialog.url_input.text() == finding["url"]
+        assert dialog.parameter_input.text() == "q"
+        assert dialog.type_input.text() == "sql_injection"
+    finally:
+        dialog.close()
+
+
+def test_scanner_starts_isolated_worker_for_local_path_prefix(window, monkeypatch):
+    class FakeQueue:
+        def close(self):
+            pass
+
+    class FakeProcess:
+        def __init__(self, *args, **kwargs):
+            self.started = False
+        def start(self):
+            self.started = True
+        def is_alive(self):
+            return False
+        def join(self, timeout=None):
+            pass
+
+    class FakeContext:
+        def Queue(self, maxsize):
+            return FakeQueue()
+        def Process(self, *args, **kwargs):
+            process = FakeProcess(*args, **kwargs)
+            created.append(process)
+            return process
+
+    created = []
+    monkeypatch.setattr(multiprocessing, "get_context", lambda method: FakeContext())
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
+    window.target_input.setText("http://127.0.0.1/dvwa")
+    window._start_scan()
+    assert created and created[0].started
+    assert window.start_button.isEnabled()
+    assert window.start_button.text() == "CANCEL"
+    assert window.scan_progress.maximum() == 25
+    assert "Starting isolated scanner worker" in window.scan_status.text()
+    window._cleanup_scan_worker()
+
+
+def test_clear_findings_deletes_all_findings_but_preserves_targets(window, monkeypatch):
+    _insert_finding(window)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+
+    window._clear_findings()
+
+    with window.database.sessions() as session:
+        assert session.query(SecurityFinding).count() == 0
+        assert session.query(Project).count() == 1
+        assert session.query(Target).count() == 1
+    assert window.findings_table.rowCount() == 0
+    assert window.metric_findings.value_label.text() == "0"
+
+
+def test_clear_findings_no_keeps_existing_records(window, monkeypatch):
+    _insert_finding(window)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.No,
+    )
+
+    window._clear_findings()
+
+    with window.database.sessions() as session:
+        assert session.query(SecurityFinding).count() == 1
+
+
+def test_clear_dashboard_deletes_all_assessment_data_and_keeps_schema(window, monkeypatch):
+    finding_id = _insert_finding(window)
+    with window.database.sessions.begin() as session:
+        finding = session.get(SecurityFinding, finding_id)
+        target = session.get(Target, finding.target_id)
+        session.add(HttpObservation(
+            target_id=target.id,
+            authorization_id=finding.authorization_id,
+            method="GET",
+            requested_url="https://example.com/search",
+            status_code=200,
+            duration_ms=10,
+            response_bytes=32,
+            body_sha256="a" * 64,
+        ))
+        endpoint = DiscoveredEndpoint(
+            target_id=target.id,
+            method="GET",
+            url="https://example.com/search",
+            url_kind="absolute",
+            identity_url="https://example.com/search",
+        )
+        session.add(endpoint)
+        session.flush()
+        session.add(DiscoveryEndpointSource(endpoint_id=endpoint.id, source="har"))
+
+    with window.database.engine.connect() as connection:
+        revision_before = connection.exec_driver_sql(
+            "SELECT version_num FROM alembic_version"
+        ).scalar_one()
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+
+    window._clear_dashboard_data()
+
+    with window.database.sessions() as session:
+        for table in Base.metadata.sorted_tables:
+            assert session.execute(select(func.count()).select_from(table)).scalar_one() == 0
+    with window.database.engine.connect() as connection:
+        revision_after = connection.exec_driver_sql(
+            "SELECT version_num FROM alembic_version"
+        ).scalar_one()
+    assert revision_after == revision_before
+    assert window.metric_projects.value_label.text() == "0"
+    assert window.metric_targets.value_label.text() == "0"
+    assert window.metric_findings.value_label.text() == "0"
+
+
+def test_clear_dashboard_no_preserves_all_data(window, monkeypatch):
+    _insert_finding(window)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.No,
+    )
+
+    window._clear_dashboard_data()
+
+    with window.database.sessions() as session:
+        assert session.query(Project).count() == 1
+        assert session.query(SecurityFinding).count() == 1
+
+
+def test_cancel_scan_no_keeps_worker_running(window, monkeypatch):
+    class RunningProcess:
+        def is_alive(self):
+            return True
+
+        def terminate(self):
+            raise AssertionError("No must not terminate the worker")
+
+    process = RunningProcess()
+    window._scan_process = process
+    window.start_button.setText("CANCEL")
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.No,
+    )
+
+    window._cancel_scan_with_confirmation()
+
+    assert window._scan_process is process
+    assert window.start_button.text() == "CANCEL"
+
+
+def test_cancel_scan_yes_stops_worker_and_removes_empty_scan_records(window, monkeypatch):
+    class RunningProcess:
+        def __init__(self):
+            self.alive = True
+            self.terminated = False
+
+        def is_alive(self):
+            return self.alive
+
+        def terminate(self):
+            self.terminated = True
+            self.alive = False
+
+        def join(self, timeout=None):
+            pass
+
+    with window.database.sessions.begin() as session:
+        project = Project(name="Cancelled scan")
+        session.add(project)
+        session.flush()
+        target = Target(project_id=project.id, base_url="http://127.0.0.1/dvwa")
+        session.add(target)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target.id,
+            authorization_note="Authorized cancellation test",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_project_id = project.id
+        window._scan_target_id = target.id
+        window._scan_authorization_id = authorization.id
+
+    process = RunningProcess()
+    window._scan_process = process
+    window.start_button.setText("CANCEL")
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+
+    window._cancel_scan_with_confirmation()
+
+    assert process.terminated
+    assert window._scan_process is None
+    assert window.start_button.text() == "SWARM IT"
+    assert window.scan_progress.format() == "Cancelled"
+    with window.database.sessions() as session:
+        assert session.query(Project).count() == 0
+        assert session.query(Target).count() == 0
+        assert session.query(AuthorizationGrant).count() == 0
+
+
+def test_scanner_rejects_invalid_target_without_network_request(window, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
+    window.target_input.setText("file:///etc/passwd")
+    window._start_scan()
+    assert window.scan_status.text() == "Ready. No scan is currently running."
+    assert window.scan_progress.value() == 0
+
+
+
+def test_scanner_result_is_validated_and_persisted(window):
+    from swarm.storage.models import HttpObservation
+
+    with window.database.sessions.begin() as session:
+        project = Project(name="Scanner persistence test")
+        session.add(project)
+        session.flush()
+        target_record = Target(project_id=project.id, base_url="https://example.com/")
+        session.add(target_record)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target_record.id,
+            authorization_note="Authorized scanner test target",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_project_id = project.id
+        window._scan_target_id = target_record.id
+        window._scan_authorization_id = authorization.id
+
+    window._scan_target = ScannerTarget.from_url("https://example.com/")
+    digest = "a" * 64
+    payload = {
+        "type": "completed",
+        "target_url": "https://example.com/",
+        "skipped_out_of_scope": 1,
+        "observations": [{
+            "url": "https://example.com/",
+            "status_code": 200,
+            "duration_ms": 25,
+            "response_bytes": 128,
+            "body_sha256": digest,
+        }],
+        "findings": [{
+            "vulnerability_type": "security_misconfiguration",
+            "title": "Missing Content-Security-Policy header",
+            "severity": "medium",
+            "confidence": 95,
+            "endpoint": "https://example.com/",
+            "parameter": "",
+            "summary": "The response did not include content-security-policy.",
+        }],
+    }
+    window._persist_scanner_result(payload)
+
+    with window.database.sessions() as session:
+        observations = session.query(HttpObservation).all()
+        findings = session.query(SecurityFinding).all()
+        assert len(observations) == 1
+        assert observations[0].requested_url == "https://example.com/"
+        assert len(findings) == 1
+        assert findings[0].endpoint == "https://example.com/"
+        assert findings[0].status == "new"
+    assert window.scan_progress.value() == 100
+    assert "1 findings recorded" in window.scan_status.text()
+
+
+def test_scanner_result_rejects_out_of_scope_worker_url(window):
+    window._scan_target = ScannerTarget.from_url("https://example.com/app")
+    with pytest.raises(ValueError):
+        window._validate_scanner_url(window._scan_target, "https://evil.example/app")

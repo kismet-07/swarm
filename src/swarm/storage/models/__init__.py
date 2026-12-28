@@ -246,6 +246,10 @@ class SecurityFinding(Base):
             "confidence >= 0 AND confidence <= 100",
             name="ck_security_finding_confidence",
         ),
+        CheckConstraint(
+            "status IN ('new', 'awaiting_verification', 'confirmed', 'false_positive', 'accepted_risk', 'resolved')",
+            name="ck_security_finding_status",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
@@ -263,6 +267,7 @@ class SecurityFinding(Base):
     parameter: Mapped[str] = mapped_column(String(128), nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     evidence_json: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="new")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
