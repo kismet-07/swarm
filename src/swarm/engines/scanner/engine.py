@@ -213,7 +213,7 @@ def run_website_scan(
                     title=title,
                     severity=severity,
                     confidence=95,
-                    endpoint=urlsplit(url).path or "/",
+                    endpoint=url,
                     parameter="",
                     summary=f"The response from {urlsplit(url).netloc} did not include {header}.",
                 )
