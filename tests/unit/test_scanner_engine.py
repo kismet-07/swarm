@@ -1,0 +1,70 @@
+"""Unit tests for the bounded general website scanner."""
+
+from swarm.config import Settings
+from swarm.engines.scanner import ScannerObservation, run_website_scan
+from swarm.security.scanner_scope import ScannerTarget
+
+
+def _response(url, body=b"", *, status=200, content_type="text/html", headers=()):
+    import hashlib
+    return ScannerObservation(
+        url=url,
+        status_code=status,
+        duration_ms=1,
+        response_bytes=len(body),
+        body_sha256=hashlib.sha256(body).hexdigest(),
+        content_type=content_type,
+        headers=tuple(headers),
+        body=body,
+    )
+
+
+def test_scanner_crawls_only_same_path_prefix_and_does_not_replay_queries(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings):
+        calls.append(url)
+        if url.endswith("/dvwa"):
+            body = (
+                b'<html><a href="/dvwa/page">inside</a>'
+                b'<a href="/dvwa-evil">outside-prefix</a>'
+                b'<a href="/dvwa/search?q=secret">query</a>'
+                b'<a href="https://other.example/">external</a></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"<html></html>", headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    result = run_website_scan(Settings(), target, max_pages=10)
+
+    assert calls == ["http://127.0.0.1/dvwa", "http://127.0.0.1/dvwa/page"]
+    assert result.skipped_out_of_scope >= 2
+    assert all("secret" not in url for url in result.discovered_urls)
+
+
+def test_scanner_reports_missing_security_headers(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings):
+        return _response(url, b"not html", content_type="text/plain", headers=())
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=1)
+    titles = {finding.title for finding in result.findings}
+
+    assert "Missing Strict-Transport-Security header" not in titles
+    assert "Missing HTTP Strict-Transport-Security header" in titles
+    assert "Missing Content-Security-Policy header" in titles
+    assert len(result.observations) == 1
+
+
+def test_scanner_rejects_page_limit_above_hard_cap():
+    import pytest
+
+    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    with pytest.raises(ValueError):
+        run_website_scan(Settings(), target, max_pages=26)
