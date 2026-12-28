@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The first passive HTML discovery parser and its regression tests have now been added; their Kali test run is pending.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML discovery parser is verified in Kali Linux: 13 discovery-specific tests and all 42 project tests passed, with no broken dependencies.
 
 ## Approved architecture
 
@@ -122,7 +122,7 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 
 ### Milestone 3: Passive HTML discovery parser
 
-**Status: Implemented; new regression tests await Kali validation.**
+**Status: Implemented and verified in Kali Linux.**
 
 - Parses caller-supplied HTML without making network requests or executing JavaScript.
 - Extracts HTTP(S) links, form actions, methods, and parameter names/types.
@@ -130,6 +130,7 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 - Does not retain submitted field values, including password and hidden-field values.
 - Applies input-size and candidate-count bounds.
 - Extracted URLs remain untrusted candidates. The future orchestrator must apply centralized authorization and scope enforcement before any request.
+- Regression coverage: 13 discovery-specific tests; full project suite: 42 passed, 0 failed; `pip check` clean.
 
 ## Not implemented yet
 
