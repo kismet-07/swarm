@@ -227,6 +227,8 @@ def run_website_scan(
             location = response_headers.get("location")
             if location and len(location) <= _MAX_URL_LENGTH:
                 redirected = urljoin(url, location)
+                redirect_parts = urlsplit(redirected)
+                redirected = urlunsplit((redirect_parts.scheme, redirect_parts.netloc, redirect_parts.path, "", ""))
                 try:
                     _request_url(target, redirected)
                 except ScopeViolation:
