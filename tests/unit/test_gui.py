@@ -482,6 +482,15 @@ def test_sql_injection_lab_displays_exact_payload_and_endpoint(window, qt_app):
     try:
         dialog._add_test_event({
             "type": "test_started",
+            "test_name": "baseline",
+            "payload": "1",
+            "endpoint": "/dvwa/vulnerabilities/sqli/",
+            "method": "GET",
+            "parameter": "id",
+            "parameter_location": "query",
+        })
+        dialog._add_test_event({
+            "type": "test_started",
             "test_name": "boolean_true",
             "payload": "1' AND '1'='1",
             "endpoint": "/dvwa/vulnerabilities/sqli/",
@@ -489,11 +498,11 @@ def test_sql_injection_lab_displays_exact_payload_and_endpoint(window, qt_app):
             "parameter": "id",
             "parameter_location": "query",
         })
-        assert dialog.payload_table.rowCount() == 1
-        assert dialog.payload_table.item(0, 1).text() == "1' AND '1'='1"
-        assert dialog.payload_table.item(0, 2).text() == "/dvwa/vulnerabilities/sqli/"
-        assert dialog.payload_table.item(0, 3).text() == "GET"
-        assert dialog.payload_table.item(0, 4).text() == "id (query)"
+        assert dialog.payload_table.rowCount() == 2
+        assert dialog.payload_table.item(1, 1).text() == "1' AND '1'='1"
+        assert dialog.payload_table.item(1, 2).text() == "/dvwa/vulnerabilities/sqli/"
+        assert dialog.payload_table.item(1, 3).text() == "GET"
+        assert dialog.payload_table.item(1, 4).text() == "id (query)"
         dialog._apply_test_result({
             "type": "test_completed",
             "test_name": "boolean_true",
@@ -503,11 +512,11 @@ def test_sql_injection_lab_displays_exact_payload_and_endpoint(window, qt_app):
             "body_sha256": "d" * 64,
             "result_rows": 1,
         })
-        assert dialog.payload_table.item(0, 5).text() == "200"
-        assert dialog.payload_table.item(0, 6).text() == "12 ms"
-        assert dialog.payload_table.item(0, 7).text() == "128"
-        assert dialog.payload_table.item(0, 8).text() == "1"
-        assert dialog.payload_table.item(0, 9).text() == "d" * 64
+        assert dialog.payload_table.item(1, 5).text() == "200"
+        assert dialog.payload_table.item(1, 6).text() == "12 ms"
+        assert dialog.payload_table.item(1, 7).text() == "128"
+        assert dialog.payload_table.item(1, 8).text() == "1"
+        assert dialog.payload_table.item(1, 9).text() == "d" * 64
         assert dialog.cookie_field.echoMode() == dialog.cookie_field.EchoMode.Password
     finally:
         dialog.close()
