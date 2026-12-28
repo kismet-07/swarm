@@ -28,7 +28,7 @@ def run_authorized_lab_probe(
     authorization_note: str,
     confirmed_authorization: bool,
 ) -> LabProbeOutcome:
-    """Validate explicit authorization, perform one GET, and persist metadata only."""
+    """Persist authorization before sending one request, then persist its metadata."""
     if not confirmed_authorization:
         raise PermissionError("Explicit authorization confirmation is required.")
     note = authorization_note.strip()
@@ -36,8 +36,8 @@ def run_authorized_lab_probe(
         raise ValueError("Authorization note must contain at least 12 characters.")
 
     scope = TargetScope.from_target_url(target_url)
-    result = HttpAssessmentClient(settings).probe(scope)
 
+    # Commit the authorization record before any network activity for auditability.
     with database.sessions.begin() as session:
         project = Project(name="Lab assessment")
         session.add(project)
@@ -52,9 +52,17 @@ def run_authorized_lab_probe(
         )
         session.add(authorization)
         session.flush()
+        project_id = project.id
+        target_id = target.id
+        authorization_id = authorization.id
+
+    # If the request fails, the authorization and target records remain auditable.
+    result = HttpAssessmentClient(settings).probe(scope)
+
+    with database.sessions.begin() as session:
         observation = HttpObservation(
-            target_id=target.id,
-            authorization_id=authorization.id,
+            target_id=target_id,
+            authorization_id=authorization_id,
             method=result.method,
             requested_url=result.requested_url,
             status_code=result.status_code,
@@ -64,10 +72,12 @@ def run_authorized_lab_probe(
         )
         session.add(observation)
         session.flush()
-        return LabProbeOutcome(
-            project_id=project.id,
-            target_id=target.id,
-            authorization_id=authorization.id,
-            observation_id=observation.id,
-            result=result,
-        )
+        observation_id = observation.id
+
+    return LabProbeOutcome(
+        project_id=project_id,
+        target_id=target_id,
+        authorization_id=authorization_id,
+        observation_id=observation_id,
+        result=result,
+    )
