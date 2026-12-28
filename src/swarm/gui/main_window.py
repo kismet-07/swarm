@@ -557,6 +557,7 @@ class MainWindow(QMainWindow):
 
         menu = QMenu(self)
         copy_action = menu.addAction("Copy URL")
+        evidence_action = menu.addAction("View Evidence")
         false_positive_action = menu.addAction("Mark as False Positive")
         menu.addSeparator()
         sqli_action = menu.addAction("Send to SQL Injection")
@@ -566,6 +567,8 @@ class MainWindow(QMainWindow):
         selected = menu.exec(self.findings_table.viewport().mapToGlobal(position))
         if selected == copy_action:
             QApplication.clipboard().setText(finding["url"])
+        elif selected == evidence_action:
+            self._open_finding_evidence(finding["id"])
         elif selected == false_positive_action:
             self._mark_false_positive(finding["id"])
         elif selected == sqli_action:
@@ -588,6 +591,20 @@ class MainWindow(QMainWindow):
             return
         self._refresh_findings()
         self._refresh_dashboard()
+
+    def _open_finding_evidence(self, finding_id: str) -> None:
+        """Open sanitized, persisted evidence for a selected finding."""
+        from swarm.gui.finding_evidence import FindingEvidenceDialog
+
+        with self.database.sessions() as session:
+            finding = session.get(SecurityFinding, finding_id)
+            if finding is None:
+                QMessageBox.warning(self, "Finding unavailable", "This finding no longer exists.")
+                return
+            # Detach the scalar fields needed by the read-only dialog before the session closes.
+            session.expunge(finding)
+        dialog = FindingEvidenceDialog(finding, self)
+        dialog.exec()
 
     def _open_sqli_lab(self) -> None:
         """Open the dedicated, fixed-scope local DVWA SQLi assessment workspace."""
