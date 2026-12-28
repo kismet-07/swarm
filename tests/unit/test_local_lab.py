@@ -58,6 +58,7 @@ def test_cli_rejects_short_authorization_note_before_prompting_for_cookie(monkey
     )
     assert exit_code == 2
 
+
 @pytest.mark.parametrize(
     "url",
     [
