@@ -181,6 +181,7 @@ def run_website_scan(
     target: ScannerTarget,
     *,
     max_pages: int = _MAX_PAGES,
+    progress_callback=None,
 ) -> ScannerResult:
     """Crawl same-scope HTML pages with bounded GET-only requests."""
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or not 1 <= max_pages <= _MAX_PAGES:
@@ -199,6 +200,8 @@ def run_website_scan(
         visited.add(url)
         observation = _fetch(target, url, settings)
         observations.append(observation)
+        if progress_callback is not None:
+            progress_callback(len(observations), max_pages, url, observation.status_code)
         response_headers = {name: value for name, value in observation.headers}
         for header, (title, severity) in _SECURITY_HEADERS.items():
             if header == "strict-transport-security" and target.scheme != "https":
