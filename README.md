@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML parser is verified in Kali Linux: 13 discovery-specific tests and all 42 project tests passed. Static JavaScript endpoint extraction has now been implemented, but its regression tests still require Kali validation.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements.
 
 ## Approved architecture
 
@@ -122,7 +122,7 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 
 ### Milestone 3: Passive HTML and JavaScript discovery
 
-**Status: HTML parser verified in Kali Linux; JavaScript extractor implemented and awaiting validation.**
+**Status: HTML and static JavaScript parsers verified in Kali Linux.**
 
 - Parses caller-supplied HTML without making network requests or executing JavaScript.
 - Extracts HTTP(S) links, form actions, methods, and parameter names/types.
@@ -130,9 +130,10 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 - Does not retain submitted field values, including password and hidden-field values.
 - Applies input-size and candidate-count bounds.
 - Extracted URLs remain untrusted candidates. The future orchestrator must apply centralized authorization and scope enforcement before any request.
-- HTML parser regression coverage: 13 discovery-specific tests; full project suite at that checkpoint: 42 passed, 0 failed; `pip check` clean.
+- HTML parser regression coverage: 13 discovery-specific tests at the HTML-only validation checkpoint.
 - Static JavaScript endpoint extraction recognizes direct quoted URL arguments to `fetch()`, `axios` HTTP methods, and `XMLHttpRequest.open()`; it preserves explicit static `fetch` methods, deduplicates results, and applies a 2 MiB input and 2,000-result cap.
-- JavaScript extraction is heuristic, not a JavaScript interpreter. Dynamic expressions and template literals are ignored; false positives are possible. It performs no execution or network access. New tests await Kali validation.
+- JavaScript extraction is heuristic, not a JavaScript interpreter. Dynamic expressions and template literals are ignored; false positives are possible. It performs no execution or network access.
+- Combined Discovery regression coverage: 23 tests passed in Kali Linux. The complete project suite passed with 52 tests and 0 failures; `pip check` reported no broken requirements.
 
 ## Not implemented yet
 
