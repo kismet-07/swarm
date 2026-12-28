@@ -56,6 +56,8 @@ class LocalLabScope:
             raise ScopeViolation("Local lab target URL is malformed.") from exc
         if parsed.scheme != "http" or host is None:
             raise ScopeViolation("The DVWA lab must use an HTTP loopback URL.")
+        if parsed.netloc.endswith(":"):
+            raise ScopeViolation("An empty explicit port is not allowed.")
         if parsed.username is not None or parsed.password is not None:
             raise ScopeViolation("Credentials are not permitted in the target URL.")
         if parsed.query or parsed.fragment:
