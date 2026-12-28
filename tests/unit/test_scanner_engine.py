@@ -100,3 +100,25 @@ def test_scanner_rejects_encoded_path_traversal(monkeypatch):
     target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
     with pytest.raises(ScopeViolation):
         _request_url(target, "http://127.0.0.1/dvwa/%2e%2e/admin")
+
+
+
+def test_scanner_skips_query_bearing_redirect_without_path_only_request(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings):
+        calls.append(url)
+        if url.endswith("/dvwa"):
+            return _response(
+                url, status=302, headers=(("location", "/dvwa/login?next=%2Fadmin"),)
+            )
+        return _response(url, b"unexpected")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    result = run_website_scan(Settings(), target, max_pages=5)
+
+    assert calls == ["http://127.0.0.1/dvwa"]
+    assert result.skipped_out_of_scope == 1
