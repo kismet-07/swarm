@@ -1,0 +1,192 @@
+"""Passive HTML endpoint and form inventory.
+
+This module parses caller-supplied HTML only. It performs no network requests,
+does not execute JavaScript, and never submits forms. Extracted URLs are
+untrusted candidates and must pass centralized authorization/scope checks
+before any future engine schedules a request.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from html.parser import HTMLParser
+from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
+
+
+@dataclass(frozen=True, slots=True)
+class ParameterCandidate:
+    """A named parameter observed in a URL or HTML form."""
+
+    name: str
+    location: str
+    input_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class EndpointCandidate:
+    """An endpoint reference extracted from a document."""
+
+    url: str
+    method: str
+    source: str
+    parameters: tuple[ParameterCandidate, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveryResult:
+    """Immutable passive discovery output for one HTML document."""
+
+    document_url: str
+    links: tuple[EndpointCandidate, ...]
+    forms: tuple[EndpointCandidate, ...]
+
+    @property
+    def endpoints(self) -> tuple[EndpointCandidate, ...]:
+        """Return links and forms in their document discovery order."""
+        return self.links + self.forms
+
+
+def _normalize_http_url(value: str, *, base_url: str | None = None) -> str | None:
+    """Resolve and normalize an HTTP(S) URL, rejecting ambiguous inputs."""
+    candidate = value.strip()
+    if not candidate or any(ord(char) < 0x20 for char in candidate) or "\\" in candidate:
+        return None
+
+    try:
+        resolved = urljoin(base_url, candidate) if base_url else candidate
+        parts = urlsplit(resolved)
+        if parts.scheme.lower() not in {"http", "https"}:
+            return None
+        if not parts.hostname or parts.username is not None or parts.password is not None:
+            return None
+        # Accessing .port validates malformed and out-of-range ports.
+        port = parts.port
+        hostname = parts.hostname.encode("idna").decode("ascii").lower()
+        if not hostname:
+            return None
+        netloc = hostname
+        if port is not None:
+            netloc = f"{hostname}:{port}"
+        return urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", parts.query, ""))
+    except (UnicodeError, ValueError):
+        return None
+
+
+def _query_parameters(url: str) -> tuple[ParameterCandidate, ...]:
+    parts = urlsplit(url)
+    seen: set[str] = set()
+    parameters: list[ParameterCandidate] = []
+    for name, _value in parse_qsl(parts.query, keep_blank_values=True):
+        if name and name not in seen:
+            seen.add(name)
+            parameters.append(ParameterCandidate(name, "query", "url"))
+    return tuple(parameters)
+
+
+@dataclass(slots=True)
+class _FormBuilder:
+    action: str
+    method: str
+    parameters: list[ParameterCandidate]
+
+
+class _DocumentParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.raw_links: list[str] = []
+        self.raw_forms: list[tuple[str, str, tuple[ParameterCandidate, ...]]] = []
+        self.base_href: str | None = None
+        self._form: _FormBuilder | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = {key.lower(): value for key, value in attrs}
+        if tag == "base" and self.base_href is None:
+            self.base_href = attributes.get("href")
+        elif tag in {"a", "area"}:
+            href = attributes.get("href")
+            if href:
+                self.raw_links.append(href)
+        elif tag == "form":
+            if self._form is None:
+                method = (attributes.get("method") or "get").strip().lower()
+                if method != "dialog":
+                    if method not in {"get", "post"}:
+                        method = "get"
+                    self._form = _FormBuilder(
+                        action=attributes.get("action") or "",
+                        method=method.upper(),
+                        parameters=[],
+                    )
+        elif tag in {"input", "select", "textarea"} and self._form is not None:
+            name = (attributes.get("name") or "").strip()
+            if not name or "disabled" in attributes:
+                return
+            input_type = (attributes.get("type") or ("select" if tag == "select" else "textarea" if tag == "textarea" else "text")).strip().lower()
+            if tag == "input" and input_type in {"submit", "button", "image", "reset"}:
+                return
+            location = "query" if self._form.method == "GET" else "body"
+            self._form.parameters.append(ParameterCandidate(name, location, input_type))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form" and self._form is not None:
+            self.raw_forms.append(
+                (self._form.action, self._form.method, tuple(self._form.parameters))
+            )
+            self._form = None
+
+
+def parse_html_document(html: str, document_url: str) -> DiscoveryResult:
+    """Extract links, forms, and parameter names without making network calls.
+
+    Only HTTP(S) URL candidates are returned. External-origin URLs may appear
+    in the inventory; callers must enforce the active target scope before use.
+    Field values are deliberately not retained, including hidden/password
+    values, to avoid collecting credentials or submitted personal data.
+    """
+    if not isinstance(html, str):
+        raise TypeError("html must be a string")
+    if not isinstance(document_url, str):
+        raise TypeError("document_url must be a string")
+
+    normalized_document_url = _normalize_http_url(document_url)
+    if normalized_document_url is None:
+        raise ValueError("document_url must be a valid absolute HTTP(S) URL")
+
+    parser = _DocumentParser()
+    parser.feed(html)
+    parser.close()
+
+    effective_base = normalized_document_url
+    if parser.base_href:
+        normalized_base = _normalize_http_url(
+            parser.base_href, base_url=normalized_document_url
+        )
+        if normalized_base is not None:
+            effective_base = normalized_base
+
+    links: list[EndpointCandidate] = []
+    seen_links: set[str] = set()
+    for raw_href in parser.raw_links:
+        url = _normalize_http_url(raw_href, base_url=effective_base)
+        if url is None or url in seen_links:
+            continue
+        seen_links.add(url)
+        links.append(EndpointCandidate(url, "GET", "link", _query_parameters(url)))
+
+    forms: list[EndpointCandidate] = []
+    for raw_action, method, parameters in parser.raw_forms:
+        action = _normalize_http_url(raw_action or normalized_document_url, base_url=effective_base)
+        if action is None:
+            continue
+        merged_parameters = list(_query_parameters(action))
+        known = {(item.name, item.location) for item in merged_parameters}
+        for parameter in parameters:
+            key = (parameter.name, parameter.location)
+            if key not in known:
+                known.add(key)
+                merged_parameters.append(parameter)
+        forms.append(
+            EndpointCandidate(action, method, "form", tuple(merged_parameters))
+        )
+
+    return DiscoveryResult(normalized_document_url, tuple(links), tuple(forms))
