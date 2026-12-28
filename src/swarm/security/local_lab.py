@@ -25,6 +25,24 @@ class LocalLabScope:
     base_path: str = "/dvwa"
     endpoint_path: str = "/dvwa/vulnerabilities/sqli/"
 
+    def __post_init__(self) -> None:
+        expected = (
+            "http://127.0.0.1:80/dvwa",
+            "127.0.0.1",
+            80,
+            "/dvwa",
+            "/dvwa/vulnerabilities/sqli/",
+        )
+        actual = (
+            self.target_url,
+            self.host,
+            self.port,
+            self.base_path,
+            self.endpoint_path,
+        )
+        if actual != expected:
+            raise ScopeViolation("Local DVWA scope fields are fixed and cannot be overridden.")
+
     @classmethod
     def from_target_url(cls, target_url: str) -> "LocalLabScope":
         try:
