@@ -16,11 +16,23 @@ from swarm.storage.models import Base
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="swarm-lab-probe",
-        description="Send one scope-enforced GET request to an explicitly authorized IP-literal lab target.",
+        description="Send one scope-enforced GET request to an explicitly authorized lab target.",
     )
-    parser.add_argument("--target", required=True, help="Exact lab URL, e.g. http://192.168.56.101:8080/")
-    parser.add_argument("--authorization-note", required=True, help="Short record of why you are authorized to test this target.")
-    parser.add_argument("--i-am-authorized", action="store_true", help="Confirm you own the target or have explicit permission.")
+    parser.add_argument(
+        "--target",
+        required=True,
+        help="Exact lab origin, e.g. https://your-lab-id.web-security-academy.net/",
+    )
+    parser.add_argument(
+        "--authorization-note",
+        required=True,
+        help="Short record of why you are authorized to test this target.",
+    )
+    parser.add_argument(
+        "--i-am-authorized",
+        action="store_true",
+        help="Confirm you own the target or have explicit permission.",
+    )
     return parser
 
 
