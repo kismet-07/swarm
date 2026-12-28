@@ -118,7 +118,7 @@ def _canonical_absolute_url(value: object) -> str | None:
         value.encode("utf-8")
         parts = urlsplit(value)
         scheme = parts.scheme.lower()
-        if scheme not in {"http", "https"} or not parts.hostname:
+        if scheme not in {"http", "https"} or not parts.hostname or parts.netloc.endswith(":"):
             return None
         if (parts.username is not None or parts.password is not None
                 or "%" in parts.hostname or parts.hostname.endswith(".")):
