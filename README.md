@@ -26,12 +26,12 @@ SQLite + controlled local evidence files
 ```
 
 Architecture rules:
-- The Core application owns SQLite writes. Workers must return structured results over validated IPC and must not write directly to the database.
+- The Core application owns SQLite writes. Scan workers do not open the database; they return bounded, schema-validated result metadata over IPC. Core revalidates the worker result before persistence.
 - Initial concurrency policy: one active scan, additional jobs queued.
 - Every active network request must pass centralized authorization and scope enforcement.
 - Scope is default-deny; explicit exclusions override allow rules.
 - Authorization and scope must be revalidated before scans, at stage boundaries, and before every request.
-- The first lab probe is a temporary direct Core diagnostic. It is not yet the final worker architecture.
+- The first CLI lab probe remains a synchronous Core diagnostic. The GUI DVWA workflow uses a spawned network-only worker; Core creates the authorization record before launch and persists worker results after validating them.
 
 ## Technology baseline
 
