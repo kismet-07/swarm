@@ -17,7 +17,7 @@ def test_http_probe_records_metadata_without_retaining_body(monkeypatch) -> None
         def __exit__(self, *_args):
             return None
 
-        def iter_bytes(self):
+        def iter_raw(self):
             yield b"lab-ok"
 
     class FakeClient:
@@ -34,6 +34,7 @@ def test_http_probe_records_metadata_without_retaining_body(monkeypatch) -> None
         def stream(self, method, url, headers):
             assert method == "GET"
             assert url == "http://192.168.56.101:8080/"
+            assert headers["Accept-Encoding"] == "identity"
             return FakeResponse()
 
     monkeypatch.setattr(httpx, "Client", FakeClient)
