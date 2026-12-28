@@ -91,12 +91,16 @@ def run_dvwa_sqli_probe(
     target_url: str,
     cookie_header: str,
     progress_callback=None,
+    result_callback=None,
 ) -> DvwaSqliResult:
     """Execute the fixed local DVWA network checks without touching the database."""
     scope = LocalLabScope.from_target_url(target_url)
     safe_cookie = validate_dvwa_cookie(cookie_header)
     return DvwaBooleanSqliDetector(settings).assess(
-        scope, safe_cookie, progress_callback=progress_callback
+        scope,
+        safe_cookie,
+        progress_callback=progress_callback,
+        result_callback=result_callback,
     )
 
 
