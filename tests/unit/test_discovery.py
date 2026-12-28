@@ -431,3 +431,33 @@ def test_sitemap_parser_enforces_size_and_type_limits() -> None:
         )
     with pytest.raises(TypeError, match="source must be a string"):
         parse_sitemap_xml(None, "https://app.example.test/sitemap.xml")
+
+
+
+def test_robots_parser_caps_rule_count() -> None:
+    from swarm.engines.discovery import parse_robots_txt
+
+    source = "User-agent: *\n" + "\n".join(
+        f"Disallow: /path/{index}" for index in range(10_005)
+    )
+    result = parse_robots_txt(source, "https://app.example.test/robots.txt")
+
+    assert len(result.groups) == 1
+    assert len(result.groups[0].rules) == 10_000
+
+
+def test_sitemap_parser_caps_location_count() -> None:
+    from swarm.engines.discovery import parse_sitemap_xml
+
+    entries = "".join(
+        f"<url><loc>https://app.example.test/path/{index}</loc></url>"
+        for index in range(5_005)
+    )
+    result = parse_sitemap_xml(
+        f"<urlset>{entries}</urlset>",
+        "https://app.example.test/sitemap.xml",
+    )
+
+    assert len(result.locations) == 5_000
+    assert result.locations[0].endswith("/path/0")
+    assert result.locations[-1].endswith("/path/4999")
