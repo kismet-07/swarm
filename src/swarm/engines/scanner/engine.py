@@ -102,6 +102,8 @@ def _resolve_pinned_ip(target: ScannerTarget) -> str:
 
 
 def _request_url(target: ScannerTarget, url: str) -> tuple[str, str]:
+    if not isinstance(url, str) or len(url) > _MAX_URL_LENGTH:
+        raise ScopeViolation("Discovered URL is empty or too long.")
     try:
         parts = urlsplit(url)
         port = parts.port if parts.port is not None else (443 if parts.scheme == "https" else 80)
