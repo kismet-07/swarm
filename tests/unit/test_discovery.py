@@ -246,3 +246,30 @@ def test_javascript_parser_rejects_oversized_source() -> None:
 def test_javascript_parser_rejects_non_string_source() -> None:
     with pytest.raises(TypeError, match="source must be a string"):
         parse_javascript_endpoints(None, "https://app.example.test/app.js")
+
+
+
+def test_javascript_endpoint_results_preserve_source_order() -> None:
+    results = parse_javascript_endpoints(
+        """
+        axios.post('/first');
+        fetch('/second');
+        request.open('DELETE', '/third');
+        """,
+        "https://app.example.test/app.js",
+    )
+
+    assert [item.url for item in results] == [
+        "https://app.example.test/first",
+        "https://app.example.test/second",
+        "https://app.example.test/third",
+    ]
+
+
+def test_javascript_parser_caps_endpoint_candidates() -> None:
+    source = "\\n".join(f"fetch('/api/item/{index}');" for index in range(2005))
+    results = parse_javascript_endpoints(source, "https://app.example.test/app.js")
+
+    assert len(results) == 2000
+    assert results[0].url.endswith("/api/item/0")
+    assert results[-1].url.endswith("/api/item/1999")
