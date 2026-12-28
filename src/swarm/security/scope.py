@@ -61,6 +61,8 @@ class TargetScope:
 
         if parsed.scheme not in {"http", "https"}:
             raise ScopeViolation("Only http and https target URLs are supported.")
+        if parsed.netloc.endswith(":"):
+            raise ScopeViolation("An empty explicit port is not allowed.")
         if not hostname or parsed.username is not None or parsed.password is not None:
             raise ScopeViolation("Target must be an IP or DNS URL without credentials.")
         if "?" in target_url or "#" in target_url:
@@ -87,6 +89,8 @@ class TargetScope:
 
         if not hostname or parsed.username is not None or parsed.password is not None:
             raise ScopeViolation("Request URL must not contain credentials.")
+        if parsed.netloc.endswith(":"):
+            raise ScopeViolation("An empty explicit port is not allowed.")
         try:
             host, is_ip_literal = _canonical_host(hostname)
         except ScopeViolation as exc:
