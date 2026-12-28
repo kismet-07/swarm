@@ -1,6 +1,6 @@
 import pytest
 
-from swarm.engines.discovery import parse_html_document
+from swarm.engines.discovery import parse_html_document, parse_javascript_endpoints
 
 
 def test_extracts_and_deduplicates_relative_and_absolute_links() -> None:
@@ -149,3 +149,100 @@ def test_finalizes_form_when_document_ends_without_closing_tag() -> None:
     assert result.forms[0].url == "https://app.example.test/submit"
     assert result.forms[0].method == "POST"
     assert [parameter.name for parameter in result.forms[0].parameters] == ["payload"]
+
+
+
+def test_extracts_fetch_axios_and_xhr_endpoints() -> None:
+    source = """
+      fetch('/api/profile?id=4');
+      axios.get('/api/items');
+      axios.post('https://api.example.test/v2/orders');
+      const request = new XMLHttpRequest();
+      request.open('PATCH', '/api/profile/4');
+    """
+
+    results = parse_javascript_endpoints(
+        source, "https://app.example.test/assets/app.js"
+    )
+
+    assert [(item.method, item.url) for item in results] == [
+        ("GET", "https://app.example.test/api/profile?id=4"),
+        ("GET", "https://app.example.test/api/items"),
+        ("POST", "https://api.example.test/v2/orders"),
+        ("PATCH", "https://app.example.test/api/profile/4"),
+    ]
+    assert all(item.source == "javascript" for item in results)
+    assert [p.name for p in results[0].parameters] == ["id"]
+
+
+def test_fetch_static_options_method_is_preserved() -> None:
+    results = parse_javascript_endpoints(
+        "fetch('/api/update', { method: 'POST', body: payload });",
+        "https://app.example.test/app.js",
+    )
+
+    assert len(results) == 1
+    assert results[0].method == "POST"
+    assert results[0].url == "https://app.example.test/api/update"
+
+
+def test_javascript_endpoint_candidates_are_deduplicated_by_method_and_url() -> None:
+    results = parse_javascript_endpoints(
+        """
+        fetch('/api/items');
+        fetch('/api/items');
+        axios.get('/api/items');
+        axios.delete('/api/items');
+        """,
+        "https://app.example.test/app.js",
+    )
+
+    assert [(item.method, item.url) for item in results] == [
+        ("GET", "https://app.example.test/api/items"),
+        ("DELETE", "https://app.example.test/api/items"),
+    ]
+
+
+def test_dynamic_expressions_and_template_literals_are_ignored() -> None:
+    results = parse_javascript_endpoints(
+        """
+        fetch(endpointVariable);
+        fetch(`/api/users/${userId}`);
+        axios.get(buildEndpoint());
+        request.open(methodName, endpointName);
+        """,
+        "https://app.example.test/app.js",
+    )
+
+    assert results == ()
+
+
+def test_unsafe_javascript_endpoint_schemes_are_ignored() -> None:
+    results = parse_javascript_endpoints(
+        """
+        fetch('javascript:alert(1)');
+        axios.get('file:///etc/passwd');
+        fetch('//user:pass@app.example.test/private');
+        axios.post('https://app.example.test:99999/');
+        """,
+        "https://app.example.test/app.js",
+    )
+
+    assert results == ()
+
+
+def test_javascript_parser_rejects_invalid_script_url() -> None:
+    with pytest.raises(ValueError, match="valid absolute HTTP"):
+        parse_javascript_endpoints("fetch('/api')", "file:///tmp/app.js")
+
+
+def test_javascript_parser_rejects_oversized_source() -> None:
+    with pytest.raises(ValueError, match="parsing limit"):
+        parse_javascript_endpoints(
+            "x" * (2 * 1024 * 1024 + 1), "https://app.example.test/app.js"
+        )
+
+
+def test_javascript_parser_rejects_non_string_source() -> None:
+    with pytest.raises(TypeError, match="source must be a string"):
+        parse_javascript_endpoints(None, "https://app.example.test/app.js")
