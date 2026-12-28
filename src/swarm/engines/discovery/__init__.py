@@ -2,8 +2,7 @@
 
 This module parses caller-supplied HTML, JavaScript, robots.txt, sitemap XML,
 OpenAPI documents, and HAR captures. It performs no network requests, does not
-execute JavaScript, and never
-submits forms. Extracted URLs are untrusted candidates and must pass
+execute JavaScript, and never submits forms. Extracted URLs are untrusted candidates and must pass
 centralized authorization/scope checks before any future engine schedules a
 request. robots.txt rules are descriptive metadata, not authorization.
 """
