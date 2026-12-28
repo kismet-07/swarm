@@ -267,7 +267,7 @@ def test_javascript_endpoint_results_preserve_source_order() -> None:
 
 
 def test_javascript_parser_caps_endpoint_candidates() -> None:
-    source = "\\n".join(f"fetch('/api/item/{index}');" for index in range(2005))
+    source = "\n".join(f"fetch('/api/item/{index}');" for index in range(2005))
     results = parse_javascript_endpoints(source, "https://app.example.test/app.js")
 
     assert len(results) == 2000
