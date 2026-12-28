@@ -89,6 +89,10 @@ def _check_json_bounds(value: object) -> None:
 def _bounded_name(value: object, context: str) -> str:
     if not isinstance(value, str) or not value or len(value) > _MAX_NAME_CHARS:
         raise ValueError(f"{context} must be a non-empty string of at most {_MAX_NAME_CHARS} characters")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{context} must contain valid Unicode text") from exc
     if any(ord(char) < 0x20 or ord(char) == 0x7F for char in value):
         raise ValueError(f"{context} contains control characters")
     return value
@@ -100,6 +104,7 @@ def _sanitize_url(raw_url: object) -> tuple[str, tuple[HarParameterCandidate, ..
     if any(ord(char) < 0x20 or char.isspace() for char in raw_url) or "\\" in raw_url:
         return None
     try:
+        raw_url.encode("utf-8")
         parts = urlsplit(raw_url)
         if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
             return None
@@ -162,6 +167,10 @@ def _content_type(value: object, context: str) -> str | None:
         return None
     if not isinstance(value, str) or len(value) > 256:
         raise ValueError(f"{context} must be a string of at most 256 characters")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{context} must contain valid Unicode text") from exc
     if any(ord(char) < 0x20 and char != "\t" for char in value):
         raise ValueError(f"{context} contains control characters")
     return value or None
@@ -270,7 +279,11 @@ def parse_har_document(source: str) -> HarResult:
     """
     if not isinstance(source, str):
         raise TypeError("source must be a string")
-    if len(source.encode("utf-8")) > _MAX_HAR_BYTES:
+    try:
+        source_size = len(source.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise ValueError("HAR source must contain valid Unicode text") from exc
+    if source_size > _MAX_HAR_BYTES:
         raise ValueError(f"HAR source exceeds the {_MAX_HAR_BYTES}-byte parsing limit")
 
     try:
