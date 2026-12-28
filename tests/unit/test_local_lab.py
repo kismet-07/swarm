@@ -228,6 +228,7 @@ def test_dvwa_assessment_persists_finding_and_sanitized_evidence(monkeypatch, tm
             ]
             assert all(item["endpoint"] == "/dvwa/vulnerabilities/sqli/" for item in evidence)
             assert all(item["method"] == "GET" and item["parameter"] == "id" for item in evidence)
+            assert all(item["request_url"].startswith("http://127.0.0.1:80/dvwa/vulnerabilities/sqli/") for item in evidence)
     finally:
         database.close()
 
