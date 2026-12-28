@@ -80,10 +80,10 @@ class SqlInjectionLabDialog(QDialog):
         form.addRow("", self.authorization_checkbox)
         layout.addLayout(form)
 
-        self.payload_table = QTableWidget(0, 8)
+        self.payload_table = QTableWidget(0, 10)
         self.payload_table.setHorizontalHeaderLabels([
             "Test", "Payload sent", "Endpoint", "Method", "Parameter",
-            "HTTP", "Duration", "Result rows",
+            "HTTP", "Duration", "Response bytes", "Result rows", "Body SHA-256",
         ])
         self.payload_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.ResizeToContents
@@ -211,25 +211,42 @@ class SqlInjectionLabDialog(QDialog):
             raise ValueError("Worker emitted an unexpected SQLi test definition.")
         row = self.payload_table.rowCount()
         self.payload_table.insertRow(row)
-        values = [name, payload, endpoint, "GET", "id (query)", "Pending", "Pending", "Pending"]
+        values = [name, payload, endpoint, "GET", "id (query)", "Pending", "Pending", "Pending", "Pending", "Pending"]
         for column, value in enumerate(values):
             self.payload_table.setItem(row, column, QTableWidgetItem(str(value)))
         self.status_label.setText(
             f"Sending {name}: GET {endpoint} · query parameter id · payload: {payload}"
         )
 
+    def _apply_test_result(self, event: dict[str, Any]) -> None:
+        names = {"baseline": 0, "boolean_true": 1, "boolean_false": 2}
+        name = event.get("test_name")
+        if name not in names:
+            raise ValueError("Worker returned an unknown SQLi test result.")
+        row = names[name]
+        status = event.get("status_code")
+        duration = event.get("duration_ms")
+        size = event.get("response_bytes")
+        digest = event.get("body_sha256")
+        rows = event.get("result_rows")
+        if (
+            type(status) is not int or not 100 <= status <= 599
+            or type(duration) is not int or not 0 <= duration <= 60_000
+            or type(size) is not int or not 0 <= size <= 10_485_760
+            or not isinstance(digest, str) or len(digest) != 64
+            or any(char not in "0123456789abcdef" for char in digest)
+            or (rows is not None and (type(rows) is not int or not 0 <= rows <= 100_000))
+        ):
+            raise ValueError("Worker returned invalid SQLi response metadata.")
+        values = [status, f"{duration} ms", size, rows if rows is not None else "N/A", digest]
+        for offset, value in enumerate(values, start=5):
+            self.payload_table.setItem(row, offset, QTableWidgetItem(str(value)))
+
     def _apply_result(self, event: dict[str, Any]) -> None:
         result = result_from_worker_payload(event)
         if self.context is None:
             raise ValueError("Assessment authorization context is missing.")
         outcome = persist_dvwa_sqli_result(self.database, self.context, result)
-        for row, observation in enumerate(result.observations):
-            for column, value in (
-                (5, observation.response.status_code),
-                (6, f"{observation.response.duration_ms} ms"),
-                (7, observation.result_rows),
-            ):
-                self.payload_table.setItem(row, column, QTableWidgetItem(str(value)))
         if outcome.finding_id:
             self.status_label.setText(
                 "CONFIRMED: Boolean-based SQL injection. "
@@ -257,6 +274,8 @@ class SqlInjectionLabDialog(QDialog):
             try:
                 if event.get("type") == "test_started":
                     self._add_test_event(event)
+                elif event.get("type") == "test_completed":
+                    self._apply_test_result(event)
                 elif event.get("type") == "completed":
                     self._apply_result(event)
                 elif event.get("type") == "error":
