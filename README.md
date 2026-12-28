@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements. The offline OpenAPI 3.0/3.1 JSON/YAML importer and regression tests are user-reported green in Kali Linux. The offline HAR 1.2 importer is implemented on the current feature branch and is pending user validation.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements. The offline OpenAPI 3.0/3.1 JSON/YAML importer and regression tests are user-reported green in Kali Linux. The offline HAR 1.2 importer and its regression tests are user-validated green in Kali Linux.
 
 ## Approved architecture
 
@@ -167,7 +167,7 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 
 ### Milestone 6: Passive HAR 1.2 import
 
-**Status: Implemented on the feature branch; pending user validation in Kali Linux.**
+**Status: Implemented and user-validated in Kali Linux; focused and full test suites reported green.**
 
 - Parses caller-supplied HAR 1.2 JSON offline. It performs no network requests and does not execute imported content.
 - Extracts request method, sanitized URL, request header names, cookie names, query/body parameter names, request content type, response status, and response content type.
