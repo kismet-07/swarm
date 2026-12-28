@@ -56,8 +56,8 @@ def prepare_dvwa_assessment(
     if not confirmed_authorization:
         raise PermissionError("Explicit authorization confirmation is required.")
     note = authorization_note.strip()
-    if len(note) < 12:
-        raise ValueError("Authorization note must contain at least 12 characters.")
+    if not 12 <= len(note) <= 2000:
+        raise ValueError("Authorization note must contain between 12 and 2000 characters.")
     scope = LocalLabScope.from_target_url(target_url)
 
     with database.sessions.begin() as session:
@@ -144,6 +144,7 @@ def persist_dvwa_sqli_result(
                 or response.status_code != 200
                 or not 0 <= response.duration_ms <= 60_000
                 or not 0 <= response.response_bytes <= 10_485_760
+                or not isinstance(response.body_sha256, str)
                 or len(response.body_sha256) != 64
                 or any(char not in "0123456789abcdef" for char in response.body_sha256)
                 or not 0 <= item.result_rows <= 100_000
@@ -295,6 +296,7 @@ def run_dvwa_sqli_assessment(
     cookie_header: str,
 ) -> DvwaAssessmentOutcome:
     """Synchronous CLI orchestration using the same Core and engine boundaries."""
+    safe_cookie = validate_dvwa_cookie(cookie_header)
     context = prepare_dvwa_assessment(
         database,
         target_url=target_url,
@@ -304,6 +306,6 @@ def run_dvwa_sqli_assessment(
     result = run_dvwa_sqli_probe(
         settings,
         target_url=target_url,
-        cookie_header=cookie_header,
+        cookie_header=safe_cookie,
     )
     return persist_dvwa_sqli_result(database, context, result)
