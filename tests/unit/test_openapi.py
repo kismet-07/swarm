@@ -327,7 +327,11 @@ def test_caps_path_count_and_operation_count() -> None:
     too_many_operations = {
         "openapi": "3.1.0",
         "info": {"title": "Too many operations", "version": "1"},
-        "paths": {f"/p{i}": {"get": {"responses": {}}} for i in range(10_001)},
+        "paths": {f"/p{i}": {
+            "get": {"responses": {}},
+            "post": {"responses": {}},
+            "delete": {"responses": {}},
+        } for i in range(5_000)},
     }
     with pytest.raises(ValueError, match="operation limit"):
         parse_openapi_document(json.dumps(too_many_operations), DOCUMENT_URL)
