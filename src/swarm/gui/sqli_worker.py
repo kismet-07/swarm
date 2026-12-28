@@ -12,11 +12,13 @@ def sqli_lab_process_entry(
     event_queue: Any,
     settings_data: dict[str, Any],
     target_url: str,
-    cookie_header: str,
+    cookie_connection: Any,
 ) -> None:
     """Run only the fixed local DVWA checks; never open or write the database."""
     try:
         settings = Settings(**settings_data)
+        cookie_header = cookie_connection.recv()
+        cookie_connection.close()
 
         def report_test(test_name: str, payload: str, endpoint: str) -> None:
             event_queue.put({
