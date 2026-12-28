@@ -179,7 +179,7 @@ def test_dvwa_assessment_persists_finding_and_sanitized_evidence(monkeypatch, tm
                     body_sha256="b" * 64,
                     body=body,
                 )
-                observations.append(DvwaTestObservation(name, response, rows))
+                observations.append(DvwaTestObservation(name, response, rows, value))
             return DvwaSqliResult(
                 vulnerable=True,
                 confidence=0.95,
