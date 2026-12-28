@@ -68,3 +68,35 @@ def test_scanner_rejects_page_limit_above_hard_cap():
     target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
     with pytest.raises(ValueError):
         run_website_scan(Settings(), target, max_pages=26)
+
+
+
+def test_scanner_follows_only_in_scope_redirects(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings):
+        calls.append(url)
+        if url.endswith("/dvwa"):
+            return _response(
+                url, status=302, content_type="text/html",
+                headers=(("location", "/dvwa/"),),
+            )
+        return _response(url, b"done", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    result = run_website_scan(Settings(), target, max_pages=5)
+    assert calls == ["http://127.0.0.1/dvwa", "http://127.0.0.1/dvwa/"]
+    assert len(result.observations) == 2
+
+
+def test_scanner_rejects_encoded_path_traversal(monkeypatch):
+    import pytest
+    from swarm.engines.scanner.engine import _request_url
+    from swarm.security.scope import ScopeViolation
+
+    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    with pytest.raises(ScopeViolation):
+        _request_url(target, "http://127.0.0.1/dvwa/%2e%2e/admin")
