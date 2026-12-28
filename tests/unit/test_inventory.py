@@ -282,9 +282,7 @@ def test_merges_parameter_metadata_for_same_openapi_operation() -> None:
     assert len(inventory.endpoints) == 1
     endpoint = inventory.endpoints[0]
     assert endpoint.operation_ids == ("listUsers", "listUsersV2")
-    assert endpoint.parameters == (
-        endpoint.parameters[0],
-    )
+    assert len(endpoint.parameters) == 1
     assert endpoint.parameters[0].name == "id"
     assert endpoint.parameters[0].required is True
     assert endpoint.parameters[0].schema_type == "integer"
