@@ -231,7 +231,7 @@ _JS_ENDPOINT_PATTERNS = (
     (
         "GET",
         re.compile(
-            r"""\bfetch\s*\(\s*(?P<quote>['"])(?P<url>[^'"\\\r\n]{1,8192})(?P=quote)""",
+            r"""\bfetch\s*\(\s*(?P<quote>['"])(?P<url>[^'"\\\r\n]{1,8192})(?P=quote)(?:\s*,\s*\{[^}]{0,512}?\bmethod\s*:\s*(?P<fetch_method_quote>['"])(?P<fetch_method>GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?P=fetch_method_quote))?""",
             re.IGNORECASE,
         ),
     ),
@@ -284,7 +284,12 @@ def parse_javascript_endpoints(
             url = _normalize_http_url(raw_url, base_url=normalized_script_url)
             if url is None:
                 continue
-            method = (fixed_method or match.group("method")).upper()
+            method = (
+                match.groupdict().get("fetch_method")
+                or fixed_method
+                or match.groupdict().get("method")
+                or "GET"
+            ).upper()
             key = (method, url)
             if key in seen:
                 continue
