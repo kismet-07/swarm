@@ -217,10 +217,11 @@ The repository retains the narrowly scoped DVWA boolean-SQLi adapter as a regres
 - Sidebar branding displays **SWARM** only.
 - Replaces **SQLi Lab** with **Scanner**.
 - Removes the visible Authorization Record, explicit DVWA ownership checkbox, and DVWA cookie input.
-- Scanner target input is editable and labeled **Authorized Target**; primary action is **Check Vulnerability**.
+- Scanner target input is labeled **Authorized Target**, with the **SWARM IT** action placed at the right end of the same row.
+- The Scanner activity panel occupies the main workspace and displays each in-scope URL immediately before its request, then updates that row with the returned HTTP status. The progress indicator and scan status are grouped in a bottom footer.
 - Connects the Scanner action to a spawned, network-only worker. The Core GUI process owns database writes and validates worker results before persistence.
 - Performs bounded same-origin, same-port, path-prefix GET crawling (maximum 25 pages, depth 2, bounded links and response bodies), with DNS pinning and TLS verification. Redirects are manually revalidated and only same-scope destinations are queued; forms are not submitted, and query values are not replayed.
-- Reports actual page progress and completion state in the progress bar. Persists HTTP observation metadata and findings through the Core process.
+- Reports actual page progress and completion state in the footer progress bar. Persists HTTP observation metadata and findings through the Core process.
 - Initial active detection coverage is limited to missing HTTP security headers (CSP, HSTS on HTTPS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy). This is not yet a comprehensive vulnerability scanner and does not currently test SQL injection, XSS, authentication, authorization, or business logic.
 - Findings supports a right-click context menu: Copy URL, Mark as False Positive, Send to SQL Injection, and Send to XSS.
 - Copy URL reconstructs the endpoint and parameter name without inventing or exposing an injection value.
