@@ -14,7 +14,7 @@ import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 
-_MAX_HAR_CHARS = 10 * 1024 * 1024
+_MAX_HAR_BYTES = 10 * 1024 * 1024
 _MAX_HAR_ENTRIES = 5_000
 _MAX_JSON_NODES = 100_000
 _MAX_JSON_DEPTH = 64
@@ -126,7 +126,11 @@ def _sanitize_url(raw_url: object) -> tuple[str, tuple[HarParameterCandidate, ..
     parameters: list[HarParameterCandidate] = []
     seen: set[str] = set()
     for name, _value in query_pairs:
-        if name and name not in seen:
+        if not name:
+            continue
+        if len(name) > _MAX_NAME_CHARS or any(ord(char) < 0x20 or ord(char) == 0x7F for char in name):
+            return None
+        if name not in seen:
             seen.add(name)
             parameters.append(HarParameterCandidate(name, "query"))
 
@@ -266,8 +270,8 @@ def parse_har_document(source: str) -> HarResult:
     """
     if not isinstance(source, str):
         raise TypeError("source must be a string")
-    if len(source) > _MAX_HAR_CHARS:
-        raise ValueError(f"HAR source exceeds the {_MAX_HAR_CHARS}-character parsing limit")
+    if len(source.encode("utf-8")) > _MAX_HAR_BYTES:
+        raise ValueError(f"HAR source exceeds the {_MAX_HAR_BYTES}-byte parsing limit")
 
     try:
         parsed = json.loads(
