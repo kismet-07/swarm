@@ -140,6 +140,15 @@ def test_finding_url_includes_parameter_without_inventing_value():
     assert result == "https://example.com/search?q="
 
 
+def test_finding_url_preserves_query_values_for_exact_manual_reproduction():
+    result = MainWindow._finding_url(
+        "https://example.com/",
+        "https://example.com/search?id=1%27%20OR%201%3D1",
+        "",
+    )
+    assert result == "https://example.com/search?id=1%27%20OR%201%3D1"
+
+
 def test_findings_table_displays_complete_url_without_context_menu(window):
     _insert_finding(window)
     window._refresh_findings()
