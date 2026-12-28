@@ -19,7 +19,20 @@ def test_upgrade_creates_schema_and_is_idempotent(tmp_path) -> None:
         upgrade_database(database.engine)
         upgrade_database(database.engine)
         tables = set(inspect(database.engine).get_table_names())
-        assert {"projects", "targets", "authorization_grants", "http_observations", "alembic_version"} <= tables
+        assert {
+            "projects",
+            "targets",
+            "authorization_grants",
+            "http_observations",
+            "discovered_endpoints",
+            "discovery_endpoint_sources",
+            "discovered_parameters",
+            "discovery_endpoint_metadata",
+            "discovery_security_alternatives",
+            "discovery_security_schemes",
+            "discovery_security_scopes",
+            "alembic_version",
+        } <= tables
         with database.engine.connect() as connection:
             assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0002_discovery_inventory"
     finally:
@@ -45,7 +58,7 @@ def test_upgrade_adopts_existing_schema_without_losing_data(tmp_path) -> None:
             projects = session.scalars(select(Project)).all()
             assert [project.name for project in projects] == ["Existing lab history"]
         with database.engine.connect() as connection:
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0001_initial"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0002_discovery_inventory"
     finally:
         database.close()
 
