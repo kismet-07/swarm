@@ -355,7 +355,9 @@ class MainWindow(QMainWindow):
             QPushButton:disabled { color: #6e7c8e; background: #202a36; }
             #primaryButton { background: #2367a5; border: 1px solid #347fbe; color: white; font-weight: 700; }
             #primaryButton:hover { background: #2c78bb; }
-            #statusPanel { background: #171f2b; border: 1px solid #2a3748; border-radius: 6px; padding: 12px; }
+            #statusPanel { background: #171f2b; border: 1px solid #2a3748; border-radius: 6px; padding: 8px 10px; }
+            #scanFooter { background: #141d28; border: 1px solid #2a3748; border-radius: 7px; }
+            #scanActivity { background: #111923; border: 1px solid #2a3748; border-radius: 6px; padding: 5px; }
             QProgressBar { background: #0e141d; border: 1px solid #344255; border-radius: 5px; min-height: 18px; text-align: center; }
             QProgressBar::chunk { background: #2879b8; border-radius: 4px; }
             """
@@ -620,6 +622,8 @@ class MainWindow(QMainWindow):
 
     def _record_scan_request_completed(self, url: str, status: int) -> None:
         """Update the matching activity row with the HTTP response status."""
+        if self._scan_target is None:
+            raise ValueError("No active scan target.")
         self._validate_scanner_url(self._scan_target, url)
         row = self._scan_activity_rows.get(url)
         if row is None:
