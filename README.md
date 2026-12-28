@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The initial SQLite persistence and one-request lab probe are implemented on this feature branch. Hostname-aware exact-origin scope and pinned-IP HTTP transport are now implemented but are awaiting Kali test execution.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The 27-test baseline passed in Kali, and the first one-request PortSwigger lab integration probe completed successfully with HTTP 200 and a persisted SQLite observation. The initial Alembic migration runner and safe adoption path for the pre-migration database are now implemented and awaiting validation.
 
 ## Approved architecture
 
@@ -60,12 +60,14 @@ Architecture rules:
 
 ### Milestone 2: Configuration, SQLite, and first lab HTTP probe
 
-**Status: Implemented on this feature branch; awaiting Kali test execution.**
+**Status: Implemented and verified in Kali Linux by the user.**
 
 - Typed, immutable Pydantic settings with conservative HTTP timeout and response-size limits.
 - SQLite engine lifecycle and Core-owned SQLAlchemy session factory.
 - SQLite foreign-key enforcement, WAL mode, five-second busy timeout, and NORMAL synchronous mode.
 - Initial relational schema: projects, targets, authorization grants, and HTTP observations.
+- Alembic migration environment, initial schema revision, and application migration runner.
+- Existing development databases are adopted only after checking the expected tables, columns, foreign keys, and indexes; partial or unexpected schemas fail closed rather than being stamped as migrated.
 - Explicit CLI authorization confirmation and a required authorization note.
 - Exact-origin scope for IP literals and fully-qualified DNS hostnames. Wildcards, credentials, alternate hosts, schemes, ports, query strings, fragments, and non-root paths are rejected.
 - DNS answers are resolved once. Every returned address must be globally routable; private, loopback, link-local, reserved, multicast, unspecified, and IPv4-mapped IPv6 answers are blocked.
@@ -74,7 +76,7 @@ Architecture rules:
 - Response body is not stored. Only status, elapsed time, inspected byte count, and SHA-256 digest are persisted.
 - Automated tests cover settings, scope boundaries, DNS validation, pinned-IP connection behavior, SQLite pragmas/schema, and persistence.
 
-**Important implementation boundary:** The first CLI uses SQLAlchemy metadata creation as a temporary bootstrap. Alembic migration scripts and the production migration startup path are not yet complete. The CLI is a development lab probe, not a complete scanner and not yet the final worker-process architecture.
+**Migration validation is the current gate:** Alembic is now wired into the CLI startup path. The next Kali test run must verify a fresh database migration, repeat/idempotent startup, and preservation/adoption of the existing `swarm.db` without losing the PortSwigger observation. The CLI remains a development lab probe, not a complete scanner and not yet the final worker-process architecture.
 
 ## Run the PortSwigger lab probe
 
@@ -120,7 +122,6 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 
 ## Not implemented yet
 
-- Alembic migration environment and initial migration.
 - GUI project/target/authorization management.
 - Background worker process, supervisor, IPC, cancellation, and job queue.
 - Discovery/crawling.
