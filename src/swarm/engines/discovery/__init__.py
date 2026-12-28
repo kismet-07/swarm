@@ -507,3 +507,15 @@ def parse_sitemap_xml(source: str, sitemap_url: str) -> SitemapResult:
         sitemap_type,
         tuple(locations),
     )
+
+
+# OpenAPI parsing is isolated in its own module to keep the document parser
+# independent from the HTML/JavaScript/robots/sitemap parser implementation.
+from .openapi import (  # noqa: E402
+    OpenAPIParameter,
+    OpenAPIOperationCandidate,
+    OpenAPIResult,
+    OpenAPISecurityRequirement,
+    OpenAPISecurityScheme,
+    parse_openapi_document,
+)
