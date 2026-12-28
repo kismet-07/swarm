@@ -59,9 +59,16 @@ class OpenAPISecurityScheme:
 
 
 @dataclass(frozen=True, slots=True)
-class OpenAPISecurityRequirement:
+class OpenAPISecuritySchemeRequirement:
     scheme_name: str
     scopes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OpenAPISecurityRequirement:
+    """One OpenAPI security alternative; schemes in a group are ANDed."""
+
+    schemes: tuple[OpenAPISecuritySchemeRequirement, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,11 +259,13 @@ def _parse_security_requirements(value: Any) -> tuple[OpenAPISecurityRequirement
     result: list[OpenAPISecurityRequirement] = []
     for requirement in value:
         mapping = _mapping(requirement, "security requirement")
+        schemes: list[OpenAPISecuritySchemeRequirement] = []
         for name, scopes in mapping.items():
             if not name or len(name) > 256 or not isinstance(scopes, list) or len(scopes) > 256:
                 raise ValueError("security requirement contains an invalid scheme or scopes list")
             normalized_scopes = tuple(_text(scope, "security scope", required=True, maximum=512) for scope in scopes)
-            result.append(OpenAPISecurityRequirement(name, normalized_scopes))  # type: ignore[arg-type]
+            schemes.append(OpenAPISecuritySchemeRequirement(name, normalized_scopes))  # type: ignore[arg-type]
+        result.append(OpenAPISecurityRequirement(tuple(schemes)))
     return tuple(result)
 
 
@@ -396,8 +405,9 @@ def parse_openapi_document(
     global_security = _parse_security_requirements(parsed.get("security"))
     known_scheme_names = {item.name for item in security_schemes}
     for requirement in global_security:
-        if requirement.scheme_name not in known_scheme_names:
-            raise ValueError(f"security requirement references undefined scheme: {requirement.scheme_name}")
+        for scheme_requirement in requirement.schemes:
+            if scheme_requirement.scheme_name not in known_scheme_names:
+                raise ValueError(f"security requirement references undefined scheme: {scheme_requirement.scheme_name}")
 
     paths = _mapping(parsed.get("paths"), "paths")
     if len(paths) > _MAX_PATHS:
@@ -427,8 +437,9 @@ def parse_openapi_document(
                 if "security" in operation else global_security
             )
             for requirement in operation_security:
-                if requirement.scheme_name not in known_scheme_names:
-                    raise ValueError(f"security requirement references undefined scheme: {requirement.scheme_name}")
+                for scheme_requirement in requirement.schemes:
+                    if scheme_requirement.scheme_name not in known_scheme_names:
+                        raise ValueError(f"security requirement references undefined scheme: {scheme_requirement.scheme_name}")
             operations.append(OpenAPIOperationCandidate(
                 path=path,
                 method=method.upper(),
