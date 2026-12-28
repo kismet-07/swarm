@@ -6,6 +6,7 @@ the SQLAlchemy session and transaction boundary.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from uuid import uuid4
 import ipaddress
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -152,6 +153,7 @@ def _validate_inventory(inventory: DiscoveryInventory):
         raise ValueError("Invalid inventory bounds.")
 
     prepared = []
+    endpoint_identities = set()
     aggregate_parameters = 0
     aggregate_metadata = 0
     aggregate_security_schemes = 0
@@ -162,6 +164,10 @@ def _validate_inventory(inventory: DiscoveryInventory):
         if endpoint.method != endpoint.method.upper():
             raise ValueError("Endpoint HTTP methods must be uppercase.")
         identity_url = _endpoint_identity(endpoint)
+        endpoint_identity = (endpoint.method, endpoint.url_kind, identity_url)
+        if endpoint_identity in endpoint_identities:
+            raise ValueError("Inventory contains duplicate endpoint identities.")
+        endpoint_identities.add(endpoint_identity)
         if (
             not endpoint.sources
             or any(not isinstance(source, str) or source not in _SOURCE_NAMES for source in endpoint.sources)
@@ -290,9 +296,9 @@ def persist_discovery_inventory(
                 identity_url=identity_url,
                 first_seen_at=now,
                 last_seen_at=now,
+                id=str(uuid4()),
             )
             session.add(endpoint)
-            session.flush()
             created += 1
         else:
             endpoint.last_seen_at = now
@@ -373,25 +379,22 @@ def persist_discovery_inventory(
             if group in existing_groups:
                 continue
             alternative_row = DiscoverySecurityAlternative(
-                endpoint_id=endpoint.id, alternative_index=next_index
+                endpoint=endpoint, alternative_index=next_index
             )
             session.add(alternative_row)
-            session.flush()
             next_index += 1
             for scheme_name, scopes in group:
                 scheme_row = DiscoverySecurityScheme(
-                    alternative_id=alternative_row.id, scheme_name=scheme_name
+                    alternative=alternative_row, scheme_name=scheme_name
                 )
                 session.add(scheme_row)
-                session.flush()
                 for scope in scopes:
                     session.add(DiscoverySecurityScope(
-                        scheme_id=scheme_row.id, scope=scope
+                        scheme=scheme_row, scope=scope
                     ))
 
-        # Flush child rows before processing a repeated identity in the same
-        # inventory; the Core session factory intentionally disables autoflush.
-        session.flush()
+    # One flush stages the complete import. The caller still owns commit/rollback.
+    session.flush()
 
     return DiscoveryPersistenceResult(
         endpoint_count=len(prepared),
