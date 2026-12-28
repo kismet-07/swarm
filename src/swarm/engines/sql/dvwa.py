@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from typing import Callable
 
 from swarm.config import Settings
 from swarm.security.local_lab import LocalLabHttpClient, LocalLabResponse, LocalLabScope
@@ -21,6 +22,7 @@ class DvwaTestObservation:
     test_name: str
     response: LocalLabResponse
     result_rows: int
+    payload: str
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,12 @@ class DvwaBooleanSqliDetector:
     def __init__(self, settings: Settings) -> None:
         self._client = LocalLabHttpClient(settings)
 
-    def assess(self, scope: LocalLabScope, cookie_header: str) -> DvwaSqliResult:
+    def assess(
+        self,
+        scope: LocalLabScope,
+        cookie_header: str,
+        progress_callback: Callable[[str, str, str], None] | None = None,
+    ) -> DvwaSqliResult:
         observations: list[DvwaTestObservation] = []
         tests = (
             ("baseline", self.BASELINE),
@@ -51,6 +58,8 @@ class DvwaBooleanSqliDetector:
         for index, (name, value) in enumerate(tests):
             if index:
                 time.sleep(0.5)
+            if progress_callback is not None:
+                progress_callback(name, value, scope.endpoint_path)
             response = self._client.get(scope, value, cookie_header)
             if response.status_code != 200:
                 raise RuntimeError(
@@ -60,7 +69,7 @@ class DvwaBooleanSqliDetector:
             body = response.body
             rows = body.count(b"First name:") if b"Surname:" in body else 0
             observations.append(
-                DvwaTestObservation(test_name=name, response=response, result_rows=rows)
+                DvwaTestObservation(test_name=name, response=response, result_rows=rows, payload=value)
             )
 
         baseline, true_case, false_case = observations
