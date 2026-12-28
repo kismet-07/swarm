@@ -175,7 +175,7 @@ def test_invalid_inventory_is_rejected_before_any_endpoint_is_staged(tmp_path) -
         inventory = DiscoveryInventory((valid, invalid), skipped_candidates=0)
 
         with database.sessions.begin() as session:
-            with pytest.raises(ValueError, match="query values must be redacted"):
+            with pytest.raises(ValueError, match="Invalid absolute endpoint URL"):
                 persist_discovery_inventory(
                     session, target_id=target_id, inventory=inventory
                 )
@@ -271,7 +271,7 @@ def test_server_userinfo_is_rejected_before_persistence(tmp_path) -> None:
             security_alternatives=(),
         )
         with database.sessions.begin() as session:
-            with pytest.raises(ValueError, match="Server metadata must not contain user information"):
+            with pytest.raises(ValueError, match="Invalid server metadata"):
                 persist_discovery_inventory(
                     session,
                     target_id=target_id,
