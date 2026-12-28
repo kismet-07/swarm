@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements. The offline OpenAPI 3.0/3.1 JSON/YAML importer and regression tests are user-reported green in Kali Linux. The offline HAR 1.2 importer and its regression tests are user-validated green in Kali Linux. The canonical passive Discovery inventory aggregator is implemented and user-validated in Kali Linux; focused inventory tests, Discovery regression tests, the full project test suite, and `pip check` were reported green. Discovery inventory persistence is user-validated in Kali Linux: 12 persistence/migration tests, 102 Discovery regression tests, and all 140 project tests passed; `pip check` reported no broken requirements.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements. The offline OpenAPI 3.0/3.1 JSON/YAML importer and regression tests are user-reported green in Kali Linux. The offline HAR 1.2 importer and its regression tests are user-validated green in Kali Linux. The canonical passive Discovery inventory aggregator is implemented and user-validated in Kali Linux; focused inventory tests, Discovery regression tests, the full project test suite, and `pip check` were reported green. Discovery inventory persistence is user-validated in Kali Linux: 12 persistence/migration tests, 102 Discovery regression tests, and all 140 project tests passed; `pip check` reported no broken requirements. The first live DVWA boolean-based SQL injection assessment completed successfully in Kali Linux: three HTTP checks produced the expected 1/1/0 result-row differential, and the finding was verified in the user's SQLite database. The complete project suite then passed with 167 tests and `pip check` reported no broken requirements.
 
 ## Approved architecture
 
@@ -46,7 +46,7 @@ Architecture rules:
 | Local database | SQLite |
 | Tests | Pytest |
 | Initial development OS | Kali Linux |
-| Planned additional OS | Windows |
+| Additional OS | Windows deferred; Linux/Kali is the current development target |
 
 ## Implemented
 
@@ -207,7 +207,16 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 
 ### Milestone 9: Local DVWA boolean-based SQL injection assessment
 
-**Status: Implemented on `feature/dvwa-sqli-lab`; pending user validation in Kali Linux.**
+**Status: Implemented and user-validated in Kali Linux on `feature/dvwa-sqli-lab`.**
+
+Validation recorded on 2026-12-28:
+- Live DVWA assessment completed against the fixed local SQLi endpoint.
+- Baseline: HTTP 200, 1 result row; boolean true: HTTP 200, 1 result row; boolean false: HTTP 200, 0 result rows.
+- SWARM persisted a High-severity SQL injection finding with 95% detector confidence. The user verified the exact finding record in `security_findings`.
+- Full project test suite: 167 passed; `python -m pip check`: no broken requirements.
+- The session cookie was used in memory only and was not persisted.
+
+**Detection limitation:** the current DVWA-only adapter estimates result rows by counting the literal `First name:` marker in the response body. This heuristic is validated against the configured DVWA Low-security page only; it is not a general HTML result parser and must not be reused as a generic SQLi detection strategy. Keep this adapter as a narrow integration/regression test while broader SQLi techniques receive dedicated response-analysis implementations.
 
 - Adds a separate local-lab scope that accepts only `http://127.0.0.1/dvwa`, TCP port 80, and the fixed `/dvwa/vulnerabilities/sqli/` endpoint. DNS names, other loopback addresses, LAN/private addresses, other ports, and other paths are rejected.
 - Hardens the general public-target scope to reject private, loopback, reserved, unspecified, and multicast IP literals. Public DNS answers continue to be checked and pinned before connecting.
@@ -240,6 +249,15 @@ swarm-dvwa-sqli \
 
 The cookie prompt is hidden. Do not paste the cookie into a shell command or commit it to a file. The command will refuse any target other than the fixed local DVWA scope.
 
+## Product module direction
+
+SWARM will expose separate assessment modules over shared Core services:
+
+1. **SQL Injection Engine (first priority):** independently implemented, SQLMap-like SQL injection assessment. The long-term direction includes boolean-, error-, time-, and UNION-based techniques, DBMS identification, dialect-aware adapters, parameter discovery, and reproducible verification. Each technique and DBMS capability must be implemented and regression-tested before being advertised as supported. The current DVWA adapter is only a fixed local integration test, not a general SQLi engine.
+2. **Web Vulnerability Scanner (separate module):** broader authorized web application assessment from a supplied target. It will use passive discovery and controlled crawling to inventory pages, endpoints, forms, parameters, JavaScript references, and APIs, then run category-specific vulnerability checks. It must not become a monolithic scanner or bypass the SQLi engine's specialized verification.
+
+Both modules share project/target management, authorization, centralized scope enforcement, orchestration, HTTP transport, evidence, findings, and reporting. A discovered SQLi candidate may be handed from the web scanner to the SQLi engine, but every active request remains subject to the same authorization and scope checks. The web scanner is a future module and is not implemented by Milestone 9.
+
 ## Not implemented yet
 
 - GUI project/target/authorization management.
@@ -248,7 +266,7 @@ The cookie prompt is hidden. Do not paste the cookie into a shell command or com
 - HTTP methods beyond the single GET lab probe.
 - General-purpose evidence management and reporting.
 - General-purpose SQL injection detection beyond the fixed DVWA lab check.
-- Windows packaging and cross-platform validation.
+- Windows packaging and cross-platform validation (deferred; current development is Linux/Kali-first).
 
 Do not treat a planned feature as supported until implementation and tests verify it.
 
