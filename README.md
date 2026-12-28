@@ -218,19 +218,21 @@ The repository retains the narrowly scoped DVWA boolean-SQLi adapter as a regres
 - Replaces **SQLi Lab** with **Scanner**.
 - Removes the visible Authorization Record, explicit DVWA ownership checkbox, and DVWA cookie input.
 - Scanner target input is labeled **Authorized Target**, with the **SWARM IT** action placed at the right end of the same row.
-- The Scanner activity panel occupies the main workspace and displays each in-scope URL immediately before its request, then updates that row with the returned HTTP status. The progress indicator and scan status are grouped in a bottom footer.
+- The Scanner activity panel occupies the main workspace and displays each full in-scope request URL immediately before its GET request, then updates that row with the returned HTTP status. The progress indicator and scan status are grouped in a bottom footer.
 - Connects the Scanner action to a spawned, network-only worker. The Core GUI process owns database writes and validates worker results before persistence.
 - Performs bounded same-origin, same-port, path-prefix GET crawling (maximum 25 pages, depth 2, bounded links and response bodies), with DNS pinning and TLS verification. Redirects are manually revalidated and only same-scope destinations are queued; forms are not submitted, and query values are not replayed.
 - Reports actual page progress and completion state in the footer progress bar. Persists HTTP observation metadata and findings through the Core process.
 - Initial active detection coverage is limited to missing HTTP security headers (CSP, HSTS on HTTPS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy). This is not yet a comprehensive vulnerability scanner and does not currently test SQL injection, XSS, authentication, authorization, or business logic.
-- Findings supports a right-click context menu: Copy URL, Mark as False Positive, Send to SQL Injection, and Send to XSS.
-- Copy URL reconstructs the endpoint and parameter name without inventing or exposing an injection value.
+- Findings displays a **Full URL** column and supports a right-click context menu: Copy URL, Mark as False Positive, Send to SQL Injection, and Send to XSS. The URL retains the recorded query string for exact manual reproduction.
+- Adds **Clear Findings**, which requires confirmation and permanently deletes all finding records while retaining projects, targets, and observations.
+- Adds Dashboard **Clear**, which requires confirmation and deletes every application data table (projects, targets, authorizations, findings, HTTP observations, and discovery inventory) in one transaction. Alembic migration history and the database schema are retained.
+- While a scan is active, the action changes to **CANCEL**. A Yes/No confirmation defaults to No. Yes terminates the worker and removes the empty project/target/authorization records created for that scan; No leaves the scan running.
 - Adds finding lifecycle status and a sidebar count for findings with status `new`.
 - SQL Injection and XSS open as dedicated assessment workspaces populated with the selected finding context, following the Burp-style handoff model. They are not permanent sidebar entries.
 - Adds Alembic revision `0004_finding_status`; existing findings receive status `new`.
 - The visible authorization form is removed. Internal authorization records remain in the data model for auditability and to preserve the finding-to-authorization relationship.
 
-**Implementation boundary:** the first active Scanner worker is now connected, but its detection coverage is deliberately narrow and requires user validation in Kali. The SQL Injection/XSS verification engines are still not connected; their workspaces currently load finding context only. The current header checks are hardening observations, not proof of exploitable vulnerabilities.
+**Implementation boundary:** the first active Scanner worker is now connected, but its detection coverage is deliberately narrow and requires user validation in Kali. It currently performs GET crawling and HTTP security-header checks only; it does not generate or send SQLi/XSS payloads. Therefore, payload logging and payload-based vulnerability evidence will be supplied by the specialized SQL Injection/XSS engines when those engines are implemented. The current header checks are hardening observations, not proof of exploitable vulnerabilities.
 
 ## Product module direction
 
