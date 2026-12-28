@@ -29,6 +29,9 @@ def test_scope_accepts_exact_port_swigger_lab_hostname() -> None:
     "url",
     [
         "http://8.8.8.8/path",
+        "http://127.0.0.1/",
+        "http://192.168.56.101:8080/",
+        "http://10.0.0.1/",
         "http://8.8.8.8/?x=1",
         "http://user:pass@8.8.8.8/",
         "ftp://8.8.8.8/",
