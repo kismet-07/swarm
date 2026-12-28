@@ -122,7 +122,7 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 
 ### Milestone 3: Passive HTML and JavaScript discovery
 
-**Status: Implemented and verified in Kali Linux.**
+**Status: HTML parser verified in Kali Linux; JavaScript extractor implemented and awaiting validation.**
 
 - Parses caller-supplied HTML without making network requests or executing JavaScript.
 - Extracts HTTP(S) links, form actions, methods, and parameter names/types.
