@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from PySide6.QtCore import Qt
@@ -94,7 +93,7 @@ class MainWindow(QMainWindow):
         self._owns_database = database is None
         self.database.upgrade_schema()
 
-        self.setWindowTitle(f"Security Workflow and Assessment Research Management v{__version__}")
+        self.setWindowTitle("Security Workflow and Assessment Research Management")
         self.setMinimumSize(1040, 680)
         self.resize(1280, 820)
 
@@ -128,7 +127,7 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(self.navigation)
         sidebar_layout.addStretch()
 
-        version = QLabel(f"Version {__version__}\\nKali Linux · Local")
+        version = QLabel(f"Version {__version__}\nKali Linux · Local")
         version.setObjectName("sidebarFooter")
         sidebar_layout.addWidget(version)
 
@@ -351,7 +350,11 @@ class MainWindow(QMainWindow):
         if endpoint.startswith(("http://", "https://")):
             base = endpoint
         else:
-            base = urljoin(target_url.rstrip("/") + "/", endpoint.lstrip("/"))
+            target_parts = urlsplit(target_url)
+            if endpoint.startswith("/"):
+                base = urlunsplit((target_parts.scheme, target_parts.netloc, endpoint, "", ""))
+            else:
+                base = urljoin(target_url.rstrip("/") + "/", endpoint)
         parts = urlsplit(base)
         query = parts.query
         if parameter and not any(
