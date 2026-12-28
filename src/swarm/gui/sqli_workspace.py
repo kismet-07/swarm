@@ -82,7 +82,7 @@ class SqlInjectionLabDialog(QDialog):
 
         self.payload_table = QTableWidget(0, 10)
         self.payload_table.setHorizontalHeaderLabels([
-            "Test", "Payload sent", "Endpoint", "Method", "Parameter",
+            "Test", "Payload", "Endpoint", "Method", "Parameter",
             "HTTP", "Duration", "Response bytes", "Result rows", "Body SHA-256",
         ])
         self.payload_table.horizontalHeader().setSectionResizeMode(
@@ -306,6 +306,9 @@ class SqlInjectionLabDialog(QDialog):
             if self.process.is_alive():
                 self.process.terminate()
                 self.process.join(timeout=2)
+                if self.process.is_alive():
+                    self.process.kill()
+                    self.process.join(timeout=2)
             try:
                 self.process.close()
             except ValueError:
@@ -339,5 +342,8 @@ class SqlInjectionLabDialog(QDialog):
                 return
             self.process.terminate()
             self.process.join(timeout=2)
+            if self.process.is_alive():
+                self.process.kill()
+                self.process.join(timeout=2)
         self._cleanup_worker()
         event.accept()
