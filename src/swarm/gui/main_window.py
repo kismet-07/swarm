@@ -59,6 +59,7 @@ class MainWindow(QMainWindow):
         self._worker_process: Any | None = None
         self._worker_queue: Any | None = None
         self._assessment_context: DvwaAssessmentContext | None = None
+        self._pending_worker_result: dict[str, Any] | None = None
         self._mp_context = multiprocessing.get_context("spawn")
 
         self.setWindowTitle(f"{__app_name__} v{__version__}")
@@ -436,6 +437,7 @@ class MainWindow(QMainWindow):
         self._worker_queue = result_queue
         self._worker_process = process
         self._assessment_context = context
+        self._pending_worker_result = None
         self.cookie_input.clear()
         self.authorization_note.setEnabled(False)
         self.authorization_check.setEnabled(False)
@@ -451,28 +453,35 @@ class MainWindow(QMainWindow):
             self._poll_timer.stop()
             return
 
-        result: dict[str, Any] | None = None
         try:
             candidate = self._worker_queue.get_nowait()
             if isinstance(candidate, dict):
-                result = candidate
+                self._pending_worker_result = candidate
         except Empty:
             pass
         except (EOFError, OSError):
-            result = {"ok": False, "error_type": "WorkerCommunicationError"}
+            self._pending_worker_result = {
+                "ok": False,
+                "error_type": "WorkerCommunicationError",
+            }
 
         process = self._worker_process
-        if result is None and process.is_alive():
+        # Queue data can arrive just before the child exits. Do not close a
+        # still-running multiprocessing.Process object.
+        if process.is_alive():
             return
+
+        result = self._pending_worker_result
         if result is None:
             result = {"ok": False, "error_type": f"WorkerExit{process.exitcode}"}
 
-        process.join(timeout=0)
+        process.join()
         process.close()
         self._worker_queue.close()
         self._worker_queue.join_thread()
         self._worker_process = None
         self._worker_queue = None
+        self._pending_worker_result = None
         self._poll_timer.stop()
         self.authorization_note.setEnabled(True)
         self.authorization_check.setEnabled(True)
