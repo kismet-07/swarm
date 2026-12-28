@@ -324,7 +324,7 @@ def test_ignores_invalid_parameter_metadata_without_retaining_control_characters
                 "link",
                 (
                     ParameterCandidate("valid", "query", "url"),
-                    ParameterCandidate("bad\\nname", "query", "url"),
+                    ParameterCandidate("bad\nname", "query", "url"),
                     ParameterCandidate("wrong-location", "unknown", "text"),
                 ),
             ),
