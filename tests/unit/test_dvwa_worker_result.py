@@ -18,6 +18,7 @@ def _payload(*, vulnerable=True):
         observations.append(
             {
                 "test_name": name,
+                "payload": value,
                 "requested_url": scope.request_url(value),
                 "status_code": 200,
                 "duration_ms": 25,
@@ -40,6 +41,9 @@ def test_worker_payload_reconstructs_body_free_result():
     assert result.vulnerable is True
     assert result.confidence == 0.95
     assert len(result.observations) == 3
+    assert [item.payload for item in result.observations] == [
+        "1", "1' AND '1'='1", "1' AND '1'='2"
+    ]
     assert all(item.response.body == b"" for item in result.observations)
 
 
@@ -48,6 +52,14 @@ def test_worker_payload_rejects_changed_request_url():
     payload["observations"][0]["requested_url"] = (
         "http://127.0.0.1:80/dvwa/vulnerabilities/sqli/?id=other"
     )
+
+    with pytest.raises(ValueError, match="invalid observation metadata"):
+        result_from_worker_payload(payload)
+
+
+def test_worker_payload_rejects_modified_payload():
+    payload = _payload()
+    payload["observations"][1]["payload"] = "1 OR 1=1"
 
     with pytest.raises(ValueError, match="invalid observation metadata"):
         result_from_worker_payload(payload)
