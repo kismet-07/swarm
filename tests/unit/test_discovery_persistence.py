@@ -125,7 +125,7 @@ def test_reimport_is_idempotent_and_merges_query_parameters_and_sources(tmp_path
                 ("page", "query"),
             }
             assert {item.source for item in endpoint.sources} == {"link", "har"}
-            assert session.scalar(select(func.count()).select_from(DiscoverySecurityAlternative)) == 2
+            assert session.scalar(select(func.count()).select_from(DiscoverySecurityAlternative)) == 3
     finally:
         database.close()
 
