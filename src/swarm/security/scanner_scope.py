@@ -70,7 +70,7 @@ class ScannerTarget:
             host = address.compressed
 
         raw_path = parsed.path or "/"
-        if not raw_path.startswith("/") or "//" in raw_path or re.search(r"%(?:2f|5c)", raw_path, re.I):
+        if not raw_path.startswith("/") or "//" in raw_path or re.search(r"%(?:2e|2f|5c)", raw_path, re.I):
             raise ScopeViolation("Target path prefix is malformed.")
         segments = raw_path.split("/")
         if any(segment in {".", ".."} for segment in segments):
