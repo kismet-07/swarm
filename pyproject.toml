@@ -26,6 +26,7 @@ dev = [
 [project.scripts]
 swarm = "swarm.app:main"
 swarm-lab-probe = "swarm.lab_probe:main"
+swarm-dvwa-sqli = "swarm.dvwa_sqli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
