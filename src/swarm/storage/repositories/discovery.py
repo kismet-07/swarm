@@ -6,6 +6,7 @@ the SQLAlchemy session and transaction boundary.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import ipaddress
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -62,7 +63,15 @@ def _sanitize_server(value: object) -> str:
             raise ValueError("Unsupported server metadata scheme.")
         if not parts.scheme and parts.netloc:
             raise ValueError("Protocol-relative server metadata is not accepted.")
+        if parts.netloc:
+            if not parts.hostname or parts.netloc.endswith(":"):
+                raise ValueError("Invalid server authority.")
+            port = parts.port
+            if port == 0:
+                raise ValueError("Invalid server port.")
         query = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=512)
+        for name, _query_value in query:
+            _safe_text(name, field="server query parameter name", max_length=256)
         safe_query = urlencode([(name, "") for name, _ in query])
         return urlunsplit((parts.scheme, parts.netloc, parts.path, safe_query, ""))
     except ValueError as exc:
@@ -76,24 +85,45 @@ def _endpoint_identity(endpoint: InventoryEndpoint) -> str:
             raise ValueError("Invalid absolute endpoint URL.")
         try:
             parts = urlsplit(value)
+            scheme = parts.scheme.lower()
+            hostname = parts.hostname
             if (
-                parts.scheme.lower() not in {"http", "https"}
-                or not parts.hostname
+                scheme not in {"http", "https"}
+                or not hostname
                 or parts.username is not None
                 or parts.password is not None
                 or parts.fragment
+                or parts.netloc.endswith(":")
+                or "%" in hostname
+                or hostname.endswith(".")
             ):
                 raise ValueError("Invalid absolute endpoint URL.")
-            _ = parts.port
+
+            port = parts.port
+            if port == 0:
+                raise ValueError("Invalid absolute endpoint port.")
+            try:
+                address = ipaddress.ip_address(hostname)
+                canonical_host = address.compressed
+                netloc = f"[{canonical_host}]" if address.version == 6 else canonical_host
+            except ValueError:
+                canonical_host = hostname.encode("idna").decode("ascii").lower()
+                label_pattern = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+                if any(not label_pattern.fullmatch(label) for label in canonical_host.split(".")):
+                    raise ValueError("Invalid absolute endpoint hostname.")
+                netloc = canonical_host
+
+            default_port = 443 if scheme == "https" else 80
+            if port is not None and port != default_port:
+                netloc = f"{netloc}:{port}"
+
             query = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=512)
-            if any(query_value for _name, query_value in query):
-                raise ValueError("Endpoint URL query values must be redacted before persistence.")
-            if any(not name or len(name) > 256 for name, _value in query):
-                raise ValueError("Invalid endpoint query parameter name.")
-            return urlunsplit((
-                parts.scheme.lower(), parts.netloc.lower(), parts.path or "/", "", ""
-            ))
-        except ValueError as exc:
+            for name, query_value in query:
+                _safe_text(name, field="endpoint query parameter name", max_length=256)
+                if query_value:
+                    raise ValueError("Endpoint URL query values must be redacted before persistence.")
+            return urlunsplit((scheme, netloc, parts.path or "/", "", ""))
+        except (UnicodeError, ValueError) as exc:
             raise ValueError("Invalid absolute endpoint URL.") from exc
 
     if endpoint.url_kind == "path_template":
@@ -107,7 +137,6 @@ def _endpoint_identity(endpoint: InventoryEndpoint) -> str:
         return value
 
     raise ValueError("Unsupported endpoint URL kind.")
-
 
 def _validate_inventory(inventory: DiscoveryInventory):
     if not isinstance(inventory, DiscoveryInventory):
