@@ -395,7 +395,7 @@ def parse_robots_txt(source: str, robots_url: str) -> RobotsResult:
             continue
         line = raw_line.split("#", 1)[0].strip()
         if not line:
-            if rules:
+            if agents or rules:
                 finish_group()
             continue
         if ":" not in line:
