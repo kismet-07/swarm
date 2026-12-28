@@ -76,7 +76,7 @@ Architecture rules:
 - Response body is not stored. Only status, elapsed time, inspected byte count, and SHA-256 digest are persisted.
 - Automated tests cover settings, scope boundaries, DNS validation, pinned-IP connection behavior, SQLite pragmas/schema, and persistence.
 
-**Migration status: existing-database adoption and preservation verified by the user.** The existing `swarm.db` reports Alembic revision `0001_initial`; both previously recorded PortSwigger observations remain present with their expected HTTP status and response size; and SQLite reports no foreign-key violations. Fresh-database migration behavior and the complete post-migration automated test suite still require validation. The CLI remains a development lab probe, not a complete scanner and not yet the final worker-process architecture.
+**Migration status: verified in Kali Linux.** The existing `swarm.db` reports Alembic revision `0001_initial`; both previously recorded PortSwigger observations remain present with their expected HTTP status and response size; SQLite reports no foreign-key violations; and fresh-database, idempotency, legacy-adoption, and partial-schema migration tests passed. The complete post-migration suite passed with 29 tests. The CLI remains a development lab probe, not a complete scanner and not yet the final worker-process architecture.
 
 ## Run the PortSwigger lab probe
 
@@ -120,7 +120,7 @@ Further work must address credential isolation, browser traffic enforcement, IPC
 
 SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP uses application-layer boundaries. A future multi-user PostgreSQL service would require RLS, least-privilege roles, and carefully constrained SECURITY DEFINER functions where justified.
 
-## Not implemented yet
+### Milestone 3: Passive HTML discovery parser\n\n**Status: Implemented; new regression tests await Kali validation.**\n\n- Parses caller-supplied HTML without making network requests or executing JavaScript.\n- Extracts HTTP(S) links, form actions, methods, and parameter names/types.\n- Honors the first valid HTML base URL and normalizes relative references.\n- Does not retain submitted field values, including password and hidden-field values.\n- Applies input-size and candidate-count bounds.\n- Extracted URLs remain untrusted candidates. The future orchestrator must apply centralized authorization and scope enforcement before any request.\n\n## Not implemented yet
 
 - GUI project/target/authorization management.
 - Background worker process, supervisor, IPC, cancellation, and job queue.
