@@ -61,7 +61,7 @@ def test_imports_openapi_30_json_with_parameters_body_and_security() -> None:
     assert result.api_version == "2.4"
     assert result.servers == ("https://api.example.test/v1",)
     assert result.security_schemes[0].name == "bearerAuth"
-    assert result.security_requirements[0].scheme_name == "bearerAuth"
+    assert result.security_requirements[0].schemes[0].scheme_name == "bearerAuth"
     assert len(result.operations) == 2
 
     get_op, post_op = result.operations
@@ -193,7 +193,7 @@ def test_security_schemes_and_oauth_flow_names_are_metadata_only() -> None:
     assert schemes["apiKey"].location == "query"
     assert schemes["oauth"].oauth_flows == ("clientCredentials",)
     assert schemes["oidc"].open_id_connect_url == "https://auth.example.test/.well-known/openid-configuration"
-    assert result.security_requirements[1].scopes == ("read:items",)
+    assert result.security_requirements[0].schemes[1].scopes == ("read:items",)
 
 
 @pytest.mark.parametrize("format_name,source", [
