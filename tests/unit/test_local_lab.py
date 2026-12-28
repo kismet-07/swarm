@@ -168,7 +168,7 @@ def test_dvwa_assessment_persists_finding_and_sanitized_evidence(monkeypatch, tm
         def __init__(self, _settings):
             pass
 
-        def assess(self, scope, _cookie, progress_callback=None):
+        def assess(self, scope, _cookie, progress_callback=None, result_callback=None):
             observations = []
             checks = (
                 ("baseline", "1", 1),
