@@ -31,6 +31,12 @@ from sqlalchemy import func, select
 from swarm import __app_name__, __version__
 from swarm.config import Settings
 from swarm.security.local_lab import LocalLabScope, validate_dvwa_cookie
+from swarm.core.dvwa_assessment import (
+    DvwaAssessmentContext,
+    persist_dvwa_sqli_result,
+    prepare_dvwa_assessment,
+    result_from_worker_payload,
+)
 from swarm.storage.database import Database
 from swarm.storage.models import Project, SecurityFinding, Target
 from swarm.gui.worker import assessment_process_entry
@@ -52,6 +58,7 @@ class MainWindow(QMainWindow):
 
         self._worker_process: Any | None = None
         self._worker_queue: Any | None = None
+        self._assessment_context: DvwaAssessmentContext | None = None
         self._mp_context = multiprocessing.get_context("spawn")
 
         self.setWindowTitle(f"{__app_name__} v{__version__}")
@@ -384,9 +391,21 @@ class MainWindow(QMainWindow):
                 raise PermissionError("Confirm that you are authorized to test this lab.")
             if len(note) < 12:
                 raise ValueError("Authorization note must contain at least 12 characters.")
-            validate_dvwa_cookie(cookie)
+            safe_cookie = validate_dvwa_cookie(cookie)
+            context = prepare_dvwa_assessment(
+                self.database,
+                target_url=target_url,
+                authorization_note=note,
+                confirmed_authorization=True,
+            )
         except (ValueError, PermissionError) as exc:
             QMessageBox.warning(self, "Preflight validation failed", str(exc))
+            return
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Unable to prepare assessment",
+                f"Core could not save the authorization record ({type(exc).__name__}).",
+            )
             return
 
         result_queue = self._mp_context.Queue(maxsize=1)
@@ -395,13 +414,11 @@ class MainWindow(QMainWindow):
             args=(
                 result_queue,
                 {
-                    "database_path": str(self.settings.database_path.expanduser().resolve()),
                     "http_timeout_seconds": self.settings.http_timeout_seconds,
                     "max_response_bytes": self.settings.max_response_bytes,
                 },
                 target_url,
-                note,
-                cookie,
+                safe_cookie,
             ),
             name="swarm-dvwa-assessment",
             daemon=False,
@@ -418,6 +435,7 @@ class MainWindow(QMainWindow):
 
         self._worker_queue = result_queue
         self._worker_process = process
+        self._assessment_context = context
         self.cookie_input.clear()
         self.authorization_note.setEnabled(False)
         self.authorization_check.setEnabled(False)
@@ -464,25 +482,43 @@ class MainWindow(QMainWindow):
             self.assessment_status.setText(
                 f"Assessment failed. Error category: {result.get('error_type', 'Unknown')}."
             )
+            self._assessment_context = None
             return
 
-        checks = result.get("checks", [])
+        try:
+            if self._assessment_context is None:
+                raise RuntimeError("Missing Core assessment context.")
+            typed_result = result_from_worker_payload(result)
+            outcome = persist_dvwa_sqli_result(
+                self.database,
+                self._assessment_context,
+                typed_result,
+            )
+        except Exception as exc:
+            self.assessment_status.setText(
+                f"Core could not persist the assessment result ({type(exc).__name__})."
+            )
+            self._assessment_context = None
+            return
+
+        self._assessment_context = None
+        checks = result.get("observations", [])
         self.assessment_output.setRowCount(len(checks))
         for row, check in enumerate(checks):
             values = [
-                check.get("name", ""),
-                check.get("status", ""),
-                check.get("rows", ""),
-                check.get("bytes", ""),
+                check.get("test_name", ""),
+                check.get("status_code", ""),
+                check.get("result_rows", ""),
+                check.get("response_bytes", ""),
             ]
             for column, value in enumerate(values):
                 self.assessment_output.setItem(row, column, QTableWidgetItem(str(value)))
 
-        if result.get("vulnerable"):
+        if typed_result.vulnerable:
             self.assessment_status.setText(
                 "BOOLEAN-BASED SQL INJECTION CONFIRMED · "
-                f"High severity · {result.get('confidence', 0)}% confidence · "
-                f"Finding ID: {result.get('finding_id')}"
+                f"High severity · {round(typed_result.confidence * 100)}% confidence · "
+                f"Finding ID: {outcome.finding_id}"
             )
         else:
             self.assessment_status.setText(
