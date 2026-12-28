@@ -196,6 +196,7 @@ def test_rejects_unsafe_absolute_urls_and_counts_skipped_candidates() -> None:
             EndpointCandidate("javascript:alert(1)", "GET", "link"),
             EndpointCandidate("https://user:pass@app.example.test/", "GET", "link"),
             EndpointCandidate("https://app.example.test:99999/", "GET", "link"),
+            EndpointCandidate("https://app.example.test:/", "GET", "link"),
             EndpointCandidate("https://app.example.test/good", "GET", "link"),
         ),
         (),
@@ -205,7 +206,7 @@ def test_rejects_unsafe_absolute_urls_and_counts_skipped_candidates() -> None:
 
     assert len(inventory.endpoints) == 1
     assert inventory.endpoints[0].url == "https://app.example.test/good"
-    assert inventory.skipped_candidates == 3
+    assert inventory.skipped_candidates == 4
 
 
 def test_invalid_openapi_path_templates_are_skipped() -> None:
