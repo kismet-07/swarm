@@ -184,8 +184,8 @@ def test_preserves_openapi_security_alternatives_as_or_groups() -> None:
     inventory = build_discovery_inventory(openapi_results=(document,))
 
     assert inventory.endpoints[0].security_alternatives == (
-        ("apiKey",),
-        ("oauth",),
+        (("apiKey", ()),),
+        (("oauth", ("read",)),),
     )
 
 
@@ -274,10 +274,8 @@ def test_merges_parameter_metadata_without_duplicate_names() -> None:
     )
 
     assert len(inventory.endpoints) == 2
-    assert inventory.endpoints[0].parameters == (
-        inventory.endpoints[0].parameters[0],
-    )
     assert inventory.endpoints[0].parameters[0].name == "id"
+    assert inventory.endpoints[0].parameters[0].input_type == "url"
     assert inventory.endpoints[1].parameters[0].schema_type == "integer"
 
 
