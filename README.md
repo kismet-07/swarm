@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements. The offline OpenAPI 3.0/3.1 JSON/YAML importer and regression tests are user-reported green in Kali Linux. The offline HAR 1.2 importer and its regression tests are user-validated green in Kali Linux. The canonical passive Discovery inventory aggregator is implemented and user-validated in Kali Linux; focused inventory tests, Discovery regression tests, the full project test suite, and `pip check` were reported green. Discovery inventory persistence is user-validated in Kali Linux: 12 persistence/migration tests, 102 Discovery regression tests, and all 140 project tests passed; `pip check` reported no broken requirements. The first live DVWA boolean-based SQL injection assessment completed successfully in Kali Linux: three HTTP checks produced the expected 1/1/0 result-row differential, and the finding was verified in the user's SQLite database. The latest complete project suite passed with 169 tests and `pip check` reported no broken requirements. The first operational PySide6 GUI workflow is now implemented on a feature branch and awaits Kali validation.
+> **Current status:** The repository contains the validated passive Discovery parsers and inventory persistence, plus the initial local SQLi lab adapter. The GUI has been refactored on `feature/gui-first-assessment` to remove the DVWA-specific page and present Dashboard, Scanner, and Findings. Findings now have a lifecycle status, right-click actions, a copyable URL, and SQL Injection/XSS handoff workspaces. The GUI refactor and migration have not yet been run in Kali Linux. **Important:** the general-purpose Scanner engine and specialized SQL Injection/XSS verification engines are not yet connected to these new UI workspaces. The current Scanner button validates target syntax and exact-origin scope but deliberately sends no network requests. Do not treat the new interface as a functioning general-purpose scanner until those engines are implemented and tested.
 
 ## Approved architecture
 
@@ -31,7 +31,7 @@ Architecture rules:
 - Every active network request must pass centralized authorization and scope enforcement.
 - Scope is default-deny; explicit exclusions override allow rules.
 - Authorization and scope must be revalidated before scans, at stage boundaries, and before every request.
-- The first CLI lab probe remains a synchronous Core diagnostic. The GUI DVWA workflow uses a spawned network-only worker; Core creates the authorization record before launch and persists worker results after validating them.
+- The previous GUI-only DVWA form and cookie prompt have been removed. Authorization grants remain internal Core records for auditability and finding provenance; they are no longer exposed as a DVWA-specific form in the GUI.
 
 ## Technology baseline
 
@@ -205,49 +205,28 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 - SQLite has no native row-level security. The single-user desktop application enforces project/target ownership through Core-controlled repository access and SQLite foreign keys. No SECURITY DEFINER functions are applicable to this SQLite design.
 
 
-### Milestone 9: Local DVWA boolean-based SQL injection assessment
+### Legacy local-lab adapter
 
-**Status: Implemented and user-validated in Kali Linux on `feature/dvwa-sqli-lab`.**
+The repository retains the narrowly scoped DVWA boolean-SQLi adapter as a regression fixture for the original live-lab milestone. It is not exposed in the redesigned GUI and is not the general-purpose Scanner or SQL Injection engine. It still requires a local DVWA session cookie when invoked through its legacy CLI. Do not use it as a substitute for the planned general website assessment workflow.
 
-Validation recorded on 2026-12-28:
-- Live DVWA assessment completed against the fixed local SQLi endpoint.
-- Baseline: HTTP 200, 1 result row; boolean true: HTTP 200, 1 result row; boolean false: HTTP 200, 0 result rows.
-- SWARM persisted a High-severity SQL injection finding with 95% detector confidence. The user verified the exact finding record in `security_findings`.
-- Full project test suite: 167 passed; `python -m pip check`: no broken requirements.
-- The session cookie was used in memory only and was not persisted.
+### Milestone 10: Scanner and Findings GUI refactor
 
-**Detection limitation:** the current DVWA-only adapter estimates result rows by counting the literal `First name:` marker in the response body. This heuristic is validated against the configured DVWA Low-security page only; it is not a general HTML result parser and must not be reused as a generic SQLi detection strategy. Keep this adapter as a narrow integration/regression test while broader SQLi techniques receive dedicated response-analysis implementations. A subsequent CLI hardening change validates the fixed target and authorization-note length before prompting for the session cookie; two regression tests cover this preflight behavior and are pending rerun in Kali Linux.
+**Status: Implemented on `feature/gui-first-assessment`; pending user validation in Kali Linux.**
 
-- Adds a separate local-lab scope that accepts only `http://127.0.0.1/dvwa`, TCP port 80, and the fixed `/dvwa/vulnerabilities/sqli/` endpoint. DNS names, other loopback addresses, LAN/private addresses, other ports, and other paths are rejected.
-- Hardens the general public-target scope to reject private, loopback, reserved, unspecified, and multicast IP literals. Public DNS answers continue to be checked and pinned before connecting.
-- Uses only GET requests with the `id` and `Submit` query parameters. The test sends one baseline value, one boolean-true condition, and one boolean-false condition, with a 500 ms pause between requests.
-- The detector confirms SQL injection only when the baseline and true-condition result-row counts match and the false-condition request returns no rows. It does not enumerate or extract database contents.
-- Requires a logged-in DVWA session cookie supplied interactively. Only `PHPSESSID` and `security=low` are accepted. The cookie is held in memory for the assessment and is not written to logs or the database.
-- Persists authorization, three HTTP observation records, and a finding with bounded evidence metadata (test labels, response hashes, sizes, timings, and result-row counts). Raw response bodies and cookies are not persisted.
-- Adds Alembic revision `0003_security_findings`.
-- This is a fixed DVWA lab verification path, not a general SQL injection scanner. No POST, time-based, error-based, UNION, stacked-query, or arbitrary endpoint testing is implemented.
+- Window title: **Security Workflow and Assessment Research Management**.
+- Sidebar branding displays **SWARM** only.
+- Replaces **SQLi Lab** with **Scanner**.
+- Removes the visible Authorization Record, explicit DVWA ownership checkbox, and DVWA cookie input.
+- Scanner target input is editable and labeled **Authorized Target**; primary action is **Check Vulnerability**.
+- Adds a progress indicator placeholder. It must only display real worker progress after the scanner orchestrator is connected; no fabricated completion percentage is allowed.
+- Findings supports a right-click context menu: Copy URL, Mark as False Positive, Send to SQL Injection, and Send to XSS.
+- Copy URL reconstructs the endpoint and parameter name without inventing or exposing an injection value.
+- Adds finding lifecycle status and a sidebar count for findings with status `new`.
+- SQL Injection and XSS open as dedicated assessment workspaces populated with the selected finding context, following the Burp-style handoff model. They are not permanent sidebar entries.
+- Adds Alembic revision `0004_finding_status`; existing findings receive status `new`.
+- The visible authorization form is removed. Internal authorization records remain in the data model for auditability and to preserve the finding-to-authorization relationship.
 
-Run after syncing the feature branch and installing the editable package:
-
-```bash
-git fetch origin
-git switch feature/dvwa-sqli-lab
-git pull --ff-only origin feature/dvwa-sqli-lab
-python -m pip install -e ".[dev]"
-python -m pytest -v
-python -m pip check
-```
-
-Log in to DVWA in the browser, confirm the security level is Low, then open browser developer tools and copy only the `PHPSESSID` and `security` cookie values for `127.0.0.1`. Run:
-
-```bash
-swarm-dvwa-sqli \
-  --target "http://127.0.0.1/dvwa" \
-  --authorization-note "Owned local DVWA instance for controlled SQL injection testing" \
-  --i-am-authorized
-```
-
-The cookie prompt is hidden. Do not paste the cookie into a shell command or commit it to a file. The command will refuse any target other than the fixed local DVWA scope.
+**Implementation boundary:** the general-purpose scanner worker and the SQL Injection/XSS verification engines are not implemented by this GUI refactor. The Scanner action validates the exact-origin target but does not send a request. The two specialized workspaces currently load the selected finding context but do not execute verification. These are the next implementation tasks, not completed capabilities.
 
 ## Product module direction
 
