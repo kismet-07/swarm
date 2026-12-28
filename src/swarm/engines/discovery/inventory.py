@@ -48,7 +48,7 @@ class InventoryEndpoint:
     request_header_names: tuple[str, ...]
     cookie_names: tuple[str, ...]
     response_statuses: tuple[int, ...]
-    security_alternatives: tuple[tuple[str, ...], ...]
+    security_alternatives: tuple[tuple[tuple[str, tuple[str, ...]], ...], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +72,7 @@ class _MutableEndpoint:
     request_header_names: list[str] = field(default_factory=list)
     cookie_names: list[str] = field(default_factory=list)
     response_statuses: list[int] = field(default_factory=list)
-    security_alternatives: list[tuple[str, ...]] = field(default_factory=list)
+    security_alternatives: list[tuple[tuple[str, tuple[str, ...]], ...]] = field(default_factory=list)
 
     def add_unique(self, field_name: str, value: object) -> None:
         values = getattr(self, field_name)
@@ -208,7 +208,7 @@ def build_discovery_inventory(
         header_names: tuple[str, ...] = (),
         cookie_names: tuple[str, ...] = (),
         response_status: int | None = None,
-        security_alternatives: tuple[tuple[str, ...], ...] = (),
+        security_alternatives: tuple[tuple[tuple[str, tuple[str, ...]], ...], ...] = (),
     ) -> None:
         nonlocal skipped
         endpoint = _add_candidate(
@@ -269,7 +269,10 @@ def build_discovery_inventory(
                 for item in operation.parameters
             )
             security = tuple(
-                tuple(requirement.scheme_name for requirement in alternative.schemes)
+                tuple(
+                    (requirement.scheme_name, requirement.scopes)
+                    for requirement in alternative.schemes
+                )
                 for alternative in operation.security_requirements
             )
             add_endpoint(
