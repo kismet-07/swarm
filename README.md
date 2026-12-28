@@ -6,7 +6,7 @@ SWARM is an independent modular desktop platform for authorized web application,
 
 ## Approved architecture
 
-SWARM is a modular monolith with a process-isolated scan worker planned for the next stages.
+SWARM is a modular monolith. The first GUI workflow now uses a spawned, network-only assessment worker; the generic worker supervisor and versioned IPC layer remain future work.
 
 ```text
 SWARM Desktop GUI
