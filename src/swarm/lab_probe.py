@@ -10,7 +10,6 @@ from sqlalchemy import text
 from swarm.config import Settings
 from swarm.core.lab_probe import run_authorized_lab_probe
 from swarm.storage.database import Database
-from swarm.storage.models import Base
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -47,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with database.engine.connect() as connection:
             connection.execute(text("SELECT 1"))
-        Base.metadata.create_all(database.engine)
+        database.upgrade_schema()
         outcome = run_authorized_lab_probe(
             database,
             settings,
