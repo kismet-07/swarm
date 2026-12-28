@@ -48,6 +48,9 @@ def _resolve_pinned_address(scope: TargetScope) -> str:
     addresses: list[str] = []
     for record in records:
         raw_address = record[4][0]
+        scope_id = record[4][3] if len(record[4]) > 3 else 0
+        if "%" in raw_address or scope_id:
+            raise ScopeViolation("DNS returned a scoped address; request blocked.")
         try:
             address = ipaddress.ip_address(raw_address.split("%", 1)[0])
         except ValueError as exc:
