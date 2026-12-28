@@ -391,7 +391,7 @@ class MainWindow(QMainWindow):
 
     def _clear_findings(self) -> None:
         """Permanently delete all findings after explicit confirmation."""
-        if self._scan_process is not None and self._scan_process.is_alive():
+        if self._scan_process is not None:
             QMessageBox.warning(
                 self, "Scan running",
                 "Wait for the active scan to finish or cancel it before clearing findings.",
@@ -420,7 +420,7 @@ class MainWindow(QMainWindow):
 
     def _clear_dashboard_data(self) -> None:
         """Permanently clear every application data table, retaining schema/migrations."""
-        if self._scan_process is not None and self._scan_process.is_alive():
+        if self._scan_process is not None:
             QMessageBox.warning(
                 self, "Scan running",
                 "Wait for the active scan to finish or cancel it before clearing all data.",
