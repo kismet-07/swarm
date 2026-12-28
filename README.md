@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements. The offline OpenAPI 3.0/3.1 JSON/YAML importer and regression tests are user-reported green in Kali Linux. The offline HAR 1.2 importer and its regression tests are user-validated green in Kali Linux. The canonical passive Discovery inventory aggregator is implemented and user-validated in Kali Linux; focused inventory tests, Discovery regression tests, the full project test suite, and `pip check` were reported green.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The post-migration test suite passed in Kali Linux with 29 tests and no failures; `pip check` reported no broken requirements. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The passive HTML and static JavaScript discovery parsers are verified in Kali Linux: 23 discovery-specific tests and all 52 project tests passed; `pip check` reported no broken requirements. Offline robots.txt and sitemap XML parsers are implemented and user-validated in Kali Linux: 34 Discovery tests and all 63 project tests passed; `pip check` reported no broken requirements. The offline OpenAPI 3.0/3.1 JSON/YAML importer and regression tests are user-reported green in Kali Linux. The offline HAR 1.2 importer and its regression tests are user-validated green in Kali Linux. The canonical passive Discovery inventory aggregator is implemented and user-validated in Kali Linux; focused inventory tests, Discovery regression tests, the full project test suite, and `pip check` were reported green. Discovery inventory persistence is user-validated in Kali Linux: 12 persistence/migration tests, 102 Discovery regression tests, and all 140 project tests passed; `pip check` reported no broken requirements.
 
 ## Approved architecture
 
@@ -190,6 +190,20 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 - Preserves OpenAPI security alternatives, including AND/OR grouping and per-scheme scopes.
 - Enforces an aggregate 20,000-endpoint cap and a 512-parameter-per-endpoint cap. Invalid candidates are counted, not scheduled.
 - This layer performs no network requests, scope authorization, database writes, or request scheduling.
+### Milestone 8: Discovery inventory persistence
+
+**Status: Implemented and user-validated in Kali Linux.**
+
+- Adds Alembic revision `0002_discovery_inventory`; revision `0001_initial` remains unchanged.
+- Persists endpoint candidates under an existing target, with project ownership inherited through the target relationship.
+- Uses a canonical endpoint identity that excludes query strings, so query parameter ordering and newly observed query names do not create duplicate endpoint records.
+- Merges source provenance and parameter metadata across repeated imports; records first-seen and last-seen timestamps.
+- Persists request content types, server templates, operation IDs, request header names, cookie names, response statuses, and OpenAPI security alternatives/scopes.
+- Query-string values are rejected at the persistence boundary; server query values are blanked. Header, cookie, body, and parameter values are not stored.
+- Uses foreign-key cascades from targets through endpoint metadata. Repositories do not commit; the SWARM Core caller owns the transaction. Persistence rejects imports exceeding 20,000 endpoints, 250,000 parameters, 200,000 metadata values, 50,000 security schemes, or 100,000 scopes.
+- Imported endpoints remain untrusted candidates. Persistence does not grant authorization or schedule network requests.
+- SQLite has no native row-level security. The single-user desktop application enforces project/target ownership through Core-controlled repository access and SQLite foreign keys. No SECURITY DEFINER functions are applicable to this SQLite design.
+
 ## Not implemented yet
 
 - GUI project/target/authorization management.
