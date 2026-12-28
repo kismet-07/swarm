@@ -148,10 +148,13 @@ def test_boolean_detector_confirms_only_expected_true_false_differential(monkeyp
             )
 
     monkeypatch.setattr(dvwa, "LocalLabHttpClient", FakeClient)
+    completed = []
     result = DvwaBooleanSqliDetector(Settings()).assess(
         LocalLabScope.from_target_url("http://127.0.0.1/dvwa"),
         GOOD_COOKIE,
+        result_callback=lambda name, response, rows: completed.append((name, response.status_code, rows)),
     )
+    assert completed == [("baseline", 200, 1), ("boolean_true", 200, 1), ("boolean_false", 200, 0)]
     assert result.vulnerable is True
     assert result.confidence == 0.95
     assert [item.result_rows for item in result.observations] == [1, 1, 0]
