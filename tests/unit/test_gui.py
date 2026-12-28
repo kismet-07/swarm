@@ -493,6 +493,20 @@ def test_sql_injection_lab_displays_exact_payload_and_endpoint(window, qt_app):
         assert dialog.payload_table.item(0, 2).text() == "/dvwa/vulnerabilities/sqli/"
         assert dialog.payload_table.item(0, 3).text() == "GET"
         assert dialog.payload_table.item(0, 4).text() == "id (query)"
+        dialog._apply_test_result({
+            "type": "test_completed",
+            "test_name": "boolean_true",
+            "status_code": 200,
+            "duration_ms": 12,
+            "response_bytes": 128,
+            "body_sha256": "d" * 64,
+            "result_rows": 1,
+        })
+        assert dialog.payload_table.item(0, 5).text() == "200"
+        assert dialog.payload_table.item(0, 6).text() == "12 ms"
+        assert dialog.payload_table.item(0, 7).text() == "128"
+        assert dialog.payload_table.item(0, 8).text() == "1"
+        assert dialog.payload_table.item(0, 9).text() == "d" * 64
         assert dialog.cookie_field.echoMode() == dialog.cookie_field.EchoMode.Password
     finally:
         dialog.close()
