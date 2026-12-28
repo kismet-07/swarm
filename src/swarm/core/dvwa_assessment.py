@@ -187,6 +187,7 @@ def persist_dvwa_sqli_result(
                     "endpoint": scope.endpoint_path,
                     "parameter": "id",
                     "parameter_location": "query",
+                    "request_url": response.requested_url,
                     "observation_id": observation.id,
                     "status_code": response.status_code,
                     "duration_ms": response.duration_ms,
