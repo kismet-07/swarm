@@ -282,3 +282,37 @@ def test_server_userinfo_is_rejected_before_persistence(tmp_path) -> None:
             assert session.scalar(select(func.count()).select_from(DiscoveredEndpoint)) == 0
     finally:
         database.close()
+
+
+def test_openapi_server_variable_templates_are_preserved_safely(tmp_path) -> None:
+    database, target_id = _setup_target(tmp_path)
+    try:
+        endpoint = InventoryEndpoint(
+            method="GET",
+            url="/v1/items/{itemId}",
+            url_kind="path_template",
+            sources=("openapi",),
+            parameters=(InventoryParameter("itemId", "path", required=True),),
+            request_content_types=("application/json",),
+            servers=("https://{region}.api.example.test:{port}/v1?token={token}",),
+            operation_ids=("getItem",),
+            request_header_names=(),
+            cookie_names=(),
+            response_statuses=(),
+            security_alternatives=(),
+        )
+        with database.sessions.begin() as session:
+            persist_discovery_inventory(
+                session,
+                target_id=target_id,
+                inventory=DiscoveryInventory((endpoint,), skipped_candidates=0),
+            )
+
+        with database.sessions() as session:
+            stored = session.scalar(select(DiscoveryEndpointMetadata).where(
+                DiscoveryEndpointMetadata.metadata_type == "server"
+            ))
+            assert stored is not None
+            assert stored.value == "https://{region}.api.example.test:{port}/v1?token="
+    finally:
+        database.close()
