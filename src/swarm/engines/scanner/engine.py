@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import ipaddress
+import re
 import socket
 import ssl
 import time
@@ -115,6 +116,10 @@ def _request_url(target: ScannerTarget, url: str) -> tuple[str, str]:
     ):
         raise ScopeViolation("Discovered URL is outside the exact authorized host and port.")
     path = parts.path or "/"
+    if (not path.isascii() or re.search(r"%(?![0-9a-fA-F]{2})", path)
+            or re.search(r"%(?:2e|2f|5c|00)", path, re.I)
+            or any(segment in {".", ".."} for segment in path.split("/"))):
+        raise ScopeViolation("Discovered path contains ambiguous or encoded traversal characters.")
     if not target.allows_path(path):
         raise ScopeViolation("Discovered URL is outside the authorized path prefix.")
     request_target = path
