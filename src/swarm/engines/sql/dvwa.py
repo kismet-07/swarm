@@ -48,6 +48,7 @@ class DvwaBooleanSqliDetector:
         scope: LocalLabScope,
         cookie_header: str,
         progress_callback: Callable[[str, str, str], None] | None = None,
+        result_callback: Callable[[str, LocalLabResponse, int | None], None] | None = None,
     ) -> DvwaSqliResult:
         observations: list[DvwaTestObservation] = []
         tests = (
@@ -61,13 +62,18 @@ class DvwaBooleanSqliDetector:
             if progress_callback is not None:
                 progress_callback(name, value, scope.endpoint_path)
             response = self._client.get(scope, value, cookie_header)
+            rows = (
+                response.body.count(b"First name:")
+                if response.status_code == 200 and b"Surname:" in response.body
+                else (0 if response.status_code == 200 else None)
+            )
+            if result_callback is not None:
+                result_callback(name, response, rows)
             if response.status_code != 200:
                 raise RuntimeError(
                     f"DVWA returned HTTP {response.status_code} for the {name} check; "
                     "verify login state and DVWA security level."
                 )
-            body = response.body
-            rows = body.count(b"First name:") if b"Surname:" in body else 0
             observations.append(
                 DvwaTestObservation(test_name=name, response=response, result_rows=rows, payload=value)
             )
