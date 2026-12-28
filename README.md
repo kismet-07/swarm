@@ -120,7 +120,18 @@ Further work must address credential isolation, browser traffic enforcement, IPC
 
 SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP uses application-layer boundaries. A future multi-user PostgreSQL service would require RLS, least-privilege roles, and carefully constrained SECURITY DEFINER functions where justified.
 
-### Milestone 3: Passive HTML discovery parser\n\n**Status: Implemented; new regression tests await Kali validation.**\n\n- Parses caller-supplied HTML without making network requests or executing JavaScript.\n- Extracts HTTP(S) links, form actions, methods, and parameter names/types.\n- Honors the first valid HTML base URL and normalizes relative references.\n- Does not retain submitted field values, including password and hidden-field values.\n- Applies input-size and candidate-count bounds.\n- Extracted URLs remain untrusted candidates. The future orchestrator must apply centralized authorization and scope enforcement before any request.\n\n## Not implemented yet
+### Milestone 3: Passive HTML discovery parser
+
+**Status: Implemented; new regression tests await Kali validation.**
+
+- Parses caller-supplied HTML without making network requests or executing JavaScript.
+- Extracts HTTP(S) links, form actions, methods, and parameter names/types.
+- Honors the first valid HTML base URL and normalizes relative references.
+- Does not retain submitted field values, including password and hidden-field values.
+- Applies input-size and candidate-count bounds.
+- Extracted URLs remain untrusted candidates. The future orchestrator must apply centralized authorization and scope enforcement before any request.
+
+## Not implemented yet
 
 - GUI project/target/authorization management.
 - Background worker process, supervisor, IPC, cancellation, and job queue.
