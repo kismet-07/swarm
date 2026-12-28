@@ -2,8 +2,9 @@
 
 This first active scanner performs same-scope HTML crawling and passive
 security-header checks. It never submits forms, mutates state, follows redirects,
-or tests injection payloads. Every request is checked against ScannerTarget and
-uses a DNS-pinned socket.
+or tests injection payloads. Same-scope redirects are manually revalidated;
+query-bearing redirect candidates are skipped. Every request is checked against
+ScannerTarget and uses a DNS-pinned socket.
 """
 from __future__ import annotations
 
