@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from html.parser import HTMLParser
 import ipaddress
+import re
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 
@@ -20,6 +21,8 @@ _MAX_LINKS = 5000
 _MAX_FORMS = 500
 _MAX_FORM_PARAMETERS = 1000
 _MAX_QUERY_PARAMETERS = 256
+_MAX_JAVASCRIPT_CHARS = 2 * 1024 * 1024
+_MAX_JAVASCRIPT_ENDPOINTS = 2000
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,3 +222,77 @@ def parse_html_document(html: str, document_url: str) -> DiscoveryResult:
         )
 
     return DiscoveryResult(normalized_document_url, tuple(links), tuple(forms))
+
+
+
+# These deliberately recognize only direct, quoted URL arguments. Dynamic
+# expressions and template literals are skipped rather than guessed.
+_JS_ENDPOINT_PATTERNS = (
+    (
+        "GET",
+        re.compile(
+            r"""\\bfetch\\s*\\(\\s*(?P<quote>['"])(?P<url>[^'"\\\\\\r\\n]{1,8192})(?P=quote)""",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        None,
+        re.compile(
+            r"""\\baxios\\s*\\.\\s*(?P<method>get|post|put|patch|delete|head|options)\\s*\\(\\s*(?P<quote>['"])(?P<url>[^'"\\\\\\r\\n]{1,8192})(?P=quote)""",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        None,
+        re.compile(
+            r"""\\.\\s*open\\s*\\(\\s*(?P<method_quote>['"])(?P<method>GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?P=method_quote)\\s*,\\s*(?P<quote>['"])(?P<url>[^'"\\\\\\r\\n]{1,8192})(?P=quote)""",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def parse_javascript_endpoints(
+    source: str, script_url: str
+) -> tuple[EndpointCandidate, ...]:
+    """Extract statically declared HTTP endpoint candidates from supplied JS.
+
+    This is a bounded heuristic parser, not a JavaScript interpreter. It
+    recognizes direct quoted arguments to fetch(), axios HTTP methods, and
+    XMLHttpRequest.open(). Dynamic expressions and template literals are
+    intentionally ignored. No code is executed and no network request occurs.
+    Returned URLs remain untrusted and require central scope authorization.
+    """
+    if not isinstance(source, str):
+        raise TypeError("source must be a string")
+    if not isinstance(script_url, str):
+        raise TypeError("script_url must be a string")
+    if len(source) > _MAX_JAVASCRIPT_CHARS:
+        raise ValueError(
+            f"source exceeds the {_MAX_JAVASCRIPT_CHARS}-character parsing limit"
+        )
+
+    normalized_script_url = _normalize_http_url(script_url)
+    if normalized_script_url is None:
+        raise ValueError("script_url must be a valid absolute HTTP(S) URL")
+
+    candidates: list[EndpointCandidate] = []
+    seen: set[tuple[str, str]] = set()
+    for fixed_method, pattern in _JS_ENDPOINT_PATTERNS:
+        for match in pattern.finditer(source):
+            raw_url = match.group("url")
+            url = _normalize_http_url(raw_url, base_url=normalized_script_url)
+            if url is None:
+                continue
+            method = (fixed_method or match.group("method")).upper()
+            key = (method, url)
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append(
+                EndpointCandidate(url, method, "javascript", _query_parameters(url))
+            )
+            if len(candidates) >= _MAX_JAVASCRIPT_ENDPOINTS:
+                return tuple(candidates)
+
+    return tuple(candidates)
