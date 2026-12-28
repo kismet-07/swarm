@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The validated passive Discovery parsers and inventory persistence remain in place, alongside the legacy local DVWA SQLi adapter. The redesigned GUI now connects Scanner to a spawned, network-only GET crawler with exact host/port/path-prefix enforcement, DNS pinning, TLS verification, same-scope redirect handling, bounded response capture, real progress events, and Core-owned persistence. Initial active detection checks missing HTTP security headers only. This is the first operational Scanner slice, not comprehensive vulnerability coverage. SQL Injection and XSS handoff workspaces are present but their specialized verification engines are not yet implemented. The new Scanner implementation and tests are pending user validation in Kali Linux.
+> **Current status:** The redesigned GUI includes a separate local-DVWA SQLi workspace connected to the existing boolean-based detector. It displays each exact payload, endpoint, HTTP method, parameter, response status, duration, and result-row count as tests run. Core persists the exact payload and per-request metadata in finding evidence; session cookies are passed to the worker through a one-shot local IPC pipe and are not persisted. This SQLi adapter is deliberately restricted to the fixed loopback DVWA target and is not yet a general bug bounty SQLi engine. The separate website Scanner remains a bounded GET crawler whose active checks currently cover missing HTTP security headers only. The new GUI integration and tests are pending user validation in Kali Linux.
 
 ## Approved architecture
 
@@ -31,7 +31,7 @@ Architecture rules:
 - Every active network request must pass centralized authorization and scope enforcement.
 - Scope is default-deny; explicit exclusions override allow rules.
 - Authorization and scope must be revalidated before scans, at stage boundaries, and before every request.
-- The previous GUI-only DVWA form and cookie prompt have been removed. Authorization grants remain internal Core records for auditability and finding provenance; they are no longer exposed as a DVWA-specific form in the GUI.
+- The general website Scanner does not implicitly run SQL injection checks. The dedicated Local DVWA SQL Injection Lab requires an explicit authorization assertion and note, and accepts a masked session-cookie field. The cookie is transferred to the spawned worker through a one-shot local pipe, is not logged, and is not persisted.
 
 ## Technology baseline
 
@@ -264,3 +264,15 @@ python -m pip check
 ```
 
 Use SWARM only against systems for which explicit authorization has been obtained.
+
+
+### SQL Injection Lab UI and payload evidence (current feature branch)
+
+- The Scanner page exposes a separate **SQL INJECTION LAB (LOCAL DVWA)** action. It does not change the behavior of the general website crawler.
+- Current adapter scope is fixed to `http://127.0.0.1/dvwa` and `/dvwa/vulnerabilities/sqli/`; it sends only three GET checks to query parameter `id`: baseline `1`, boolean true `1' AND '1'='1`, and boolean false `1' AND '1'='2`.
+- The UI displays the test name, exact payload, endpoint, method, parameter/location, HTTP status, duration, and observed result-row count. A payload is shown as pending when its request is about to be sent; completed response metadata fills the same row.
+- Finding evidence stores the exact payload, endpoint path, method, parameter and location, request URL, response status, duration, response byte count, SHA-256 digest, result-row count, and observation record ID. Session cookies and response bodies are not stored.
+- Core validates the payload against the fixed test-case allowlist before persistence. Worker result metadata is validated again in Core.
+- The session cookie field is masked. The cookie is sent to the spawned worker through a one-shot local IPC pipe and is not placed in the database or application logs.
+- This is a controlled local-lab integration only. It does not yet test arbitrary bug bounty endpoints, POST/body parameters, authenticated public targets, or other SQLi techniques. The current response marker counter is a narrow DVWA Low heuristic, not a general-purpose SQLi response-differential engine.
+- Validation is pending in the user's Kali environment. No test-pass claim is made until the user runs the updated branch.
