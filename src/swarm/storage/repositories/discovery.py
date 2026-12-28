@@ -141,21 +141,36 @@ def _endpoint_identity(endpoint: InventoryEndpoint) -> str:
 def _validate_inventory(inventory: DiscoveryInventory):
     if not isinstance(inventory, DiscoveryInventory):
         raise TypeError("inventory must be a DiscoveryInventory.")
-    if len(inventory.endpoints) > 20_000 or inventory.skipped_candidates < 0:
+    if (
+        len(inventory.endpoints) > 20_000
+        or isinstance(inventory.skipped_candidates, bool)
+        or not isinstance(inventory.skipped_candidates, int)
+        or inventory.skipped_candidates < 0
+    ):
         raise ValueError("Invalid inventory bounds.")
 
     prepared = []
+    aggregate_parameters = 0
+    aggregate_metadata = 0
+    aggregate_security_schemes = 0
+    aggregate_security_scopes = 0
     for endpoint in inventory.endpoints:
         if not isinstance(endpoint.method, str) or not _HTTP_TOKEN.fullmatch(endpoint.method):
             raise ValueError("Invalid endpoint HTTP method.")
         if endpoint.method != endpoint.method.upper():
             raise ValueError("Endpoint HTTP methods must be uppercase.")
         identity_url = _endpoint_identity(endpoint)
-        if not endpoint.sources or any(source not in _SOURCE_NAMES for source in endpoint.sources):
+        if (
+            not endpoint.sources
+            or any(not isinstance(source, str) or source not in _SOURCE_NAMES for source in endpoint.sources)
+        ):
             raise ValueError("Invalid endpoint source provenance.")
 
         if len(endpoint.parameters) > 512:
             raise ValueError("Too many parameters on endpoint.")
+        aggregate_parameters += len(endpoint.parameters)
+        if aggregate_parameters > 250_000:
+            raise ValueError("Inventory exceeds the aggregate parameter persistence limit.")
         for parameter in endpoint.parameters:
             _safe_text(parameter.name, field="parameter name", max_length=256)
             if parameter.location not in _PARAMETER_LOCATIONS:
@@ -191,15 +206,24 @@ def _validate_inventory(inventory: DiscoveryInventory):
                 raise ValueError("Invalid HTTP response status metadata.")
             metadata["response_status"].append(str(value))
 
+        aggregate_metadata += sum(len(values) for values in metadata.values())
+        if aggregate_metadata > 200_000:
+            raise ValueError("Inventory exceeds the aggregate metadata persistence limit.")
         if len(endpoint.security_alternatives) > 100:
             raise ValueError("Too many OpenAPI security alternatives.")
         for alternative in endpoint.security_alternatives:
+            if len(alternative) > 100:
+                raise ValueError("Too many schemes in a security alternative.")
+            aggregate_security_schemes += len(alternative)
             for scheme_name, scopes in alternative:
                 _safe_text(scheme_name, field="security scheme name", max_length=128)
                 if len(scopes) > 100:
                     raise ValueError("Too many security scopes.")
+                aggregate_security_scopes += len(scopes)
                 for scope in scopes:
                     _safe_text(scope, field="security scope", max_length=256)
+        if aggregate_security_schemes > 50_000 or aggregate_security_scopes > 100_000:
+            raise ValueError("Inventory exceeds aggregate security metadata limits.")
 
         prepared.append((endpoint, identity_url, metadata))
     return prepared
@@ -244,7 +268,8 @@ def persist_discovery_inventory(
             DiscoveredEndpoint.url_kind == endpoint_data.url_kind,
             DiscoveredEndpoint.identity_url == identity_url,
         ))
-        if endpoint is None:
+        is_new_endpoint = endpoint is None
+        if is_new_endpoint:
             endpoint = DiscoveredEndpoint(
                 target_id=target_id,
                 method=endpoint_data.method,
@@ -262,7 +287,7 @@ def persist_discovery_inventory(
             updated += 1
 
         for source in endpoint_data.sources:
-            source_row = session.scalar(select(DiscoveryEndpointSource).where(
+            source_row = None if is_new_endpoint else session.scalar(select(DiscoveryEndpointSource).where(
                 DiscoveryEndpointSource.endpoint_id == endpoint.id,
                 DiscoveryEndpointSource.source == source,
             ))
@@ -275,7 +300,7 @@ def persist_discovery_inventory(
                 source_row.last_seen_at = now
 
         for parameter in endpoint_data.parameters:
-            parameter_row = session.scalar(select(DiscoveredParameter).where(
+            parameter_row = None if is_new_endpoint else session.scalar(select(DiscoveredParameter).where(
                 DiscoveredParameter.endpoint_id == endpoint.id,
                 DiscoveredParameter.location == parameter.location,
                 DiscoveredParameter.name == parameter.name,
@@ -299,7 +324,7 @@ def persist_discovery_inventory(
 
         for metadata_type, values in metadata.items():
             for value in set(values):
-                exists = session.scalar(select(DiscoveryEndpointMetadata.id).where(
+                exists = None if is_new_endpoint else session.scalar(select(DiscoveryEndpointMetadata.id).where(
                     DiscoveryEndpointMetadata.endpoint_id == endpoint.id,
                     DiscoveryEndpointMetadata.metadata_type == metadata_type,
                     DiscoveryEndpointMetadata.value == value,
@@ -311,7 +336,7 @@ def persist_discovery_inventory(
                         value=value,
                     ))
 
-        existing_alternatives = session.scalars(
+        existing_alternatives = [] if is_new_endpoint else session.scalars(
             select(DiscoverySecurityAlternative)
             .where(DiscoverySecurityAlternative.endpoint_id == endpoint.id)
             .options(
