@@ -335,7 +335,11 @@ def _parse_operation_parameters(path_parameters: Any, operation_parameters: Any)
 
 def _parse_request_content_types(operation: dict[str, Any]) -> tuple[str, ...]:
     body = operation.get("requestBody")
-    if body is None or not isinstance(body, dict) or "$ref" in body:
+    if body is None:
+        return ()
+    if not isinstance(body, dict):
+        raise ValueError("requestBody must be an object")
+    if "$ref" in body:
         return ()
     content = body.get("content")
     if content is None:
@@ -385,6 +389,10 @@ def parse_openapi_document(
         components_mapping = _mapping(components, "components")
     security_schemes = _parse_security_schemes(components_mapping.get("securitySchemes"))
     global_security = _parse_security_requirements(parsed.get("security"))
+    known_scheme_names = {item.name for item in security_schemes}
+    for requirement in global_security:
+        if requirement.scheme_name not in known_scheme_names:
+            raise ValueError(f"security requirement references undefined scheme: {requirement.scheme_name}")
 
     paths = _mapping(parsed.get("paths"), "paths")
     if len(paths) > _MAX_PATHS:
@@ -413,6 +421,9 @@ def parse_openapi_document(
                 _parse_security_requirements(operation["security"])
                 if "security" in operation else global_security
             )
+            for requirement in operation_security:
+                if requirement.scheme_name not in known_scheme_names:
+                    raise ValueError(f"security requirement references undefined scheme: {requirement.scheme_name}")
             operations.append(OpenAPIOperationCandidate(
                 path=path,
                 method=method.upper(),
