@@ -29,22 +29,6 @@ from swarm.storage.models import (
 GOOD_COOKIE = "PHPSESSID=Abcdef1234567890; security=low"
 
 
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://127.0.0.1/dvwa",
-        "http://localhost/dvwa",
-        "http://127.0.0.2/dvwa",
-        "http://192.168.1.10/dvwa",
-        "http://10.0.0.5/dvwa",
-        "http://127.0.0.1:8080/dvwa",
-        "http://127.0.0.1:/dvwa",
-        "http://127.0.0.1/dvwa/vulnerabilities/sqli/",
-        "http://127.0.0.1/dvwa?x=1",
-        "http://user@127.0.0.1/dvwa",
-    ],
-)
-
 def test_cli_rejects_invalid_target_before_prompting_for_cookie(monkeypatch, capsys) -> None:
     def unexpected_prompt(*_args, **_kwargs):
         pytest.fail("CLI must validate the target before requesting the session cookie.")
@@ -74,6 +58,21 @@ def test_cli_rejects_short_authorization_note_before_prompting_for_cookie(monkey
     )
     assert exit_code == 2
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://127.0.0.1/dvwa",
+        "http://localhost/dvwa",
+        "http://127.0.0.2/dvwa",
+        "http://192.168.1.10/dvwa",
+        "http://10.0.0.5/dvwa",
+        "http://127.0.0.1:8080/dvwa",
+        "http://127.0.0.1:/dvwa",
+        "http://127.0.0.1/dvwa/vulnerabilities/sqli/",
+        "http://127.0.0.1/dvwa?x=1",
+        "http://user@127.0.0.1/dvwa",
+    ],
+)
 def test_local_lab_scope_rejects_anything_outside_fixed_target(url: str) -> None:
     with pytest.raises(ScopeViolation):
         LocalLabScope.from_target_url(url)
