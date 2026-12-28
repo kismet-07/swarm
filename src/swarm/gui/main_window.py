@@ -356,7 +356,9 @@ class MainWindow(QMainWindow):
             else:
                 base = urljoin(target_url.rstrip("/") + "/", endpoint)
         parts = urlsplit(base)
-        query = parts.query
+        # Retain query parameter names but never copy potentially sensitive values.
+        query_pairs = [(key, "") for key, _value in parse_qsl(parts.query, keep_blank_values=True)]
+        query = urlencode(query_pairs)
         if parameter and not any(
             key == parameter for key, _value in parse_qsl(query, keep_blank_values=True)
         ):
