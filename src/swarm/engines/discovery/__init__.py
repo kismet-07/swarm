@@ -511,6 +511,15 @@ def parse_sitemap_xml(source: str, sitemap_url: str) -> SitemapResult:
 
 # OpenAPI parsing is isolated in its own module to keep the document parser
 # independent from the HTML/JavaScript/robots/sitemap parser implementation.
+# HAR parsing is isolated to keep captured traffic values out of discovery results.
+from .har import (  # noqa: E402
+    HarEntryCandidate,
+    HarParameterCandidate,
+    HarResult,
+    parse_har_document,
+)
+
+
 from .openapi import (  # noqa: E402
     OpenAPIParameter,
     OpenAPIOperationCandidate,
