@@ -150,7 +150,10 @@ def test_merges_har_metadata_without_retaining_values() -> None:
     assert endpoint.cookie_names == ("session",)
     assert endpoint.response_statuses == (302,)
     assert endpoint.request_content_types == ("application/json",)
-    assert endpoint.parameters[0].name == "username"
+    assert {(item.name, item.location) for item in endpoint.parameters} == {
+        ("next", "query"),
+        ("username", "body"),
+    }
 
 
 def test_preserves_openapi_security_alternatives_as_or_groups() -> None:
