@@ -1,46 +1,99 @@
 import hashlib
+import io
+import socket
 
-import httpx
+import pytest
 
 from swarm.config import Settings
-from swarm.engines.http.client import HttpAssessmentClient
-from swarm.security.scope import TargetScope
+from swarm.engines import http as http_package
+from swarm.engines.http.client import HttpAssessmentClient, _resolve_pinned_address
+from swarm.security.scope import ScopeViolation, TargetScope
 
 
-def test_http_probe_records_metadata_without_retaining_body(monkeypatch) -> None:
-    class FakeResponse:
-        status_code = 200
+LAB_HOST = "0a12002d041087318247513800b80039.web-security-academy.net"
 
-        def __enter__(self):
-            return self
 
-        def __exit__(self, *_args):
-            return None
+def test_dns_resolution_rejects_private_or_mixed_answers(monkeypatch) -> None:
+    def fake_getaddrinfo(*_args, **_kwargs):
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("203.0.113.10", 443)),
+        ]
 
-        def iter_raw(self):
-            yield b"lab-ok"
+    monkeypatch.setattr("swarm.engines.http.client.socket.getaddrinfo", fake_getaddrinfo)
+    scope = TargetScope.from_target_url(f"https://{LAB_HOST}/")
+    with pytest.raises(ScopeViolation):
+        _resolve_pinned_address(scope)
 
-    class FakeClient:
-        def __init__(self, **kwargs):
-            assert kwargs["follow_redirects"] is False
-            assert kwargs["trust_env"] is False
 
-        def __enter__(self):
-            return self
+def test_dns_resolution_returns_validated_literal(monkeypatch) -> None:
+    def fake_getaddrinfo(*_args, **_kwargs):
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 443)),
+        ]
 
-        def __exit__(self, *_args):
-            return None
+    monkeypatch.setattr("swarm.engines.http.client.socket.getaddrinfo", fake_getaddrinfo)
+    scope = TargetScope.from_target_url(f"https://{LAB_HOST}/")
+    assert _resolve_pinned_address(scope) == "8.8.8.8"
 
-        def stream(self, method, url, headers):
-            assert method == "GET"
-            assert url == "http://192.168.56.101:8080/"
-            assert headers["Accept-Encoding"] == "identity"
-            return FakeResponse()
 
-    monkeypatch.setattr(httpx, "Client", FakeClient)
-    result = HttpAssessmentClient(Settings()).probe(
-        TargetScope.from_target_url("http://192.168.56.101:8080/")
-    )
+def test_http_probe_connects_to_pinned_ip_and_preserves_host_tls_identity(monkeypatch) -> None:
+    captured = {}
+
+    class FakeSocket:
+        def __init__(self):
+            self.output = io.BytesIO(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nlab-ok"
+            )
+            self.sent = b""
+            self.closed = False
+
+        def sendall(self, data):
+            self.sent = data
+
+        def makefile(self, *_args, **_kwargs):
+            return self.output
+
+        def close(self):
+            self.closed = True
+
+    class FakeTLSContext:
+        def wrap_socket(self, sock, *, server_hostname):
+            captured["server_hostname"] = server_hostname
+            return sock
+
+    fake_socket = FakeSocket()
+
+    def fake_getaddrinfo(*_args, **_kwargs):
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 443)),
+        ]
+
+    def fake_create_connection(address, timeout):
+        captured["connect_address"] = address
+        captured["timeout"] = timeout
+        return fake_socket
+
+    monkeypatch.setattr("swarm.engines.http.client.socket.getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr("swarm.engines.http.client.socket.create_connection", fake_create_connection)
+    monkeypatch.setattr("swarm.engines.http.client.ssl.create_default_context", FakeTLSContext)
+
+    scope = TargetScope.from_target_url(f"https://{LAB_HOST}/")
+    result = HttpAssessmentClient(Settings()).probe(scope)
+
+    assert captured["connect_address"] == ("8.8.8.8", 443)
+    assert captured["server_hostname"] == LAB_HOST
+    assert f"Host: {LAB_HOST}\r\n".encode() in fake_socket.sent
     assert result.status_code == 200
     assert result.response_bytes == 6
     assert result.body_sha256 == hashlib.sha256(b"lab-ok").hexdigest()
+    assert fake_socket.closed
+
+
+def test_http_probe_rejects_out_of_scope_url_before_network(monkeypatch) -> None:
+    def fail_if_called(*_args, **_kwargs):
+        raise AssertionError("DNS/network must not run for invalid scope")
+
+    monkeypatch.setattr("swarm.engines.http.client.socket.getaddrinfo", fail_if_called)
+    scope = TargetScope.from_target_url(f"https://{LAB_HOST}/")
+    with pytest.raises(ScopeViolation):
+        scope.validate_request_url("https://other.web-security-academy.net/")
