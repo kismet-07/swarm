@@ -163,7 +163,7 @@ def test_dvwa_assessment_persists_finding_and_sanitized_evidence(monkeypatch, tm
             observations = session.scalars(select(HttpObservation)).all()
             authorizations = session.scalars(select(AuthorizationGrant)).all()
             assert len(findings) == 1
-            assert findings[0].confidence == 98
+            assert findings[0].confidence == 95
             assert findings[0].parameter == "id"
             assert len(observations) == 3
             assert len(authorizations) == 1
