@@ -230,6 +230,12 @@ def run_website_scan(
             if location and len(location) <= _MAX_URL_LENGTH:
                 redirected = urljoin(url, location)
                 redirect_parts = urlsplit(redirected)
+                # A query-bearing redirect is not converted into a different,
+                # query-free endpoint. Parameter handling belongs to a later
+                # dedicated engine, so skip this redirect candidate entirely.
+                if redirect_parts.query:
+                    skipped += 1
+                    continue
                 redirected = urlunsplit((redirect_parts.scheme, redirect_parts.netloc, redirect_parts.path, "", ""))
                 try:
                     _request_url(target, redirected)
@@ -251,8 +257,12 @@ def run_website_scan(
             continue
         for candidate in document.links[:_MAX_LINKS_PER_PAGE]:
             candidate_parts = urlsplit(candidate.url)
-            # Do not replay query-string values during passive crawling. Query
-            # parameter testing belongs to the dedicated SQLi/XSS engines.
+            # Do not replay query-string values or silently turn a parameterized
+            # URL into a different path-only endpoint. Query handling belongs
+            # to the dedicated SQLi/XSS engines.
+            if candidate_parts.query:
+                skipped += 1
+                continue
             safe_url = urlunsplit((candidate_parts.scheme, candidate_parts.netloc, candidate_parts.path, "", ""))
             try:
                 _request_url(target, safe_url)
