@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from html.parser import HTMLParser
+import heapq
 import ipaddress
 import re
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
@@ -276,16 +277,19 @@ def parse_javascript_endpoints(
     if normalized_script_url is None:
         raise ValueError("script_url must be a valid absolute HTTP(S) URL")
 
-    matches = [
-        (match.start(), fixed_method, match)
+    match_iterators = (
+        (
+            (match.start(), fixed_method, match)
+            for match in pattern.finditer(source)
+        )
         for fixed_method, pattern in _JS_ENDPOINT_PATTERNS
-        for match in pattern.finditer(source)
-    ]
-    matches.sort(key=lambda item: item[0])
+    )
 
     candidates: list[EndpointCandidate] = []
     seen: set[tuple[str, str]] = set()
-    for _position, fixed_method, match in matches:
+    for _position, fixed_method, match in heapq.merge(
+        *match_iterators, key=lambda item: item[0]
+    ):
         raw_url = match.group("url")
         url = _normalize_http_url(raw_url, base_url=normalized_script_url)
         if url is None:
