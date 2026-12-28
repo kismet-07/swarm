@@ -319,7 +319,7 @@ class MainWindow(QMainWindow):
         self.findings_table = QTableWidget(0, 7)
         self.findings_table.setObjectName("findingsTable")
         self.findings_table.setHorizontalHeaderLabels(
-            ["Severity", "Finding", "Target", "Parameter", "Confidence", "Status", "Created"]
+            ["Severity", "Finding", "Full URL", "Parameter", "Confidence", "Status", "Created"]
         )
         self.findings_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.ResizeToContents
@@ -370,6 +370,8 @@ class MainWindow(QMainWindow):
             QPushButton:disabled { color: #6e7c8e; background: #202a36; }
             #primaryButton { background: #2367a5; border: 1px solid #347fbe; color: white; font-weight: 700; }
             #primaryButton:hover { background: #2c78bb; }
+            #dangerButton { background: #6f3038; border: 1px solid #9a4652; color: #ffffff; font-weight: 700; }
+            #dangerButton:hover { background: #873945; }
             #statusPanel { background: #171f2b; border: 1px solid #2a3748; border-radius: 6px; padding: 8px 10px; }
             #scanFooter { background: #141d28; border: 1px solid #2a3748; border-radius: 7px; }
             #scanActivity { background: #111923; border: 1px solid #2a3748; border-radius: 6px; padding: 5px; }
@@ -505,7 +507,7 @@ class MainWindow(QMainWindow):
             values = [
                 finding.severity.upper(),
                 finding.title,
-                target_url,
+                full_url,
                 finding.parameter,
                 f"{finding.confidence}%",
                 status.replace("_", " ").title(),
@@ -515,7 +517,7 @@ class MainWindow(QMainWindow):
                 item = QTableWidgetItem(str(value))
                 if column == 0:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                if column == 1:
+                if column == 2:
                     item.setToolTip(full_url)
                 self.findings_table.setItem(row, column, item)
             self.findings_table.item(row, 0).setData(Qt.ItemDataRole.UserRole, finding.id)
