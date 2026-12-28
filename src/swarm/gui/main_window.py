@@ -52,8 +52,9 @@ class AssessmentWorkspaceDialog(QDialog):
         heading = QLabel(f"{engine_name} Assessment")
         heading.setObjectName("sectionTitle")
         description = QLabel(
-            "The selected finding is loaded as the assessment starting point. "
-            "The specialized verification engine is not yet connected."
+            "The selected finding is context only. It is not automatically tested. "
+            "Use the dedicated Local DVWA SQL Injection Lab button for the currently "
+            "implemented fixed-scope SQLi verification workflow."
         )
         description.setWordWrap(True)
         description.setObjectName("muted")
@@ -267,6 +268,9 @@ class MainWindow(QMainWindow):
         self.start_button.clicked.connect(self._handle_scan_button)
         target_row.addWidget(self.start_button)
         form.addRow("Authorized Target", target_row)
+        self.sqli_lab_button = QPushButton("SQL INJECTION LAB (LOCAL DVWA)")
+        self.sqli_lab_button.clicked.connect(self._open_sqli_lab)
+        form.addRow("Specialized engine", self.sqli_lab_button)
         layout.addWidget(form_card)
 
         activity_heading = QLabel("Scan activity")
@@ -584,6 +588,13 @@ class MainWindow(QMainWindow):
             return
         self._refresh_findings()
         self._refresh_dashboard()
+
+    def _open_sqli_lab(self) -> None:
+        """Open the dedicated, fixed-scope local DVWA SQLi assessment workspace."""
+        from swarm.gui.sqli_workspace import SqlInjectionLabDialog
+
+        dialog = SqlInjectionLabDialog(self.database, self.settings, self)
+        dialog.exec()
 
     def _open_assessment_workspace(self, engine_name: str, finding: dict[str, str]) -> None:
         dialog = AssessmentWorkspaceDialog(engine_name, finding, self)
