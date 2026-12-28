@@ -140,6 +140,14 @@ def test_finding_url_includes_parameter_without_inventing_value():
     assert result == "https://example.com/search?q="
 
 
+def test_findings_table_displays_complete_url_without_context_menu(window):
+    _insert_finding(window)
+    window._refresh_findings()
+
+    assert window.findings_table.horizontalHeaderItem(2).text() == "Full URL"
+    assert window.findings_table.item(0, 2).text() == "https://example.com/search?q="
+
+
 def test_findings_navigation_shows_new_finding_count(window):
     _insert_finding(window)
     window._refresh_findings()
