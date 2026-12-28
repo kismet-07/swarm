@@ -194,6 +194,7 @@ def test_security_schemes_and_oauth_flow_names_are_metadata_only() -> None:
     assert schemes["oauth"].oauth_flows == ("clientCredentials",)
     assert schemes["oidc"].open_id_connect_url == "https://auth.example.test/.well-known/openid-configuration"
     assert result.security_requirements[0].schemes[1].scopes == ("read:items",)
+    assert len(result.security_requirements) == 1
 
 
 @pytest.mark.parametrize("format_name,source", [
@@ -377,3 +378,10 @@ def test_parameter_override_and_ref_handling_are_deterministic() -> None:
     parameters = {(item.name, item.location): item for item in result.operations[0].parameters}
     assert parameters[("id", "path")].required is True
     assert parameters[("q", "query")].schema_type == "boolean"
+
+
+
+def test_rejects_non_standard_json_constants() -> None:
+    source = '{"openapi":"3.1.0","info":{"title":"Bad","version":"1"},"paths":{},"x-extra":NaN}'
+    with pytest.raises(ValueError, match="non-standard JSON constant"):
+        parse_openapi_document(source, DOCUMENT_URL)
