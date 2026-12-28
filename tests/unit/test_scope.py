@@ -36,6 +36,7 @@ def test_scope_accepts_exact_port_swigger_lab_hostname() -> None:
         "https://*.web-security-academy.net/",
         "https://bad_host.example/",
         "https://host.example./",
+        "https://host.example:/",
     ],
 )
 def test_scope_rejects_invalid_or_ambiguous_targets(url: str) -> None:
