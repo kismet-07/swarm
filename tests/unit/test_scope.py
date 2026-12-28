@@ -7,14 +7,14 @@ LAB_HOST = "0a12002d041087318247513800b80039.web-security-academy.net"
 
 
 def test_scope_normalizes_default_http_port() -> None:
-    scope = TargetScope.from_target_url("http://192.168.56.101/")
-    assert scope.target_url == "http://192.168.56.101:80/"
+    scope = TargetScope.from_target_url("http://8.8.8.8/")
+    assert scope.target_url == "http://8.8.8.8:80/"
     assert scope.is_ip_literal is True
 
 
 def test_scope_accepts_exact_authorized_ip_origin() -> None:
-    scope = TargetScope.from_target_url("http://192.168.56.101:8080/")
-    scope.validate_request_url("http://192.168.56.101:8080/")
+    scope = TargetScope.from_target_url("http://8.8.8.8:8080/")
+    scope.validate_request_url("http://8.8.8.8:8080/")
 
 
 def test_scope_accepts_exact_port_swigger_lab_hostname() -> None:
@@ -28,10 +28,10 @@ def test_scope_accepts_exact_port_swigger_lab_hostname() -> None:
 @pytest.mark.parametrize(
     "url",
     [
-        "http://192.168.56.101/path",
-        "http://192.168.56.101/?x=1",
-        "http://user:pass@192.168.56.101/",
-        "ftp://192.168.56.101/",
+        "http://8.8.8.8/path",
+        "http://8.8.8.8/?x=1",
+        "http://user:pass@8.8.8.8/",
+        "ftp://8.8.8.8/",
         "https://*.web-security-academy.net/",
         "https://bad_host.example/",
         "https://host.example./",
