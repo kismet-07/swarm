@@ -249,18 +249,39 @@ class MainWindow(QMainWindow):
         self.target_input = QLineEdit()
         self.target_input.setObjectName("targetInput")
         self.target_input.setPlaceholderText("https://www.example.com")
-        form.addRow("Authorized Target", self.target_input)
 
-        self.start_button = QPushButton("Check Vulnerability")
+        target_row = QHBoxLayout()
+        target_row.setContentsMargins(0, 0, 0, 0)
+        target_row.addWidget(self.target_input, 1)
+        self.start_button = QPushButton("SWARM IT")
         self.start_button.setObjectName("primaryButton")
+        self.start_button.setMinimumWidth(132)
         self.start_button.clicked.connect(self._start_scan)
-        form.addRow("", self.start_button)
+        target_row.addWidget(self.start_button)
+        form.addRow("Authorized Target", target_row)
         layout.addWidget(form_card)
+
+        activity_heading = QLabel("Scan activity")
+        activity_heading.setObjectName("sectionTitle")
+        layout.addWidget(activity_heading)
+
+        self.scan_activity = QListWidget()
+        self.scan_activity.setObjectName("scanActivity")
+        self.scan_activity.setAlternatingRowColors(True)
+        self.scan_activity.setMinimumHeight(180)
+        layout.addWidget(self.scan_activity, 1)
+        self._scan_activity_rows: dict[str, int] = {}
+
+        footer = QFrame()
+        footer.setObjectName("scanFooter")
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(12, 8, 12, 8)
+        footer_layout.setSpacing(6)
 
         self.scan_status = QLabel("Ready. No scan is currently running.")
         self.scan_status.setObjectName("statusPanel")
         self.scan_status.setWordWrap(True)
-        layout.addWidget(self.scan_status)
+        footer_layout.addWidget(self.scan_status)
 
         self.scan_progress = QProgressBar()
         self.scan_progress.setObjectName("scanProgress")
@@ -268,8 +289,8 @@ class MainWindow(QMainWindow):
         self.scan_progress.setValue(0)
         self.scan_progress.setTextVisible(True)
         self.scan_progress.setFormat("Idle")
-        layout.addWidget(self.scan_progress)
-        layout.addStretch()
+        footer_layout.addWidget(self.scan_progress)
+        layout.addWidget(footer)
         return page
 
     def _build_findings_page(self) -> QWidget:
@@ -523,6 +544,8 @@ class MainWindow(QMainWindow):
             daemon=True,
         )
         self._scan_target = target
+        self.scan_activity.clear()
+        self._scan_activity_rows.clear()
         self.start_button.setEnabled(False)
         self.target_input.setEnabled(False)
         self.scan_progress.setRange(0, 25)
@@ -548,15 +571,29 @@ class MainWindow(QMainWindow):
             received = True
             if not isinstance(event, dict):
                 continue
-            if event.get("type") == "progress":
+            if event.get("type") == "request_started":
+                url = event.get("url")
+                if isinstance(url, str) and len(url) <= 2048 and self._scan_target is not None:
+                    try:
+                        self._record_scan_request_started(url)
+                    except ValueError:
+                        self._finish_scan_error("InvalidWorkerURL")
+                        return
+            elif event.get("type") == "progress":
                 done, status, url = event.get("done"), event.get("status"), event.get("url")
                 if (
                     isinstance(done, int) and not isinstance(done, bool) and 0 <= done <= 25
                     and isinstance(status, int) and 100 <= status <= 599
                     and isinstance(url, str) and len(url) <= 2048
                 ):
+                    try:
+                        self._validate_scanner_url(self._scan_target, url)
+                    except (ValueError, TypeError):
+                        self._finish_scan_error("InvalidWorkerURL")
+                        return
+                    self._record_scan_request_completed(url, status)
                     self.scan_progress.setValue(done)
-                    self.scan_status.setText(f"Scanning page {done}/25 · HTTP {status} · {url}")
+                    self.scan_status.setText(f"Scanned {done}/25 pages · HTTP {status}")
             elif event.get("type") == "completed":
                 self._persist_scanner_result(event)
                 return
@@ -568,6 +605,28 @@ class MainWindow(QMainWindow):
 
         if self._scan_process is not None and not self._scan_process.is_alive() and not received:
             self._finish_scan_error("WorkerExitedWithoutResult")
+
+    def _record_scan_request_started(self, url: str) -> None:
+        """Add a validated in-scope URL to the live activity list."""
+        if self._scan_target is None:
+            raise ValueError("No active scan target.")
+        self._validate_scanner_url(self._scan_target, url)
+        if url in self._scan_activity_rows:
+            return
+        row = self.scan_activity.count()
+        self.scan_activity.addItem(f"SCANNING  {url}")
+        self._scan_activity_rows[url] = row
+        self.scan_activity.scrollToBottom()
+
+    def _record_scan_request_completed(self, url: str, status: int) -> None:
+        """Update the matching activity row with the HTTP response status."""
+        self._validate_scanner_url(self._scan_target, url)
+        row = self._scan_activity_rows.get(url)
+        if row is None:
+            self._record_scan_request_started(url)
+            row = self._scan_activity_rows[url]
+        self.scan_activity.item(row).setText(f"HTTP {status}  {url}")
+        self.scan_activity.scrollToBottom()
 
     def _persist_scanner_result(self, payload: dict) -> None:
         try:
