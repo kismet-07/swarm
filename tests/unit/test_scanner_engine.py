@@ -122,3 +122,27 @@ def test_scanner_skips_query_bearing_redirect_without_path_only_request(monkeypa
 
     assert calls == ["http://127.0.0.1/dvwa"]
     assert result.skipped_out_of_scope == 1
+
+def test_scanner_emits_request_start_before_fetch(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    events = []
+
+    def fake_fetch(target, url, settings):
+        events.append(("fetch", url))
+        return _response(url, b"done", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    result = run_website_scan(
+        Settings(),
+        target,
+        max_pages=1,
+        request_callback=lambda url: events.append(("started", url)),
+    )
+
+    assert events == [
+        ("started", "http://127.0.0.1/dvwa"),
+        ("fetch", "http://127.0.0.1/dvwa"),
+    ]
+    assert len(result.observations) == 1
