@@ -69,9 +69,12 @@ def _sanitize_server(value: object) -> str:
         if parts.netloc:
             if not parts.hostname or parts.netloc.endswith(":"):
                 raise ValueError("Invalid server authority.")
-            port = parts.port
-            if port == 0:
-                raise ValueError("Invalid server port.")
+            # OpenAPI permits variables in server authorities, including a
+            # templated port such as {port}; validate literal ports only.
+            if "{" not in parts.netloc and "}" not in parts.netloc:
+                port = parts.port
+                if port == 0:
+                    raise ValueError("Invalid server port.")
         query = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=512)
         for name, _query_value in query:
             _safe_text(name, field="server query parameter name", max_length=256)
