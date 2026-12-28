@@ -232,3 +232,12 @@ def test_rejects_too_many_query_parameters_in_url() -> None:
 
     assert result.entries == ()
     assert result.skipped_entries == 1
+
+
+
+def test_rejects_har_input_over_byte_limit_even_when_character_count_is_lower() -> None:
+    padding = "é" * (5 * 1024 * 1024 + 1)
+    source = '{"log":{"version":"1.2","entries":[]},"padding":"' + padding + '"}'
+    assert len(source) < 10 * 1024 * 1024
+    with pytest.raises(ValueError, match="byte parsing limit"):
+        parse_har_document(source)
