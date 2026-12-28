@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 from swarm.config import Settings
 from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow
 from swarm.gui.sqli_workspace import SqlInjectionLabDialog
+from swarm.gui.finding_evidence import FindingEvidenceDialog
 from swarm.storage.database import Database
 from swarm.security.scanner_scope import ScannerTarget
 from swarm.storage.models import (
@@ -508,5 +509,39 @@ def test_sql_injection_lab_displays_exact_payload_and_endpoint(window, qt_app):
         assert dialog.payload_table.item(0, 8).text() == "1"
         assert dialog.payload_table.item(0, 9).text() == "d" * 64
         assert dialog.cookie_field.echoMode() == dialog.cookie_field.EchoMode.Password
+    finally:
+        dialog.close()
+
+
+
+def test_finding_evidence_dialog_displays_saved_sql_payloads(qt_app):
+    from types import SimpleNamespace
+    import json
+
+    finding = SimpleNamespace(
+        title="Boolean-based SQL injection",
+        summary="Boolean true and false responses differ.",
+        evidence_json=json.dumps([{
+            "test": "boolean_true",
+            "payload": "1' AND '1'='1",
+            "endpoint": "/dvwa/vulnerabilities/sqli/",
+            "method": "GET",
+            "parameter": "id",
+            "parameter_location": "query",
+            "request_url": "http://127.0.0.1:80/dvwa/vulnerabilities/sqli/?id=1%27+AND+%271%27%3D%271",
+            "status_code": 200,
+            "duration_ms": 12,
+            "response_bytes": 128,
+            "result_rows": 1,
+            "body_sha256": "e" * 64,
+        }]),
+    )
+    dialog = FindingEvidenceDialog(finding)
+    try:
+        assert dialog.evidence_table.rowCount() == 1
+        assert dialog.evidence_table.item(0, 1).text() == "1' AND '1'='1"
+        assert dialog.evidence_table.item(0, 2).text() == "/dvwa/vulnerabilities/sqli/"
+        assert dialog.evidence_table.item(0, 6).text().startswith("http://127.0.0.1")
+        assert dialog.evidence_table.item(0, 11).text() == "e" * 64
     finally:
         dialog.close()
