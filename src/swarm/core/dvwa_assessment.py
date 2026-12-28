@@ -103,10 +103,52 @@ def persist_dvwa_sqli_result(
     scope = LocalLabScope.from_target_url(context.target_url)
     finding_id: str | None = None
 
+    expected_names = ("baseline", "boolean_true", "boolean_false")
+    expected_urls = {
+        "baseline": scope.request_url(DvwaBooleanSqliDetector.BASELINE),
+        "boolean_true": scope.request_url(DvwaBooleanSqliDetector.TRUE_CONDITION),
+        "boolean_false": scope.request_url(DvwaBooleanSqliDetector.FALSE_CONDITION),
+    }
+    if tuple(item.test_name for item in result.observations) != expected_names:
+        raise ValueError("Assessment result does not contain the three expected checks.")
+    expected_vulnerable = (
+        result.observations[0].result_rows > 0
+        and result.observations[1].result_rows == result.observations[0].result_rows
+        and result.observations[2].result_rows == 0
+    )
+    if result.vulnerable != expected_vulnerable:
+        raise ValueError("Assessment result does not match its boolean observations.")
+    if result.confidence != (0.95 if expected_vulnerable else 0.0):
+        raise ValueError("Assessment confidence does not match the detector policy.")
+
     with database.sessions.begin() as session:
+        target = session.get(Target, context.target_id)
+        authorization = session.get(AuthorizationGrant, context.authorization_id)
+        project = session.get(Project, context.project_id)
+        if (
+            target is None
+            or authorization is None
+            or project is None
+            or target.project_id != project.id
+            or target.base_url != context.target_url
+            or authorization.target_id != target.id
+            or not authorization.confirmed
+        ):
+            raise PermissionError("Assessment authorization context is invalid.")
+
         evidence_items: list[dict[str, object]] = []
-        for item in result.observations:
+        for expected_name, item in zip(expected_names, result.observations, strict=True):
             response = item.response
+            if (
+                response.requested_url != expected_urls[expected_name]
+                or response.status_code != 200
+                or not 0 <= response.duration_ms <= 60_000
+                or not 0 <= response.response_bytes <= 10_485_760
+                or len(response.body_sha256) != 64
+                or any(char not in "0123456789abcdef" for char in response.body_sha256)
+                or not 0 <= item.result_rows <= 100_000
+            ):
+                raise ValueError("Assessment observation metadata failed Core validation.")
             observation = HttpObservation(
                 target_id=context.target_id,
                 authorization_id=context.authorization_id,
