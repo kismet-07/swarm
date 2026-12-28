@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -355,7 +355,7 @@ class MainWindow(QMainWindow):
         parts = urlsplit(base)
         query = parts.query
         if parameter and not any(
-            key == parameter for key, _value in __import__("urllib.parse", fromlist=["parse_qsl"]).parse_qsl(query, keep_blank_values=True)
+            key == parameter for key, _value in parse_qsl(query, keep_blank_values=True)
         ):
             query = "&".join(part for part in (query, urlencode({parameter: ""})) if part)
         return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
