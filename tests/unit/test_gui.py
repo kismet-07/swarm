@@ -10,6 +10,9 @@ from swarm.storage.database import Database
 from swarm.security.scanner_scope import ScannerTarget
 from swarm.storage.models import (
     AuthorizationGrant,
+    DiscoveredEndpoint,
+    DiscoveryEndpointSource,
+    HttpObservation,
     Project,
     SecurityFinding,
     Target,
@@ -194,10 +197,186 @@ def test_scanner_starts_isolated_worker_for_local_path_prefix(window, monkeypatc
     window.target_input.setText("http://127.0.0.1/dvwa")
     window._start_scan()
     assert created and created[0].started
-    assert not window.start_button.isEnabled()
+    assert window.start_button.isEnabled()
+    assert window.start_button.text() == "CANCEL"
     assert window.scan_progress.maximum() == 25
     assert "Starting isolated scanner worker" in window.scan_status.text()
     window._cleanup_scan_worker()
+
+
+def test_clear_findings_deletes_all_findings_but_preserves_targets(window, monkeypatch):
+    _insert_finding(window)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+
+    window._clear_findings()
+
+    with window.database.sessions() as session:
+        assert session.query(SecurityFinding).count() == 0
+        assert session.query(Project).count() == 1
+        assert session.query(Target).count() == 1
+    assert window.findings_table.rowCount() == 0
+    assert window.metric_findings.value_label.text() == "0"
+
+
+def test_clear_findings_no_keeps_existing_records(window, monkeypatch):
+    _insert_finding(window)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.No,
+    )
+
+    window._clear_findings()
+
+    with window.database.sessions() as session:
+        assert session.query(SecurityFinding).count() == 1
+
+
+def test_clear_dashboard_deletes_all_assessment_data_and_keeps_schema(window, monkeypatch):
+    finding_id = _insert_finding(window)
+    with window.database.sessions.begin() as session:
+        finding = session.get(SecurityFinding, finding_id)
+        target = session.get(Target, finding.target_id)
+        session.add(HttpObservation(
+            target_id=target.id,
+            authorization_id=finding.authorization_id,
+            method="GET",
+            requested_url="https://example.com/search",
+            status_code=200,
+            duration_ms=10,
+            response_bytes=32,
+            body_sha256="a" * 64,
+        ))
+        endpoint = DiscoveredEndpoint(
+            target_id=target.id,
+            method="GET",
+            url="https://example.com/search",
+            url_kind="absolute",
+            identity_url="https://example.com/search",
+        )
+        session.add(endpoint)
+        session.flush()
+        session.add(DiscoveryEndpointSource(endpoint_id=endpoint.id, source="har"))
+
+    revision_before = window.database.engine.connect().exec_driver_sql(
+        "SELECT version_num FROM alembic_version"
+    ).scalar_one()
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+
+    window._clear_dashboard_data()
+
+    with window.database.sessions() as session:
+        for table in Base.metadata.sorted_tables:
+            assert session.execute(select(func.count()).select_from(table)).scalar_one() == 0
+    with window.database.engine.connect() as connection:
+        revision_after = connection.exec_driver_sql(
+            "SELECT version_num FROM alembic_version"
+        ).scalar_one()
+    assert revision_after == revision_before
+    assert window.metric_projects.value_label.text() == "0"
+    assert window.metric_targets.value_label.text() == "0"
+    assert window.metric_findings.value_label.text() == "0"
+
+
+def test_clear_dashboard_no_preserves_all_data(window, monkeypatch):
+    _insert_finding(window)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.No,
+    )
+
+    window._clear_dashboard_data()
+
+    with window.database.sessions() as session:
+        assert session.query(Project).count() == 1
+        assert session.query(SecurityFinding).count() == 1
+
+
+def test_cancel_scan_no_keeps_worker_running(window, monkeypatch):
+    class RunningProcess:
+        def is_alive(self):
+            return True
+
+        def terminate(self):
+            raise AssertionError("No must not terminate the worker")
+
+    process = RunningProcess()
+    window._scan_process = process
+    window.start_button.setText("CANCEL")
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.No,
+    )
+
+    window._cancel_scan_with_confirmation()
+
+    assert window._scan_process is process
+    assert window.start_button.text() == "CANCEL"
+
+
+def test_cancel_scan_yes_stops_worker_and_removes_empty_scan_records(window, monkeypatch):
+    class RunningProcess:
+        def __init__(self):
+            self.alive = True
+            self.terminated = False
+
+        def is_alive(self):
+            return self.alive
+
+        def terminate(self):
+            self.terminated = True
+            self.alive = False
+
+        def join(self, timeout=None):
+            pass
+
+    with window.database.sessions.begin() as session:
+        project = Project(name="Cancelled scan")
+        session.add(project)
+        session.flush()
+        target = Target(project_id=project.id, base_url="http://127.0.0.1/dvwa")
+        session.add(target)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target.id,
+            authorization_note="Authorized cancellation test",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_project_id = project.id
+        window._scan_target_id = target.id
+        window._scan_authorization_id = authorization.id
+
+    process = RunningProcess()
+    window._scan_process = process
+    window.start_button.setText("CANCEL")
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+
+    window._cancel_scan_with_confirmation()
+
+    assert process.terminated
+    assert window._scan_process is None
+    assert window.start_button.text() == "SWARM IT"
+    assert window.scan_progress.format() == "Cancelled"
+    with window.database.sessions() as session:
+        assert session.query(Project).count() == 0
+        assert session.query(Target).count() == 0
+        assert session.query(AuthorizationGrant).count() == 0
 
 
 def test_scanner_rejects_invalid_target_without_network_request(window, monkeypatch):
