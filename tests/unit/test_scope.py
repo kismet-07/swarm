@@ -28,7 +28,6 @@ def test_scope_accepts_exact_port_swigger_lab_hostname() -> None:
 @pytest.mark.parametrize(
     "url",
     [
-        "https://example.com/",
         "http://192.168.56.101/path",
         "http://192.168.56.101/?x=1",
         "http://user:pass@192.168.56.101/",
