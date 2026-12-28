@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from html.parser import HTMLParser
+import ipaddress
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 
@@ -57,7 +58,9 @@ class DiscoveryResult:
 def _normalize_http_url(value: str, *, base_url: str | None = None) -> str | None:
     """Resolve and normalize an HTTP(S) URL, rejecting ambiguous inputs."""
     candidate = value.strip()
-    if not candidate or any(ord(char) < 0x20 for char in candidate) or "\\" in candidate:
+    if (not candidate or len(candidate) > _MAX_URL_CHARS
+            or any(char.isspace() or ord(char) < 0x20 for char in candidate)
+            or "\\" in candidate):
         return None
 
     try:
@@ -69,12 +72,20 @@ def _normalize_http_url(value: str, *, base_url: str | None = None) -> str | Non
             return None
         # Accessing .port validates malformed and out-of-range ports.
         port = parts.port
-        hostname = parts.hostname.encode("idna").decode("ascii").lower()
-        if not hostname:
+        raw_hostname = parts.hostname
+        if "%" in raw_hostname:
             return None
-        netloc = hostname
+        try:
+            address = ipaddress.ip_address(raw_hostname)
+            hostname = address.compressed
+            netloc = f"[{hostname}]" if address.version == 6 else hostname
+        except ValueError:
+            hostname = raw_hostname.encode("idna").decode("ascii").lower()
+            if not hostname:
+                return None
+            netloc = hostname
         if port is not None:
-            netloc = f"{hostname}:{port}"
+            netloc = f"{netloc}:{port}"
         return urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", parts.query, ""))
     except (UnicodeError, ValueError):
         return None
