@@ -35,6 +35,7 @@ def test_upgrade_creates_schema_and_is_idempotent(tmp_path) -> None:
         } <= tables
         with database.engine.connect() as connection:
             assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0002_discovery_inventory"
+            assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     finally:
         database.close()
 
