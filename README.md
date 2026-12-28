@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The 27-test baseline passed in Kali, and the first one-request PortSwigger lab integration probe completed successfully with HTTP 200 and a persisted SQLite observation. The initial Alembic migration runner and safe adoption path for the pre-migration database are now implemented and awaiting validation.
+> **Current status:** The PySide6 desktop shell is user-reported working in Kali Linux. The 27-test pre-migration baseline passed in Kali. The one-request PortSwigger lab probe completed successfully, and the Alembic migration was verified against the existing SQLite database: revision `0001_initial` is recorded, both historical HTTP observations remain present, and `PRAGMA foreign_key_check` reports no violations. The post-migration full test suite is still pending.
 
 ## Approved architecture
 
@@ -76,7 +76,7 @@ Architecture rules:
 - Response body is not stored. Only status, elapsed time, inspected byte count, and SHA-256 digest are persisted.
 - Automated tests cover settings, scope boundaries, DNS validation, pinned-IP connection behavior, SQLite pragmas/schema, and persistence.
 
-**Migration validation is the current gate:** Alembic is now wired into the CLI startup path. The next Kali test run must verify a fresh database migration, repeat/idempotent startup, and preservation/adoption of the existing `swarm.db` without losing the PortSwigger observation. The CLI remains a development lab probe, not a complete scanner and not yet the final worker-process architecture.
+**Migration status: existing-database adoption and preservation verified by the user.** The existing `swarm.db` reports Alembic revision `0001_initial`; both previously recorded PortSwigger observations remain present with their expected HTTP status and response size; and SQLite reports no foreign-key violations. Fresh-database migration behavior and the complete post-migration automated test suite still require validation. The CLI remains a development lab probe, not a complete scanner and not yet the final worker-process architecture.
 
 ## Run the PortSwigger lab probe
 
