@@ -246,8 +246,8 @@ The cookie prompt is hidden. Do not paste the cookie into a shell command or com
 - Background worker process, supervisor, IPC, cancellation, and job queue.
 - Active crawling.
 - HTTP methods beyond the single GET lab probe.
-- Request/response evidence storage and reporting.
-- SQL injection detection.
+- General-purpose evidence management and reporting.
+- General-purpose SQL injection detection beyond the fixed DVWA lab check.
 - Windows packaging and cross-platform validation.
 
 Do not treat a planned feature as supported until implementation and tests verify it.
