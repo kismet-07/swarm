@@ -520,6 +520,14 @@ from .har import (  # noqa: E402
 )
 
 
+from .inventory import (  # noqa: E402
+    DiscoveryInventory,
+    InventoryEndpoint,
+    InventoryParameter,
+    build_discovery_inventory,
+)
+
+
 from .openapi import (  # noqa: E402
     OpenAPIParameter,
     OpenAPIOperationCandidate,
