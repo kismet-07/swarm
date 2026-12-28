@@ -377,6 +377,10 @@ def persist_discovery_inventory(
                         scheme_id=scheme_row.id, scope=scope
                     ))
 
+        # Flush child rows before processing a repeated identity in the same
+        # inventory; the Core session factory intentionally disables autoflush.
+        session.flush()
+
     return DiscoveryPersistenceResult(
         endpoint_count=len(prepared),
         created_endpoints=created,
