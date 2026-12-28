@@ -1,11 +1,13 @@
 """Tests for SWARM's Scanner and findings interface."""
 
 import pytest
+import multiprocessing
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from swarm.config import Settings
 from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow
 from swarm.storage.database import Database
+from swarm.security.scanner_scope import ScannerTarget
 from swarm.storage.models import (
     AuthorizationGrant,
     Project,
@@ -143,16 +145,39 @@ def test_specialized_workspace_receives_selected_finding_context(qt_app):
         dialog.close()
 
 
-def test_scanner_accepts_local_dvwa_path_prefix_without_scope_error(window, monkeypatch):
-    monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
-    warnings = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
+def test_scanner_starts_isolated_worker_for_local_path_prefix(window, monkeypatch):
+    class FakeQueue:
+        def close(self):
+            pass
+
+    class FakeProcess:
+        def __init__(self, *args, **kwargs):
+            self.started = False
+        def start(self):
+            self.started = True
+        def is_alive(self):
+            return False
+        def join(self, timeout=None):
+            pass
+
+    class FakeContext:
+        def Queue(self, maxsize):
+            return FakeQueue()
+        def Process(self, *args, **kwargs):
+            process = FakeProcess(*args, **kwargs)
+            created.append(process)
+            return process
+
+    created = []
+    monkeypatch.setattr(multiprocessing, "get_context", lambda method: FakeContext())
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
     window.target_input.setText("http://127.0.0.1/dvwa")
     window._start_scan()
-    assert warnings == []
-    assert "path-prefix scope validated" in window.scan_status.text()
-    assert "scanner engine" in window.scan_status.text().lower()
-    assert window.scan_progress.value() == 0
+    assert created and created[0].started
+    assert not window.start_button.isEnabled()
+    assert window.scan_progress.maximum() == 25
+    assert "Starting isolated scanner worker" in window.scan_status.text()
+    window._cleanup_scan_worker()
 
 
 def test_scanner_rejects_invalid_target_without_network_request(window, monkeypatch):
