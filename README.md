@@ -219,7 +219,7 @@ The repository retains the narrowly scoped DVWA boolean-SQLi adapter as a regres
 - Removes the visible Authorization Record, explicit DVWA ownership checkbox, and DVWA cookie input.
 - Scanner target input is editable and labeled **Authorized Target**; primary action is **Check Vulnerability**.
 - Connects the Scanner action to a spawned, network-only worker. The Core GUI process owns database writes and validates worker results before persistence.
-- Performs bounded same-origin, same-port, path-prefix GET crawling (maximum 25 pages, depth 2, bounded links and response bodies), with DNS pinning and TLS verification. Redirects are not followed, forms are not submitted, and discovered query values are not replayed.
+- Performs bounded same-origin, same-port, path-prefix GET crawling (maximum 25 pages, depth 2, bounded links and response bodies), with DNS pinning and TLS verification. Redirects are manually revalidated and only same-scope destinations are queued; forms are not submitted, and query values are not replayed.
 - Reports actual page progress and completion state in the progress bar. Persists HTTP observation metadata and findings through the Core process.
 - Initial active detection coverage is limited to missing HTTP security headers (CSP, HSTS on HTTPS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy). This is not yet a comprehensive vulnerability scanner and does not currently test SQL injection, XSS, authentication, authorization, or business logic.
 - Findings supports a right-click context menu: Copy URL, Mark as False Positive, Send to SQL Injection, and Send to XSS.
