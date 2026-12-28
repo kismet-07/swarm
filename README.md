@@ -232,9 +232,9 @@ python -m pip check
 Log in to DVWA in the browser, confirm the security level is Low, then open browser developer tools and copy only the `PHPSESSID` and `security` cookie values for `127.0.0.1`. Run:
 
 ```bash
-swarm-dvwa-sqli \\
-  --target "http://127.0.0.1/dvwa" \\
-  --authorization-note "Owned local DVWA instance for controlled SQL injection testing" \\
+swarm-dvwa-sqli \
+  --target "http://127.0.0.1/dvwa" \
+  --authorization-note "Owned local DVWA instance for controlled SQL injection testing" \
   --i-am-authorized
 ```
 
