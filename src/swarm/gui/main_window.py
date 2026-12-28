@@ -479,9 +479,9 @@ class MainWindow(QMainWindow):
             else:
                 base = urljoin(target_url.rstrip("/") + "/", endpoint)
         parts = urlsplit(base)
-        # Retain query parameter names but never copy potentially sensitive values.
-        query_pairs = [(key, "") for key, _value in parse_qsl(parts.query, keep_blank_values=True)]
-        query = urlencode(query_pairs)
+        # Findings must show the exact affected URL for manual reproduction.
+        # The scanner's request/evidence layer is responsible for secret redaction.
+        query = parts.query
         if parameter and not any(
             key == parameter for key, _value in parse_qsl(query, keep_blank_values=True)
         ):
@@ -625,9 +625,16 @@ class MainWindow(QMainWindow):
                     process.join(timeout=2)
             self._discard_cancelled_scan_records()
         except Exception as exc:
+            self._cleanup_scan_worker()
+            self.scan_progress.setRange(0, 100)
+            self.scan_progress.setValue(0)
+            self.scan_progress.setFormat("Cancellation failed")
+            self.scan_status.setText(
+                f"Cancellation failed ({type(exc).__name__}). Check the worker state before restarting."
+            )
             QMessageBox.critical(
                 self, "Unable to cancel scan",
-                f"Could not stop and clean up the scan ({type(exc).__name__}).",
+                f"Could not fully cancel and clean up the scan ({type(exc).__name__}).",
             )
             return
 
