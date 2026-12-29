@@ -1,10 +1,11 @@
-"""Bounded same-scope website discovery and GET-only crawling.
+"""Bounded same-scope discovery, GET crawling, and passive response triage.
 
 The worker discovers HTML routes, GET form actions, JavaScript endpoint
 candidates, robots.txt declarations, and sitemap locations. It displays but
 does not submit non-GET form/API candidates. Redirects and every request are
 revalidated against the exact target scope and use DNS-pinned sockets.
-Active vulnerability checks remain limited to HTTP security-header presence.
+Security-header checks and SQL database-error indicators are passive; no
+injection payloads are sent and SQL indicators remain unconfirmed signals.
 """
 from __future__ import annotations
 
@@ -234,6 +235,8 @@ def run_website_scan(
     findings: dict[tuple[str, str], ScannerFinding] = {}
     skipped = 0
     script_fetches = 0
+    sql_findings_added = 0
+    _MAX_SQL_TRIAGE_FINDINGS = 250
 
     # Standard discovery files are queued after the root page so the entry
     # point is always assessed first. Robots rules are metadata, not permission.
@@ -315,7 +318,11 @@ def run_website_scan(
                 (parts.scheme, parts.netloc, parts.path or "/", "", "")
             )
             for signal in sql_analysis.signals:
+                if sql_findings_added >= _MAX_SQL_TRIAGE_FINDINGS:
+                    break
                 for parameter_name in query_parameters:
+                    if sql_findings_added >= _MAX_SQL_TRIAGE_FINDINGS:
+                        break
                     finding_key = (url, f"sqli:{parameter_name}:{signal.signature}")
                     evidence_json = json.dumps({
                         "method": "GET",
@@ -339,6 +346,7 @@ def run_website_scan(
                         ),
                         evidence_json=evidence_json,
                     )
+                    sql_findings_added += 1
 
         if urlsplit(url).path.lower().endswith("/robots.txt"):
             try:

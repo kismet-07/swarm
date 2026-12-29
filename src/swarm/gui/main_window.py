@@ -950,7 +950,7 @@ class MainWindow(QMainWindow):
             findings = payload.get("findings")
             if not isinstance(observations, list) or len(observations) > 250:
                 raise ValueError("Invalid observation count.")
-            if not isinstance(findings, list) or len(findings) > 1250:
+            if not isinstance(findings, list) or len(findings) > 1500:
                 raise ValueError("Invalid finding count.")
 
             checked_observations = []
