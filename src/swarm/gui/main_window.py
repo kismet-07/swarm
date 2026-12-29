@@ -120,7 +120,6 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._apply_style()
-        self._refresh_dashboard()
         self._refresh_findings()
 
     def _build_ui(self) -> None:
@@ -142,8 +141,8 @@ class MainWindow(QMainWindow):
 
         self.navigation = QListWidget()
         self.navigation.setObjectName("navigation")
-        self.navigation.addItems(["Dashboard", "Scanner", "Findings"])
-        self.findings_navigation_item = self.navigation.item(2)
+        self.navigation.addItems(["Scanner", "Findings"])
+        self.findings_navigation_item = self.navigation.item(1)
         self.navigation.setCurrentRow(0)
         sidebar_layout.addWidget(self.navigation)
         sidebar_layout.addStretch()
@@ -158,7 +157,7 @@ class MainWindow(QMainWindow):
         content_layout.setSpacing(18)
 
         header = QHBoxLayout()
-        self.page_title = QLabel("Dashboard")
+        self.page_title = QLabel("Scanner")
         self.page_title.setObjectName("pageTitle")
         self.system_status = QLabel("LOCAL DATABASE CONNECTED")
         self.system_status.setObjectName("systemStatus")
@@ -167,8 +166,23 @@ class MainWindow(QMainWindow):
         header.addWidget(self.system_status)
         content_layout.addLayout(header)
 
+        self.tool_navigation = QHBoxLayout()
+        self.tool_navigation.setSpacing(5)
+        self.tool_buttons = {}
+        for tool_name in ("SQLi", "XSS", "CSRF", "CORS", "Directory Traversal", "XXE", "SSTI", "Command Injection", "SSRF", "IDOR"):
+            button = QPushButton(tool_name)
+            button.setObjectName("toolTab")
+            button.setCheckable(True)
+            button.clicked.connect(lambda checked=False, name=tool_name: self._select_vulnerability_tool(name))
+            self.tool_buttons[tool_name] = button
+            self.tool_navigation.addWidget(button)
+        self.tool_navigation.addStretch()
+        content_layout.addLayout(self.tool_navigation)
+        self.tool_status = QLabel("Select a vulnerability module.")
+        self.tool_status.setObjectName("muted")
+        content_layout.addWidget(self.tool_status)
+
         self.pages = QStackedWidget()
-        self.pages.addWidget(self._build_dashboard_page())
         self.pages.addWidget(self._build_scanner_page())
         self.pages.addWidget(self._build_findings_page())
         content_layout.addWidget(self.pages)
@@ -178,68 +192,14 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         self.navigation.currentRowChanged.connect(self._change_page)
 
-    def _build_dashboard_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 8, 0, 0)
-
-        intro = QLabel("Assessment overview")
-        intro.setObjectName("sectionTitle")
-        description = QLabel(
-            "Manage authorized targets, review findings, and route findings to specialized assessment workspaces."
-        )
-        description.setWordWrap(True)
-        description.setObjectName("muted")
-        layout.addWidget(intro)
-        layout.addWidget(description)
-
-        metrics = QHBoxLayout()
-        self.metric_projects = self._metric_card("PROJECTS", "0")
-        self.metric_targets = self._metric_card("TARGETS", "0")
-        self.metric_findings = self._metric_card("FINDINGS", "0")
-        metrics.addWidget(self.metric_projects)
-        metrics.addWidget(self.metric_targets)
-        metrics.addWidget(self.metric_findings)
-        layout.addLayout(metrics)
-
-        info = QFrame()
-        info.setObjectName("contentCard")
-        info_layout = QVBoxLayout(info)
-        info_title = QLabel("Assessment workflow")
-        info_title.setObjectName("cardTitle")
-        info_copy = QLabel(
-            "Scanner discovers potential issues. Findings stores and tracks them. "
-            "Right-click a finding to copy its URL, mark it as a false positive, "
-            "or send it to a specialized SQL Injection or XSS workspace."
-        )
-        info_copy.setWordWrap(True)
-        info_copy.setObjectName("muted")
-        info_layout.addWidget(info_title)
-        info_layout.addWidget(info_copy)
-        layout.addWidget(info)
-
-        dashboard_actions = QHBoxLayout()
-        dashboard_actions.addStretch()
-        self.clear_dashboard_button = QPushButton("Clear")
-        self.clear_dashboard_button.setObjectName("dangerButton")
-        self.clear_dashboard_button.clicked.connect(self._clear_dashboard_data)
-        dashboard_actions.addWidget(self.clear_dashboard_button)
-        layout.addLayout(dashboard_actions)
-        layout.addStretch()
-        return page
-
-    def _metric_card(self, caption: str, value: str) -> QFrame:
-        card = QFrame()
-        card.setObjectName("metricCard")
-        card_layout = QVBoxLayout(card)
-        label = QLabel(caption)
-        label.setObjectName("metricLabel")
-        value_label = QLabel(value)
-        value_label.setObjectName("metricValue")
-        card_layout.addWidget(label)
-        card_layout.addWidget(value_label)
-        card.value_label = value_label  # type: ignore[attr-defined]
-        return card
+    def _select_vulnerability_tool(self, tool_name: str) -> None:
+        for name, button in self.tool_buttons.items():
+            button.setChecked(name == tool_name)
+        self.active_tool = tool_name
+        if tool_name == "SQLi":
+            self.tool_status.setText("SQLi selected. Assess candidates from Findings without restarting the crawler.")
+        else:
+            self.tool_status.setText(f"{tool_name} selected. Dedicated assessment engine is pending.")
 
     def _build_scanner_page(self) -> QWidget:
         page = QWidget()
@@ -419,6 +379,8 @@ class MainWindow(QMainWindow):
             #statusPanel { background: #171f2b; border: 1px solid #2a3748; border-radius: 6px; padding: 8px 10px; }
             #scanFooter { background: #141d28; border: 1px solid #2a3748; border-radius: 7px; }
             #scanActivity { background: #111923; border: 1px solid #2a3748; border-radius: 6px; padding: 5px; }
+            QPushButton#toolTab { background: #182331; border: 1px solid #344255; border-radius: 5px; padding: 6px 8px; }
+            QPushButton#toolTab:checked { background: #24527a; border-color: #4b9bd5; }
             QProgressBar { background: #0e141d; border: 1px solid #344255; border-radius: 5px; min-height: 18px; text-align: center; }
             QProgressBar::chunk { background: #2879b8; border-radius: 4px; }
             """
@@ -427,10 +389,8 @@ class MainWindow(QMainWindow):
     def _change_page(self, index: int) -> None:
         if 0 <= index < self.pages.count():
             self.pages.setCurrentIndex(index)
-            self.page_title.setText(["Dashboard", "Scanner", "Findings"][index])
-            if index == 0:
-                self._refresh_dashboard()
-            elif index == 2:
+            self.page_title.setText(["Scanner", "Findings"][index])
+            if index == 1:
                 self._refresh_findings()
 
     def _clear_findings(self) -> None:
@@ -502,15 +462,6 @@ class MainWindow(QMainWindow):
         self.scan_status.setText("All stored assessment data has been cleared.")
         self._refresh_findings()
         self._refresh_dashboard()
-
-    def _refresh_dashboard(self) -> None:
-        with self.database.sessions() as session:
-            projects = session.scalar(select(func.count()).select_from(Project)) or 0
-            targets = session.scalar(select(func.count()).select_from(Target)) or 0
-            findings = session.scalar(select(func.count()).select_from(SecurityFinding)) or 0
-        self.metric_projects.value_label.setText(str(projects))
-        self.metric_targets.value_label.setText(str(targets))
-        self.metric_findings.value_label.setText(str(findings))
 
     @staticmethod
     def _finding_url(target_url: str, endpoint: str, parameter: str) -> str:
@@ -779,12 +730,12 @@ class MainWindow(QMainWindow):
                     except ValueError:
                         continue
                     value = next((value for name, value in pairs if name == parameter), None)
-                    if value is not None and value.isascii() and value.isdigit() and len(value) <= 12:
+                    if value is not None and value.isascii() and 0 < len(value) <= 128 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value):
                         observed_url = url
                         break
                 if observed_url is None:
                     raise ValueError(
-                        "No previously observed numeric GET value is available. "
+                        "No previously observed supported GET value is available. "
                         "Run the Scanner on a URL containing this parameter first."
                     )
                 target_url = target_record.base_url
@@ -810,12 +761,12 @@ class MainWindow(QMainWindow):
             self._scan_target_id = self._scan_project_id = self._scan_authorization_id = None
             return
 
-        from swarm.gui.scanner_worker import scanner_process_entry
+        from swarm.gui.scanner_worker import sqli_assessment_process_entry
         context = multiprocessing.get_context("spawn")
         self._scan_queue = context.Queue(maxsize=16)
         credential_receiver, credential_sender = context.Pipe(duplex=False)
         self._scan_process = context.Process(
-            target=scanner_process_entry,
+            target=sqli_assessment_process_entry,
             args=(
                 self._scan_queue,
                 self.settings.model_dump(mode="python"),
@@ -823,6 +774,7 @@ class MainWindow(QMainWindow):
                 1,
                 credential_receiver,
                 observed_url,
+                parameter,
             ),
             name="swarm-sqli-assessment",
             daemon=True,
