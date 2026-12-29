@@ -276,7 +276,7 @@ def test_clear_findings_no_keeps_existing_records(window, monkeypatch):
         assert session.query(SecurityFinding).count() == 1
 
 
-def test_clear_dashboard_deletes_all_assessment_data_and_keeps_schema(window, monkeypatch):
+def test_clear_findings_preserves_assessment_data_and_schema(window, monkeypatch):
     finding_id = _insert_finding(window)
     with window.database.sessions.begin() as session:
         finding = session.get(SecurityFinding, finding_id)
@@ -312,17 +312,21 @@ def test_clear_dashboard_deletes_all_assessment_data_and_keeps_schema(window, mo
         lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
     )
 
-    window._clear_dashboard_data()
+    window._clear_findings()
 
     with window.database.sessions() as session:
-        for table in Base.metadata.sorted_tables:
-            assert session.execute(select(func.count()).select_from(table)).scalar_one() == 0
+        assert session.query(SecurityFinding).count() == 0
+        assert session.query(HttpObservation).count() == 1
+        assert session.query(DiscoveredEndpoint).count() == 1
+        assert session.query(DiscoveryEndpointSource).count() == 1
+        assert session.query(Project).count() == 1
+        assert session.query(Target).count() == 1
+        assert session.query(AuthorizationGrant).count() == 1
     with window.database.engine.connect() as connection:
         revision_after = connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
         ).scalar_one()
     assert revision_after == revision_before
-
 
 def test_cancel_scan_no_keeps_worker_running(window, monkeypatch):
     class RunningProcess:
