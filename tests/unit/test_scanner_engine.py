@@ -46,10 +46,13 @@ def test_scanner_crawls_same_scope_routes_and_query_endpoints(monkeypatch):
         "http://127.0.0.1/app/search?q=secret",
     ]
     assert calls[:3] == crawl_requests
-    # The discovered string-valued query parameter is now actively assessed
-    # with two true/false repetitions after the crawl request.
-    assert len(calls) == 7
-    assert sum("AND+" in url for url in calls[3:]) == 4
+    # Active probes belong to Worker 2, not the crawler's request loop.
+    # This unit test invokes Worker 1 directly, so it must only crawl.
+    assert len(calls) == 3
+    assert not any("AND+" in url for url in calls)
+    assert ("http://127.0.0.1/app/search", "q") in {
+        (item.endpoint, item.parameter) for item in result.get_parameters
+    }
     assert result.skipped_out_of_scope >= 2
     assert "http://127.0.0.1/app/search?q=secret" in result.discovered_urls
 
@@ -553,7 +556,16 @@ def test_independent_worker_two_confirms_repeatable_boolean_get_sqli(monkeypatch
     assert evidence["detection"] == "active_boolean_differential"
     assert evidence["repeatable"] is True
     assert len([url for url in calls if "AND+1%3D" in url]) == 4
-    assert "7" not in finding["evidence_json"]
+    # The evidence stores response digests and status metadata, not the
+    # response body, original query value, or generated injection payloads.
+    assert "record 7" not in finding["evidence_json"]
+    assert evidence["payload_values_stored"] is False
+    assert set(evidence).isdisjoint({"payload", "payloads", "original_value", "response_body"})
+    assert all(
+        isinstance(value, str) and len(value) == 64
+        for key in ("baseline_normalized_sha256",)
+        for value in (evidence[key],)
+    )
 
 
 def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypatch):
