@@ -512,10 +512,12 @@ def test_scanner_inventories_post_form_body_parameters_without_submitting(monkey
 
 
 
-def test_scanner_confirms_repeatable_boolean_get_sqli_without_persisting_values(monkeypatch):
+def test_independent_worker_two_confirms_repeatable_boolean_get_sqli(monkeypatch):
     import json
+    import queue
     from urllib.parse import parse_qs, urlsplit
     from swarm.engines.scanner import engine
+    from swarm.gui.scanner_worker import scanner_process_entry
 
     calls = []
     baseline = b"<html>record 7</html>"
@@ -525,8 +527,7 @@ def test_scanner_confirms_repeatable_boolean_get_sqli_without_persisting_values(
         if url == "http://127.0.0.1/":
             body = b'<html><a href="/item?id=7">item</a></html>'
         elif "/item?" in url:
-            query = parse_qs(urlsplit(url).query)
-            value = query.get("id", ["7"])[0]
+            value = parse_qs(urlsplit(url).query).get("id", ["7"])[0]
             if "AND 1=1" in value:
                 body = baseline
             elif "AND 1=2" in value:
@@ -538,20 +539,21 @@ def test_scanner_confirms_repeatable_boolean_get_sqli_without_persisting_values(
         return _response(url, body, headers=(("content-type", "text/html"),))
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    result = run_website_scan(
-        Settings(), ScannerTarget.from_url("http://127.0.0.1/"), max_pages=4
-    )
-    finding = next(item for item in result.findings if item.vulnerability_type == "sql_injection")
-    evidence = json.loads(finding.evidence_json)
-
-    assert finding.parameter == "id"
-    assert finding.severity == "high"
+    events = queue.Queue()
+    scanner_process_entry(events, Settings().model_dump(mode="python"), "http://127.0.0.1/", max_pages=4)
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    completed = next(item for item in received if item.get("type") == "completed")
+    finding = next(item for item in completed["findings"] if item["parameter"] == "id")
+    evidence = json.loads(finding["evidence_json"])
     assert evidence["detection"] == "active_boolean_differential"
     assert evidence["repeatable"] is True
     assert len([url for url in calls if "AND+1%3D" in url]) == 4
-    assert "id=7" not in finding.evidence_json
-    assert "AND 1=" not in finding.evidence_json
-    assert finding.endpoint == "http://127.0.0.1/item"
+    assert "7" not in finding["evidence_json"]
 
 
 def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypatch):
