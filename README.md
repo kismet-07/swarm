@@ -139,13 +139,17 @@ The checklist below is the implementation plan. Items remain unchecked until cod
 
 This is the foundation for POST/JSON/header/cookie testing and second-order SQLi.
 
-- [ ] Add a dedicated Request Editor / Repeater workspace launched from a selected endpoint or finding.
-- [ ] Editable HTTP method, URL, headers, and body.
-- [ ] Manual send, resend, and request history.
-- [ ] Display response status, headers, and bounded response body.
+- [x] Request Editor controls are integrated into the SQLi Workbench and load selected finding context.
+- [x] Editable method, URL, headers, and body fields.
+- [x] Manual send/replay in a background Qt thread; no GUI-thread network I/O.
+- [x] Response status, bounded headers, and bounded text body preview.
+- [x] In-memory recent request history (metadata only; no body/cookie persistence).
+- [x] Session-cookie context is handed to the request thread and cleared from the GUI after handoff.
+- [~] Manual replay currently supports GET, POST, HEAD, and OPTIONS; GET/HEAD bodies are rejected.
+- [~] Header validation blocks Host/framing/connection/Cookie overrides; cookies use the dedicated field.
 - [ ] Copy request and response in a reproducible format.
-- [ ] Preserve content type and body encoding when editing/replaying requests.
-- [ ] Support session-cookie context without writing secrets to ordinary logs or findings.
+- [ ] Preserve arbitrary content encodings and binary bodies.
+- [ ] Multi-step session workflow and dynamic CSRF token refresh.
 - [ ] Support CSRF token extraction/refresh workflows where the application flow makes this possible.
 - [ ] Handle expired sessions and token rotation with clear, actionable errors.
 - [ ] Correlate requests within a multi-step workflow and retain only the minimum sensitive state in memory.
@@ -153,7 +157,7 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 - [ ] Revalidate authorization and scope before every request and every redirect decision.
 - [ ] Add tests for duplicate parameters, multiple forms, redirects, cookies, CSRF rotation, and malformed requests.
 
-**Acceptance criteria:** a user can inspect, edit, send, and replay a request without the GUI freezing; request history is useful for reproduction but does not expose secrets in persisted records.
+**Current acceptance boundary:** manual replay is available for one in-scope request at a time, with no automatic redirects, no database persistence of the response, bounded request/response sizes, and metadata-only in-memory history. Multi-step workflows, CSRF automation, copy-as-cURL, binary/multipart support, and complete request-history replay remain open.
 
 ### Milestone C — Active injection-location coverage
 

@@ -39,7 +39,7 @@ from swarm import __version__
 from swarm.config import Settings
 from swarm.security.scope import ScopeViolation
 from swarm.security.scanner_scope import ScannerTarget
-from swarm.engines.scanner.engine import validate_cookie_header
+from swarm.engines.scanner.engine import validate_cookie_header, validate_replay_headers
 from swarm.storage.database import Database
 from swarm.storage.models import (
     Base, AuthorizationGrant, DiscoveryEndpointSource, DiscoveredEndpoint,
@@ -109,6 +109,8 @@ class MainWindow(QMainWindow):
         self._scan_target_id = None
         self._scan_authorization_id = None
         self._sqli_assessment_parameter = None
+        self._request_replay_thread = None
+        self._request_history: list[str] = []
         self._findings_page = 0
         self._findings_total = 0
         self._scan_timer = QTimer(self)
@@ -346,6 +348,27 @@ class MainWindow(QMainWindow):
         request_layout.addWidget(self.sqli_cookie)
         layout.addWidget(request_card)
 
+        replay_actions = QHBoxLayout()
+        self.sqli_send_button = QPushButton("Send Request")
+        self.sqli_send_button.setObjectName("primaryButton")
+        self.sqli_send_button.clicked.connect(self._send_sqli_request)
+        replay_actions.addWidget(self.sqli_send_button)
+        replay_actions.addWidget(QLabel("Manual replay · no redirects · response not saved"))
+        replay_actions.addStretch()
+        layout.addLayout(replay_actions)
+
+        self.sqli_response = QTextEdit()
+        self.sqli_response.setReadOnly(True)
+        self.sqli_response.setPlaceholderText("Response preview appears here after a manual request.")
+        self.sqli_response.setMinimumHeight(130)
+        layout.addWidget(QLabel("Response preview"))
+        layout.addWidget(self.sqli_response)
+
+        self.sqli_history = QListWidget()
+        self.sqli_history.setMaximumHeight(80)
+        layout.addWidget(QLabel("Recent request history (metadata only)"))
+        layout.addWidget(self.sqli_history)
+
         actions = QHBoxLayout()
         self.sqli_assess_button = QPushButton("Start SQLi Assessment")
         self.sqli_assess_button.setObjectName("primaryButton")
@@ -434,6 +457,9 @@ class MainWindow(QMainWindow):
         self.sqli_headers.clear()
         self.sqli_body.clear()
         self.sqli_cookie.clear()
+        self.sqli_response.clear()
+        self.sqli_history.clear()
+        self._request_history.clear()
         self.sqli_activity.clear()
         self.sqli_result.setText(
             f"{method} request loaded. Review the endpoint and parameter. "
@@ -460,6 +486,79 @@ class MainWindow(QMainWindow):
         self.sqli_result.setText("Request cleared.")
         self.sqli_assess_button.setText("Start SQLi Assessment")
         self.sqli_assess_button.setEnabled(True)
+
+    def _send_sqli_request(self) -> None:
+        """Replay the edited request off the GUI thread, without persisting its contents."""
+        if self._request_replay_thread is not None and self._request_replay_thread.isRunning():
+            self.sqli_result.setText("A request is already in progress.")
+            return
+        if not self._sqli_context or not self._sqli_context.get("target_id"):
+            self.sqli_result.setText("Load a discovered endpoint from Findings before sending.")
+            return
+        try:
+            method = self.sqli_method.currentText().upper()
+            url = self.sqli_url.text().strip()
+            headers = validate_replay_headers(self.sqli_headers.toPlainText())
+            cookie = validate_cookie_header(self.sqli_cookie.text().strip())
+            body = self.sqli_body.toPlainText()
+            with self.database.sessions() as session:
+                target_record = session.get(Target, self._sqli_context["target_id"])
+                authorization = session.scalar(
+                    select(AuthorizationGrant).where(
+                        AuthorizationGrant.target_id == self._sqli_context["target_id"],
+                        AuthorizationGrant.confirmed.is_(True),
+                    ).order_by(AuthorizationGrant.created_at.desc())
+                )
+                if target_record is None or authorization is None:
+                    raise ValueError("A confirmed target authorization record is required.")
+                target = ScannerTarget.from_url(target_record.base_url)
+            from swarm.engines.scanner.engine import _request_url
+            _request_url(target, url)
+            if len(body.encode("utf-8")) > min(self.settings.max_response_bytes, 1048576):
+                raise ValueError("Request body exceeds the 1 MiB limit.")
+            if method in {"GET", "HEAD"} and body:
+                raise ValueError(f"{method} requests cannot contain a request body.")
+            if method not in {"GET", "POST", "HEAD", "OPTIONS"}:
+                raise ValueError("Request Editor currently supports GET, POST, HEAD, and OPTIONS.")
+        except (ValueError, ScopeViolation) as exc:
+            self.sqli_result.setText(f"Request not sent: {exc}")
+            return
+
+        from swarm.gui.request_replay import RequestReplayThread
+        self.sqli_send_button.setEnabled(False)
+        self.sqli_response.setPlainText("Request running...")
+        self.sqli_result.setText(f"Sending {method} request to the selected in-scope endpoint...")
+        thread = RequestReplayThread(target, url, self.settings, method, headers, body, cookie)
+        self._request_replay_thread = thread
+        thread.completed.connect(self._request_replay_completed)
+        thread.failed.connect(self._request_replay_failed)
+        thread.finished.connect(self._request_replay_finished)
+        thread.start()
+        self.sqli_cookie.clear()
+
+    def _request_replay_completed(self, result: dict) -> None:
+        status = result["status"]
+        header_text = "\n".join(f"{name}: {value}" for name, value in result["headers"])
+        suffix = "\n\n[Response body truncated at configured size limit.]" if result["truncated"] else ""
+        self.sqli_response.setPlainText(
+            f"HTTP {status} · {result['duration_ms']} ms\n{header_text}\n\n{result['body']}{suffix}"
+        )
+        label = f"{self.sqli_method.currentText()} · HTTP {status} · {result['url']}"
+        self._request_history = (self._request_history + [label])[-20:]
+        self.sqli_history.clear()
+        self.sqli_history.addItems(self._request_history)
+        self.sqli_result.setText(f"Manual request completed · HTTP {status}. Response remains in memory only.")
+        self.sqli_activity.addItem(f"MANUAL REQUEST · HTTP {status} · {result['duration_ms']} ms")
+        self.sqli_activity.scrollToBottom()
+
+    def _request_replay_failed(self, error_type: str) -> None:
+        safe_type = error_type if re.fullmatch(r"[A-Za-z0-9_]{1,80}", error_type) else "RequestError"
+        self.sqli_response.setPlainText(f"Request failed ({safe_type}). No response was saved.")
+        self.sqli_result.setText(f"Manual request failed ({safe_type}).")
+
+    def _request_replay_finished(self) -> None:
+        self.sqli_send_button.setEnabled(True)
+        self._request_replay_thread = None
 
     def _run_sqli_from_workspace(self) -> None:
         if not self._sqli_context:

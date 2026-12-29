@@ -816,3 +816,125 @@ def run_website_scan(
 def fetch_scanner_observation(target: ScannerTarget, url: str, settings: Settings, cookie_header: str = "") -> ScannerObservation:
     """Public scoped transport entry point for specialized assessment engines."""
     return _fetch(target, url, settings, cookie_header)
+
+
+_REQUEST_HEADER_NAME = re.compile(r"^[!#$%&'*+.^_|~0-9A-Za-z-]{1,128}$")
+_FORBIDDEN_REQUEST_HEADERS = {
+    "host", "content-length", "transfer-encoding", "connection",
+    "proxy-connection", "keep-alive", "upgrade", "cookie",
+}
+
+
+def validate_replay_headers(raw_headers: str) -> tuple[tuple[str, str], ...]:
+    """Parse user headers without permitting request framing or host overrides."""
+    if not isinstance(raw_headers, str) or len(raw_headers) > 16384:
+        raise ValueError("Request headers exceed the 16 KiB limit.")
+    parsed: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for line in raw_headers.splitlines():
+        if not line.strip():
+            continue
+        if ":" not in line:
+            raise ValueError("Each request header must use Name: value format.")
+        name, value = line.split(":", 1)
+        name, value = name.strip(), value.strip()
+        lowered = name.lower()
+        if (not _REQUEST_HEADER_NAME.fullmatch(name)
+                or lowered in _FORBIDDEN_REQUEST_HEADERS
+                or lowered.startswith("proxy-") or lowered in seen
+                or not value.isascii()
+                or any((ord(char) < 0x20 and char != "\t") or ord(char) == 0x7f for char in value)
+                or len(value) > 4096):
+            raise ValueError("A request header is invalid, duplicated, or restricted.")
+        seen.add(lowered)
+        parsed.append((name, value))
+        if len(parsed) > 64:
+            raise ValueError("A maximum of 64 request headers is allowed.")
+    return tuple(parsed)
+
+
+def send_scanner_request(
+    target: ScannerTarget, url: str, settings: Settings, method: str = "GET",
+    headers: tuple[tuple[str, str], ...] = (), body: str = "", cookie_header: str = "",
+) -> ScannerObservation:
+    """Send one manually requested, bounded, in-scope HTTP request; never follow redirects."""
+    method = method.upper() if isinstance(method, str) else ""
+    if method not in {"GET", "POST", "HEAD", "OPTIONS"}:
+        raise ValueError("Request Editor currently supports GET, POST, HEAD, and OPTIONS.")
+    if not isinstance(body, str) or len(body.encode("utf-8")) > min(settings.max_response_bytes, 1048576):
+        raise ValueError("Request body exceeds the 1 MiB/request limit.")
+    if method in {"GET", "HEAD"} and body:
+        raise ValueError(f"{method} requests cannot contain a request body in this version.")
+    if len(headers) > 64:
+        raise ValueError("A maximum of 64 request headers is allowed.")
+    checked_cookie = validate_cookie_header(cookie_header)
+    request_target, _path = _request_url(target, url)
+    pinned_ip = _resolve_pinned_ip(target)
+    started = time.monotonic()
+    raw_socket = None
+    tls_socket = None
+    response = None
+    try:
+        raw_socket = socket.create_connection((pinned_ip, target.port), timeout=settings.http_timeout_seconds)
+        if target.scheme == "https":
+            tls_socket = ssl.create_default_context().wrap_socket(raw_socket, server_hostname=target.host)
+            connection_socket = tls_socket
+        else:
+            connection_socket = raw_socket
+        host_header = f"[{target.host}]" if ":" in target.host else target.host
+        default_port = 443 if target.scheme == "https" else 80
+        if target.port != default_port:
+            host_header += f":{target.port}"
+        request_headers = [
+            ("Host", host_header), ("User-Agent", "SWARM-RequestEditor/0.1"),
+            ("Accept", "*/*"), ("Accept-Encoding", "identity"), ("Connection", "close"),
+        ]
+        for pair in headers:
+            if (not isinstance(pair, tuple) or len(pair) != 2
+                    or not isinstance(pair[0], str) or not isinstance(pair[1], str)):
+                raise ValueError("Invalid request header collection.")
+            name, value = pair
+            if (not _REQUEST_HEADER_NAME.fullmatch(name)
+                    or name.lower() in _FORBIDDEN_REQUEST_HEADERS
+                    or name.lower().startswith("proxy-")
+                    or not value.isascii()
+                    or any((ord(char) < 0x20 and char != "\t") or ord(char) == 0x7f for char in value)):
+                raise ValueError("Invalid or restricted request header.")
+            request_headers.append((name, value))
+        if checked_cookie:
+            request_headers.append(("Cookie", checked_cookie))
+        if body and not any(name.lower() == "content-type" for name, _ in request_headers):
+            request_headers.append(("Content-Type", "application/x-www-form-urlencoded"))
+        body_bytes = body.encode("utf-8")
+        if body_bytes:
+            request_headers.append(("Content-Length", str(len(body_bytes))))
+        wire = f"{method} {request_target} HTTP/1.1\r\n"
+        wire += "".join(f"{name}: {value}\r\n" for name, value in request_headers) + "\r\n"
+        connection_socket.sendall(wire.encode("ascii") + body_bytes)
+        response = http.client.HTTPResponse(connection_socket)
+        response.begin()
+        response_body = response.read(settings.max_response_bytes + 1)
+        truncated = len(response_body) > settings.max_response_bytes
+        if truncated:
+            response_body = response_body[:settings.max_response_bytes]
+        response_headers = tuple(
+            (name.lower(), value[:2048]) for name, value in response.getheaders()[:100]
+        )
+        if truncated:
+            response_headers += (("x-swarm-body-truncated", "true"),)
+        elapsed = round((time.monotonic() - started) * 1000)
+        return ScannerObservation(
+            url=url, status_code=response.status, duration_ms=elapsed,
+            response_bytes=len(response_body), body_sha256=hashlib.sha256(response_body).hexdigest(),
+            content_type=response.getheader("Content-Type", "")[:256],
+            headers=response_headers, body=response_body,
+        )
+    except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+        raise RuntimeError(f"Request Editor transport failed: {type(exc).__name__}.") from exc
+    finally:
+        if response is not None:
+            response.close()
+        if tls_socket is not None:
+            tls_socket.close()
+        elif raw_socket is not None:
+            raw_socket.close()
