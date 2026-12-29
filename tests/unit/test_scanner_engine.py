@@ -597,7 +597,7 @@ def test_worker_two_starts_only_after_worker_one_finishes_and_detects_boolean_ge
     evidence = json.loads(finding["evidence_json"])
     assert evidence["detection"] == "active_boolean_differential"
     assert evidence["repeatable"] is True
-    assert len([url for url in calls if "AND+1%3D" in url]) == 4
+    assert len([url for url in calls if "OR+1%3D" in url]) == 4
     # The evidence stores response digests and status metadata, not the
     # response body, original query value, or generated injection payloads.
     assert "record 7" not in finding["evidence_json"]

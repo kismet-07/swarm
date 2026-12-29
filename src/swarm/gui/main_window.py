@@ -1552,13 +1552,18 @@ class MainWindow(QMainWindow):
                     hashes.extend(true_hashes)
                 if isinstance(false_hashes, list):
                     hashes.extend(false_hashes)
-                statuses = evidence.get("true_statuses", []) + evidence.get("false_statuses", [])
+                true_statuses = evidence.get("true_statuses")
+                false_statuses = evidence.get("false_statuses")
+                statuses = true_statuses + false_statuses if isinstance(true_statuses, list) and isinstance(false_statuses, list) else []
                 if (not isinstance(true_hashes, list) or len(true_hashes) != 2
                         or not isinstance(false_hashes, list) or len(false_hashes) != 2
+                        or not isinstance(true_statuses, list) or len(true_statuses) != 2
+                        or not isinstance(false_statuses, list) or len(false_statuses) != 2
                         or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value) for value in hashes)
-                        or hashes[1] != hashes[2]
-                        or hashes[3] != hashes[4] or hashes[1] == hashes[3]
-                        or len(statuses) != 4
+                        or hashes[1] != hashes[2] or hashes[3] != hashes[4]
+                        or true_statuses[0] != true_statuses[1]
+                        or false_statuses[0] != false_statuses[1]
+                        or (hashes[1] == hashes[3] and true_statuses[0] == false_statuses[0])
                         or any(isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 599 for value in statuses)):
                     return False
             elif detection_type == "active_error_signal":
@@ -1768,8 +1773,8 @@ class MainWindow(QMainWindow):
                             or any(isinstance(code, bool) or not isinstance(code, int)
                                    or not 100 <= code <= 599
                                    for code in evidence["true_statuses"] + evidence["false_statuses"])
-                            or any(code != evidence["baseline_status"]
-                                   for code in evidence["true_statuses"] + evidence["false_statuses"])
+                            or evidence["true_statuses"][0] != evidence["true_statuses"][1]
+                            or evidence["false_statuses"][0] != evidence["false_statuses"][1]
                             or not isinstance(evidence.get("baseline_normalized_sha256"), str)
                             or not re.fullmatch(digest, evidence["baseline_normalized_sha256"])
                             or not isinstance(evidence.get("true_normalized_sha256"), list)
@@ -1780,7 +1785,8 @@ class MainWindow(QMainWindow):
                                    for value in evidence["true_normalized_sha256"] + evidence["false_normalized_sha256"])
                             or evidence["true_normalized_sha256"][0] != evidence["true_normalized_sha256"][1]
                             or evidence["false_normalized_sha256"][0] != evidence["false_normalized_sha256"][1]
-                            or evidence["true_normalized_sha256"][0] == evidence["false_normalized_sha256"][0]
+                            or (evidence["true_normalized_sha256"][0] == evidence["false_normalized_sha256"][0]
+                                and evidence["true_statuses"][0] == evidence["false_statuses"][0])
                         ):
                             raise ValueError("Invalid active SQL injection evidence.")
                         status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
