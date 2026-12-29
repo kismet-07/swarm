@@ -330,7 +330,7 @@ Implemented in this milestone:
 - DBMS-specific error recognition correlated against baseline responses; errors remain candidates unless independently confirmed.
 - Time-based blind probes for MySQL, PostgreSQL, SQL Server, and Oracle. Two control timings and two delay timings are compared; a 1.5-second minimum differential is required.
 - UNION column-count probing is bounded to five columns and uses a unique SWARM canary. It does not select application tables or records.
-- DBMS fingerprinting from recognized response signatures and metadata-only version-banner checks for supported DBMS profiles.
+- DBMS fingerprinting from recognized response signatures, plus metadata-only version-banner and current-database-name checks for supported DBMS profiles.
 - Technique progress and payload evidence are routed to the SQLi activity view. Raw payloads are not persisted in findings.
 - Findings evidence is validated by the GUI before persistence. Cookies and original parameter values are not included in evidence.
 

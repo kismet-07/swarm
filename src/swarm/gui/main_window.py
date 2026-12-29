@@ -1467,7 +1467,7 @@ class MainWindow(QMainWindow):
                         technique = evidence.get("technique")
                         context = evidence.get("context")
                         valid_context = (
-                            (technique == "numeric_boolean_pair" and context == "numeric")
+                            (technique == "numeric_boolean_pair" and context in (None, "numeric"))
                             or (
                                 technique in {"single_quoted_string_boolean_pair", "double_quoted_string_boolean_pair", "unquoted_token_boolean_pair", "other_boolean_pair"}
                                 and context in {"single_quoted_string", "double_quoted_string", "unquoted_token", "other"}

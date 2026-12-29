@@ -252,7 +252,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
                  "dbms":vendor,"version_banner":banner,"payload_values_stored":False}))
         if vendor in _DBMS_DATABASE:
             database_observation = send(union_prefix + _DBMS_DATABASE[vendor] + ("," + ",".join(["NULL"] * (union_column_count - 1)) if union_column_count else "") + "-- ", "enumeration", 2)
-            db_match = re.search(r"SWARM_DATABASE:([^<\\r\\n]{1,128})",
+            db_match = re.search(r"SWARM_DATABASE:([^<\r\n]{1,128})",
                                  database_observation.body.decode("utf-8", errors="replace"), re.I)
             if db_match:
                 database_name = " ".join(db_match.group(1).split())[:128]
