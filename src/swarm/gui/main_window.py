@@ -53,9 +53,8 @@ class AssessmentWorkspaceDialog(QDialog):
         heading = QLabel(f"{engine_name} Assessment")
         heading.setObjectName("sectionTitle")
         description = QLabel(
-            "The selected finding is context only. It is not automatically tested. "
-            "Use the dedicated Local DVWA SQL Injection Lab button for the currently "
-            "implemented fixed-scope SQLi verification workflow."
+            "The selected finding is context only. It is not automatically retested. "
+            "The specialized SQL Injection and XSS engines are separate assessment modules."
         )
         description.setWordWrap(True)
         description.setObjectName("muted")
@@ -273,15 +272,8 @@ class MainWindow(QMainWindow):
         self.cookie_input = QLineEdit()
         self.cookie_input.setObjectName("cookieInput")
         self.cookie_input.setPlaceholderText("Optional: sessionid=...; other_cookie=...")
-        self.cookie_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.cookie_visibility_button = QPushButton("Show")
-        self.cookie_visibility_button.setCheckable(True)
-        self.cookie_visibility_button.toggled.connect(self._toggle_cookie_visibility)
-        cookie_row = QHBoxLayout()
-        cookie_row.setContentsMargins(0, 0, 0, 0)
-        cookie_row.addWidget(self.cookie_input, 1)
-        cookie_row.addWidget(self.cookie_visibility_button)
-        form.addRow("Session Cookie (optional)", cookie_row)
+        self.cookie_input.setEchoMode(QLineEdit.EchoMode.Normal)
+        form.addRow("Session Cookie (optional)", self.cookie_input)
         cookie_note = QLabel(
             "Used only for this scan. The cookie is sent to the exact authorized origin, "
             "passed to the worker through a one-shot local pipe, and not saved."
@@ -290,9 +282,6 @@ class MainWindow(QMainWindow):
         cookie_note.setObjectName("muted")
         form.addRow("", cookie_note)
 
-        self.sqli_lab_button = QPushButton("SQL INJECTION LAB (LOCAL DVWA)")
-        self.sqli_lab_button.clicked.connect(self._open_sqli_lab)
-        form.addRow("Specialized engine", self.sqli_lab_button)
         layout.addWidget(form_card)
 
         activity_heading = QLabel("Scan activity")
@@ -405,12 +394,6 @@ class MainWindow(QMainWindow):
             QProgressBar::chunk { background: #2879b8; border-radius: 4px; }
             """
         )
-
-    def _toggle_cookie_visibility(self, visible: bool) -> None:
-        self.cookie_input.setEchoMode(
-            QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
-        )
-        self.cookie_visibility_button.setText("Hide" if visible else "Show")
 
     def _change_page(self, index: int) -> None:
         if 0 <= index < self.pages.count():
@@ -632,13 +615,6 @@ class MainWindow(QMainWindow):
             # Detach the scalar fields needed by the read-only dialog before the session closes.
             session.expunge(finding)
         dialog = FindingEvidenceDialog(finding, self)
-        dialog.exec()
-
-    def _open_sqli_lab(self) -> None:
-        """Open the dedicated, fixed-scope local DVWA SQLi assessment workspace."""
-        from swarm.gui.sqli_workspace import SqlInjectionLabDialog
-
-        dialog = SqlInjectionLabDialog(self.database, self.settings, self)
         dialog.exec()
 
     def _open_assessment_workspace(self, engine_name: str, finding: dict[str, str]) -> None:
