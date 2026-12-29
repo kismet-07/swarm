@@ -395,9 +395,42 @@ class MainWindow(QMainWindow):
     def _load_sqli_request(self, finding: dict[str, str]) -> None:
         self._sqli_context = dict(finding)
         method = finding.get("method", "GET").upper()
+        request_url = finding.get("url", "")
+        parameter = finding.get("parameter", "")
+        # Security-header findings often have no SQLi parameter of their own.
+        # Reuse a real, previously discovered parameter on the same endpoint;
+        # never manufacture a parameter name or value.
+        if not parameter and finding.get("target_id") and request_url:
+            try:
+                parts = urlsplit(request_url)
+                endpoint_identity = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+                with self.database.sessions() as session:
+                    discovered = session.execute(
+                        select(
+                            DiscoveredEndpoint.method,
+                            DiscoveredEndpoint.url,
+                            DiscoveredParameter.name,
+                        )
+                        .join(DiscoveredParameter, DiscoveredParameter.endpoint_id == DiscoveredEndpoint.id)
+                        .where(
+                            DiscoveredEndpoint.target_id == finding["target_id"],
+                            DiscoveredEndpoint.url_kind == "absolute",
+                            DiscoveredEndpoint.identity_url == endpoint_identity,
+                            DiscoveredParameter.location == "query",
+                        )
+                        .order_by(DiscoveredParameter.last_seen_at.desc())
+                    ).first()
+                    if discovered is not None:
+                        method, discovered_url, parameter = discovered
+                        request_url = discovered_url
+            except Exception:
+                # Keep the finding context usable; assessment will explain that
+                # no discovered parameter is available.
+                pass
+        self._sqli_context.update({"url": request_url, "parameter": parameter, "method": method})
         self.sqli_method.setCurrentText(method if method in {"GET", "POST"} else "GET")
-        self.sqli_url.setText(finding.get("url", ""))
-        self.sqli_parameter.setText(finding.get("parameter", ""))
+        self.sqli_url.setText(request_url)
+        self.sqli_parameter.setText(parameter)
         self.sqli_headers.clear()
         self.sqli_body.clear()
         self.sqli_cookie.clear()
@@ -580,7 +613,11 @@ class MainWindow(QMainWindow):
             return
         try:
             with self.database.sessions.begin() as session:
+                # Findings includes both security findings and discovered parameter
+                # inventory. Delete endpoint roots so their parameter/source/metadata
+                # children are removed by the configured ORM/database cascades.
                 session.execute(delete(SecurityFinding))
+                session.execute(delete(DiscoveredEndpoint))
         except Exception as exc:
             QMessageBox.critical(
                 self, "Unable to clear findings",
