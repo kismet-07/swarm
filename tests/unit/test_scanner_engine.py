@@ -515,7 +515,7 @@ def test_scanner_inventories_post_form_body_parameters_without_submitting(monkey
 
 
 
-def test_independent_worker_two_confirms_repeatable_boolean_get_sqli(monkeypatch):
+def test_worker_two_starts_only_after_worker_one_finishes_and_detects_boolean_get_sqli(monkeypatch):
     import json
     import queue
     from urllib.parse import parse_qs, urlsplit
@@ -550,6 +550,17 @@ def test_independent_worker_two_confirms_repeatable_boolean_get_sqli(monkeypatch
             received.append(events.get_nowait())
         except queue.Empty:
             break
+    discovery_done = next(i for i, item in enumerate(received)
+                         if item.get("type") == "worker_stage"
+                         and item.get("worker") == "discovery"
+                         and item.get("state") == "completed")
+    detection_started = next(i for i, item in enumerate(received)
+                              if item.get("type") == "worker_stage"
+                              and item.get("worker") == "detection"
+                              and item.get("state") == "running")
+    first_probe = next(i for i, item in enumerate(received)
+                       if item.get("type") == "detection_probe")
+    assert discovery_done < detection_started < first_probe
     completed = next(item for item in received if item.get("type") == "completed")
     finding = next(item for item in completed["findings"] if item["parameter"] == "id")
     evidence = json.loads(finding["evidence_json"])

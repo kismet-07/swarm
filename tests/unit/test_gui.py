@@ -263,7 +263,7 @@ def test_findings_table_displays_complete_url_without_context_menu(window):
     _insert_finding(window)
     window._refresh_findings()
 
-    assert window.findings_table.horizontalHeaderItem(2).text() == "Full URL"
+    assert window.findings_table.horizontalHeaderItem(2).text() == "Endpoint"
     assert window.findings_table.item(0, 2).text() == "https://example.com/search?q="
 
 
@@ -598,12 +598,12 @@ def test_scanner_result_is_validated_and_persisted(window):
         sources = session.query(DiscoveryEndpointSource).filter_by(endpoint_id=endpoint.id).all()
         assert {item.name for item in parameters} == {"q", "page", "sort"}
         assert {item.source for item in sources} == {"link"}
-    assert window.findings_table.rowCount() == 4
+    assert window.findings_table.rowCount() == 1
     candidate_rows = [
         window.findings_table.item(row, 1).text()
         for row in range(window.findings_table.rowCount())
     ]
-    assert candidate_rows.count("Discovered GET parameter") == 3
+    assert "Discovered GET parameter" not in candidate_rows
     assert window.scan_progress.value() == 100
     assert "1 findings recorded" in window.scan_status.text()
 
@@ -771,7 +771,7 @@ def test_sql_signal_rejects_untrusted_evidence_from_worker(window):
     assert "Scan failed" in window.scan_progress.format()
 
 
-def test_post_parameter_candidates_are_persisted_and_rendered_in_findings(window):
+def test_post_parameter_candidates_are_persisted_but_hidden_from_findings(window):
     from swarm.storage.models import DiscoveredEndpoint, DiscoveredParameter, DiscoveryEndpointSource
 
     with window.database.sessions.begin() as session:
@@ -819,12 +819,10 @@ def test_post_parameter_candidates_are_persisted_and_rendered_in_findings(window
         assert {item.location for item in parameters} == {"body"}
         assert {item.source for item in sources} == {"form"}
 
-    assert window.findings_table.rowCount() == 3
-    assert all(window.findings_table.item(row, 1).text() == "Discovered POST parameter"
-               for row in range(3))
+    assert window.findings_table.rowCount() == 0
 
 
-def test_active_boolean_sql_evidence_is_persisted_as_confirmed(window):
+def test_active_boolean_sql_evidence_is_persisted_as_awaiting_verification(window):
     with window.database.sessions.begin() as session:
         project = Project(name="Active SQLi persistence test")
         session.add(project)
@@ -876,7 +874,7 @@ def test_active_boolean_sql_evidence_is_persisted_as_confirmed(window):
 
     with window.database.sessions() as session:
         finding = session.query(SecurityFinding).one()
-        assert finding.status == "confirmed"
+        assert finding.status == "awaiting_verification"
         assert finding.vulnerability_type == "sql_injection"
         assert finding.evidence_json == evidence
 

@@ -10,7 +10,7 @@ This section is the product and engineering baseline for SWARM. Future implement
 
 ### Core operating model
 
-SWARM performs **continuous discovery and vulnerability detection concurrently**. It does not wait for the crawler to finish before beginning initial vulnerability checks.
+SWARM runs its general scan in **two strictly sequential phases**. Worker 1 completes the full bounded crawl and input inventory first. Worker 2 remains idle until Worker 1 has completed, then performs initial vulnerability checks against the collected discovery results.
 
 ```text
                          ┌─────────────────────────┐
@@ -24,13 +24,26 @@ SWARM performs **continuous discovery and vulnerability detection concurrently**
                          │ limits, cancellation    │
                          └──────┬───────────┬──────┘
                                 │           │
-                 ┌──────────────▼───┐   ┌───▼────────────────┐
-                 │ Worker 1         │   │ Worker 2           │
-                 │ Discovery/Crawler│──▶│ Initial Detection  │
-                 │ pages, routes,   │   │ passive + bounded  │
-                 │ forms, APIs,     │   │ active checks      │
-                 │ parameters       │   │ per discovered item│
-                 └──────────────────┘   └─────────┬──────────┘
+                 ┌──────────────────┐
+                 │ Worker 1         │
+                 │ Discovery/Crawler│
+                 │ pages, routes,   │
+                 │ forms, APIs,     │
+                 │ parameters       │
+                 └────────┬─────────┘
+                          │ crawl fully completed
+                 ┌────────▼─────────┐
+                 │ Phase handoff    │
+                 │ freeze discovery │
+                 │ input inventory  │
+                 └────────┬─────────┘
+                          │ start only after Worker 1 exits
+                 ┌────────▼─────────┐
+                 │ Worker 2         │
+                 │ Initial Detection│
+                 │ passive + bounded│
+                 │ active checks    │
+                 └────────┬─────────┘
                                                   │
                                       ┌───────────▼───────────┐
                                       │ Live Candidate Queue  │
@@ -57,14 +70,14 @@ SWARM performs **continuous discovery and vulnerability detection concurrently**
 - Crawl reachable, in-scope pages and endpoints continuously.
 - Discover links, query parameters, forms, POST fields, API routes, JavaScript endpoint candidates, robots.txt and sitemap references.
 - Record request/response metadata and provenance for each discovered item.
-- Publish newly discovered endpoint/input tasks immediately; do not wait for the crawl to finish.
+- Build a bounded, value-redacted input inventory for Worker 2. Do not start vulnerability probes during discovery.
 
 **Worker 2 — Initial vulnerability detection**
-- Consume discovery tasks while Worker 1 continues crawling.
+- Remain idle while Worker 1 is crawling. Start only after Worker 1 has completely returned and the discovery phase is marked complete.
 - Run applicable passive analysis and bounded, low-impact initial checks for supported vulnerability classes.
 - Create a candidate only when there is a meaningful signal; discovery by itself is not a vulnerability.
 - Attach evidence, affected endpoint/input, method/location, confidence and potential severity.
-- Send candidates to the live Findings prioritization view immediately.
+- Send each candidate to the live Findings prioritization view immediately as soon as Worker 2 identifies it.
 - Do not label a candidate as confirmed solely from an initial signal.
 
 **Central scheduler and persistence**
@@ -76,7 +89,7 @@ SWARM performs **continuous discovery and vulnerability detection concurrently**
 
 ### Findings and prioritization
 
-The first/main page is the **live vulnerability prioritization workspace**. It must show Worker 2 candidates as they are discovered, while crawling is still active.
+The first/main page is the **live vulnerability prioritization workspace**. It shows Worker 2 candidates immediately as they are identified during the second phase. It must contain vulnerability candidates/findings only; discovered endpoints and parameter inventory are stored separately and never rendered as Findings rows. Sort by Critical, High, Medium, Low, then Info severity, and apply consistent severity color coding.
 
 Each candidate should expose:
 - Vulnerability type and concise title.
@@ -121,7 +134,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 
 ### Engineering invariants
 
-1. Discovery and initial detection run concurrently.
+1. Worker 1 completes discovery before Worker 2 is allowed to start.
 2. Worker 2 evaluates each eligible discovered endpoint/input, subject to documented limits; skipped items and reasons are visible.
 3. Candidates appear on the main Findings/prioritization page immediately.
 4. Candidate verification is delegated to the corresponding specialized workbench.
@@ -131,16 +144,16 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 8. Secrets, session cookies, raw credentials and sensitive payload values are not written to logs or ordinary finding metadata.
 9. Bounded concurrency, deduplication, timeouts, retry ceilings and graceful cancellation are mandatory.
 10. UI responsiveness and database integrity must be maintained under large scans.
-11. Progress reports distinguish crawling, detection, candidate verification and outstanding work.
+11. The progress bar completes the discovery phase, resets, then reports vulnerability-check progress. Do not report overall completion until Worker 2 has finished.
 12. README feature status must reflect actual implementation and tested behavior, not the target architecture.
 
 ### Implementation roadmap
 
-**Phase A implementation note:** `swarm.core.orchestration.scheduler` remains a standalone scheduler foundation and is not yet the GUI scanner's lifecycle controller. The current scan process now runs Worker 1 discovery and a separate Worker 2 detection thread concurrently. Worker 2 consumes discovered GET query inputs and performs bounded boolean-differential checks (maximum 5 parameters / 40 HTTP probes per scan). POST, JSON, header, and cookie injection checks are not part of this initial detector. The existing central scheduler is not yet wired into this process pipeline. Transport timeouts remain mandatory because Python threads cannot be force-killed.
+**Phase A implementation note:** `swarm.core.orchestration.scheduler` remains a standalone scheduler foundation and is not yet the GUI scanner's lifecycle controller. The current scan process runs Worker 1 to completion, then starts a separate Worker 2 detection thread over the bounded collected input inventory. Worker 2 consumes discovered GET query inputs and performs bounded boolean-differential checks (maximum 5 parameters / 40 HTTP probes per scan). POST, JSON, header, and cookie injection checks are not part of this initial detector. The existing central scheduler is not yet wired into this process pipeline. Transport timeouts remain mandatory because Python threads cannot be force-killed.
 
 - [~] **Phase A — Scheduler foundation (partial):** typed task contracts, bounded per-kind queues, deduplication, per-target concurrency, worker isolation, cooperative cancellation/deadlines, bounded retries, serialized result persistence, progress events, and outstanding-task accounting are implemented as a standalone core scheduler. GUI/scanner integration, hard termination of blocked third-party calls, and full lifecycle integration remain incomplete.
-- [~] **Phase B — Concurrent Worker 1 + Worker 2:** the crawler publishes fetched GET baselines to an independent bounded detection worker; current detection is limited to repeatable boolean SQLi checks on up to five eligible GET parameters. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
-- [~] **Phase C — Live Findings prioritization (partial):** candidate activity is streamed into Scan Activity, but repeatable boolean SQLi results are validated and persisted into Findings as soon as Worker 2 emits them; final-result persistence deduplicates the same evidence. A fully separate discovered-input inventory, candidate triage lifecycle, and confirmed-finding view remain outstanding.
+- [~] **Phase B — Sequential Worker 1 then Worker 2:** Worker 1 completes the crawl and collects GET baselines before Worker 2 starts. Current detection is limited to repeatable boolean SQLi checks on up to five eligible GET parameters. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
+- [~] **Phase C — Live Findings prioritization (partial):** repeatable boolean SQLi candidates are validated and persisted into Findings as soon as Worker 2 emits them; the list contains vulnerability findings only, is severity sorted, and uses Awaiting Verification status for initial Worker 2 results. Final-result persistence deduplicates the same evidence. Discovered endpoint/parameter inventory remains stored separately.
 - [ ] **Phase D — Verification handoff:** top-menu modules load the selected candidate context, run asynchronously, and return confirmed/false-positive/inconclusive outcomes.
 - [ ] **Phase E — SQLi verification expansion:** strengthen the native SQLi engine, DBMS fingerprinting, explicit enumeration and bounded operator-initiated extraction.
 - [ ] **Phase F — Other specialized engines:** implement and test XSS, CSRF, CORS, traversal, XXE, SSTI, command injection, SSRF and IDOR verification.

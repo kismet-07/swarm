@@ -8,6 +8,7 @@ import multiprocessing
 import re
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor
 
 from PySide6.QtWidgets import (
     QApplication,
@@ -35,7 +36,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select
 
 from swarm import __version__
 from swarm.config import Settings
@@ -639,8 +640,7 @@ class MainWindow(QMainWindow):
         title = QLabel("Security findings")
         title.setObjectName("sectionTitle")
         description = QLabel(
-            "Right-click a finding to copy its complete URL, mark it as a false positive, "
-            "or send it to a specialized assessment workspace."
+            "Possible vulnerabilities are prioritized by severity. Right-click a candidate to review evidence or open its assessment workbench."
         )
         description.setWordWrap(True)
         description.setObjectName("muted")
@@ -650,7 +650,7 @@ class MainWindow(QMainWindow):
         self.findings_table = QTableWidget(0, 7)
         self.findings_table.setObjectName("findingsTable")
         self.findings_table.setHorizontalHeaderLabels(
-            ["Severity", "Finding", "Full URL", "Parameter", "Confidence", "Status", "Created"]
+            ["Severity", "Vulnerability", "Endpoint", "Parameter", "Confidence", "Status", "Created"]
         )
         self.findings_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Interactive
@@ -672,8 +672,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.findings_table, 3)
 
         inventory_note = QLabel(
-            "Discovered parameters appear in this same list as review candidates, "
-            "separate from confirmed security findings."
+            "Only possible vulnerabilities are listed here. Discovered inputs remain in the internal scan inventory."
         )
         inventory_note.setObjectName("muted")
         inventory_note.setWordWrap(True)
@@ -813,122 +812,74 @@ class MainWindow(QMainWindow):
             self._refresh_findings()
 
     def _refresh_findings(self) -> None:
-        """Load one bounded page of findings and discovered inputs in one table."""
+        """Load vulnerability findings only; discovery inventory stays out of this view."""
+        severity_order = case(
+            (SecurityFinding.severity == "critical", 0),
+            (SecurityFinding.severity == "high", 1),
+            (SecurityFinding.severity == "medium", 2),
+            (SecurityFinding.severity == "low", 3),
+            (SecurityFinding.severity == "info", 4),
+            else_=5,
+        )
         with self.database.sessions() as session:
-            finding_total = session.scalar(
-                select(func.count()).select_from(SecurityFinding)
-            ) or 0
-            parameter_total = session.scalar(
-                select(func.count())
-                .select_from(DiscoveredParameter)
-                .join(DiscoveredEndpoint, DiscoveredParameter.endpoint_id == DiscoveredEndpoint.id)
-            ) or 0
-            self._findings_total = finding_total + parameter_total
-            new_count = session.scalar(
-                select(func.count()).select_from(SecurityFinding).where(
-                    SecurityFinding.status == "new"
-                )
-            ) or 0
+            self._findings_total = session.scalar(select(func.count()).select_from(SecurityFinding)) or 0
+            new_count = session.scalar(select(func.count()).select_from(SecurityFinding).where(
+                SecurityFinding.status.in_(("new", "awaiting_verification"))
+            )) or 0
             offset = self._findings_page * self.FINDINGS_PAGE_SIZE
-            remaining = self.FINDINGS_PAGE_SIZE
-            records = []
-            if offset < finding_total:
-                finding_rows = session.execute(
-                    select(
-                        SecurityFinding.id,
-                        SecurityFinding.severity,
-                        SecurityFinding.title,
-                        SecurityFinding.endpoint,
-                        SecurityFinding.parameter,
-                        SecurityFinding.confidence,
-                        SecurityFinding.status,
-                        SecurityFinding.created_at,
-                        SecurityFinding.vulnerability_type,
-                        Target.base_url,
-                    )
-                    .join(Target, SecurityFinding.target_id == Target.id)
-                    .order_by(SecurityFinding.created_at.desc(), SecurityFinding.id.desc())
-                    .limit(remaining)
-                    .offset(offset)
-                ).all()
-                records.extend(("finding", item) for item in finding_rows)
-                remaining -= len(finding_rows)
-            parameter_offset = max(0, offset - finding_total)
-            if remaining:
-                parameter_rows = session.execute(
-                    select(
-                        DiscoveredParameter.id,
-                        DiscoveredEndpoint.method,
-                        DiscoveredEndpoint.url,
-                        DiscoveredParameter.name,
-                        DiscoveredParameter.input_type,
-                        DiscoveredParameter.last_seen_at,
-                        DiscoveredEndpoint.target_id,
-                    )
-                    .join(
-                        DiscoveredEndpoint,
-                        DiscoveredParameter.endpoint_id == DiscoveredEndpoint.id,
-                    )
-                    .order_by(
-                        DiscoveredParameter.last_seen_at.desc(),
-                        DiscoveredEndpoint.url,
-                        DiscoveredParameter.name,
-                    )
-                    .limit(remaining)
-                    .offset(parameter_offset)
-                ).all()
-                records.extend(("parameter", item) for item in parameter_rows)
-
+            records = session.execute(
+                select(
+                    SecurityFinding.id, SecurityFinding.severity, SecurityFinding.title,
+                    SecurityFinding.endpoint, SecurityFinding.parameter, SecurityFinding.confidence,
+                    SecurityFinding.status, SecurityFinding.created_at,
+                    SecurityFinding.vulnerability_type, Target.base_url,
+                ).join(Target, SecurityFinding.target_id == Target.id)
+                .order_by(severity_order, SecurityFinding.created_at.desc(), SecurityFinding.id.desc())
+                .limit(self.FINDINGS_PAGE_SIZE).offset(offset)
+            ).all()
         if self._findings_page and offset >= self._findings_total:
             self._findings_page = max(0, (self._findings_total - 1) // self.FINDINGS_PAGE_SIZE)
             return self._refresh_findings()
-
         self.findings_table.setUpdatesEnabled(False)
         self.findings_table.setSortingEnabled(False)
         try:
             self.findings_table.clearContents()
             self.findings_table.setRowCount(len(records))
-            for row, (record_type, record) in enumerate(records):
-                if record_type == "finding":
-                    (
-                        finding_id, severity, title, endpoint, parameter,
-                        confidence, status, created_at, vulnerability_type, target_url,
-                    ) = record
-                    status = status or "new"
-                    full_url = self._finding_url(target_url, endpoint, parameter)
-                    values = [
-                        severity.upper(), title, full_url, parameter,
-                        f"{confidence}%", status.replace("_", " ").title(),
-                        created_at.strftime("%Y-%m-%d %H:%M"),
-                    ]
-                    finding_context = (finding_id, full_url, parameter, vulnerability_type, status)
-                else:
-                    _parameter_id, method, endpoint, parameter, source, created_at, candidate_target_id = record
-                    values = [
-                        "INFO", f"Discovered {method} parameter", endpoint, parameter,
-                        "—", f"Candidate · {source or 'unknown'}",
-                        created_at.strftime("%Y-%m-%d %H:%M"),
-                    ]
-                    finding_context = (None, endpoint, parameter, "discovered_parameter", "candidate")
-                    first = None
+            severity_colors = {
+                "critical": ("#7f1d1d", "#ffffff"),
+                "high": ("#dc2626", "#ffffff"),
+                "medium": ("#f97316", "#111827"),
+                "low": ("#eab308", "#111827"),
+                "info": ("#2563eb", "#ffffff"),
+            }
+            for row, record in enumerate(records):
+                (finding_id, severity, title, endpoint, parameter, confidence,
+                 status, created_at, vulnerability_type, target_url) = record
+                status = status or "new"
+                full_url = self._finding_url(target_url, endpoint, parameter)
+                values = [
+                    severity.upper(), title, full_url, parameter, f"{confidence}%",
+                    status.replace("_", " ").title(), created_at.strftime("%Y-%m-%d %H:%M"),
+                ]
                 for column, value in enumerate(values):
                     item = QTableWidgetItem(str(value))
                     if column == 0:
                         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                        background, foreground = severity_colors.get(str(severity).lower(), ("#475569", "#ffffff"))
+                        item.setBackground(QColor(background))
+                        item.setForeground(QColor(foreground))
                     if column == 2:
-                        item.setToolTip(str(values[2]))
+                        item.setToolTip(str(value))
                     self.findings_table.setItem(row, column, item)
                 first = self.findings_table.item(row, 0)
-                for data_role, value in enumerate(finding_context):
+                context = (finding_id, full_url, parameter, vulnerability_type, status)
+                for data_role, value in enumerate(context):
                     first.setData(Qt.ItemDataRole.UserRole + data_role, value)
-                if record_type == "parameter":
-                    first.setData(Qt.ItemDataRole.UserRole + 5, candidate_target_id)
-                    first.setData(Qt.ItemDataRole.UserRole + 6, method)
         finally:
             self.findings_table.setUpdatesEnabled(True)
         total_pages = max(1, (self._findings_total + self.FINDINGS_PAGE_SIZE - 1) // self.FINDINGS_PAGE_SIZE)
         self.findings_page_label.setText(
-            f"Page {self._findings_page + 1} of {total_pages} · {self._findings_total} items"
+            f"Page {self._findings_page + 1} of {total_pages} · {self._findings_total} vulnerabilities"
         )
         self.findings_previous_button.setEnabled(self._findings_page > 0)
         self.findings_next_button.setEnabled((self._findings_page + 1) < total_pages)
@@ -1289,7 +1240,7 @@ class MainWindow(QMainWindow):
         self.scan_progress.setRange(0, 250)
         self.scan_progress.setValue(0)
         self.scan_progress.setFormat("Discovery: %p%")
-        self.scan_status.setText("Starting isolated scanner worker: Worker 1 discovery and Worker 2 vulnerability detection...")
+        self.scan_status.setText("Worker 1 is crawling and inventorying the authorized target. Worker 2 is waiting.")
         try:
             self._scan_process.start()
             credential_receiver.close()
@@ -1372,6 +1323,19 @@ class MainWindow(QMainWindow):
                     if self.scan_activity.count() < 2000:
                         self.scan_activity.addItem(f"WORKER {worker.upper()} · {state.upper()}")
                         self.scan_activity.scrollToBottom()
+                    if worker == "discovery" and state == "completed":
+                        self.scan_status.setText("Crawling complete. Preparing the vulnerability checks...")
+                    elif worker == "detection" and state == "running":
+                        total = event.get("total_inputs", 0)
+                        if isinstance(total, int) and not isinstance(total, bool) and 0 <= total <= 10000:
+                            self.scan_progress.setRange(0, max(1, total))
+                            self.scan_progress.setValue(0)
+                            self.scan_progress.setFormat("Checking for possible vulnerabilities... %p%")
+                            self.scan_status.setText("Worker 1 finished. Worker 2 is checking discovered inputs.")
+                    elif worker == "detection" and state == "completed":
+                        self.scan_progress.setRange(0, 100)
+                        self.scan_progress.setValue(100)
+                        self.scan_progress.setFormat("Vulnerability checks complete")
             elif event.get("type") == "detection_queued":
                 count = event.get("parameter_count")
                 if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 256 and self.scan_activity.count() < 2000:
@@ -1384,6 +1348,14 @@ class MainWindow(QMainWindow):
                 technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
                 if technique == "boolean" and isinstance(repetition, int) and not isinstance(repetition, bool) and repetition in {1, 2} and isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599 and self.scan_activity.count() < 2000:
                     self.scan_activity.addItem(f"WORKER 2 · Boolean probe [{repetition}] · HTTP {status}")
+            elif event.get("type") == "detection_progress":
+                done, total = event.get("done"), event.get("total")
+                if (isinstance(done, int) and not isinstance(done, bool)
+                        and isinstance(total, int) and not isinstance(total, bool)
+                        and 0 <= done <= total <= 10000):
+                    self.scan_progress.setRange(0, max(1, total))
+                    self.scan_progress.setValue(done if total else 1)
+                    self.scan_progress.setFormat("Checking for possible vulnerabilities... %p%")
             elif event.get("type") == "detection_candidate":
                 title, endpoint, parameter = event.get("title"), event.get("endpoint"), event.get("parameter")
                 severity, confidence = event.get("severity"), event.get("confidence")
@@ -1529,7 +1501,7 @@ class MainWindow(QMainWindow):
         activity.scrollToBottom()
 
     def _persist_live_detection_candidate(self, event: dict) -> bool:
-        """Validate and persist a Worker 2 result before the crawl completes."""
+        """Validate and persist a Worker 2 candidate for immediate workbench handoff."""
         try:
             target = self._scan_target
             if target is None or not self._scan_target_id or not self._scan_authorization_id:
@@ -1583,7 +1555,7 @@ class MainWindow(QMainWindow):
                     target_id=self._scan_target_id, authorization_id=self._scan_authorization_id,
                     vulnerability_type="sql_injection", title=title, severity=severity,
                     confidence=confidence, endpoint=endpoint, parameter=parameter,
-                    summary=summary, evidence_json=evidence_json, status="confirmed",
+                    summary=summary, evidence_json=evidence_json, status="awaiting_verification",
                 ))
             self._refresh_findings()
             return True
@@ -1778,7 +1750,7 @@ class MainWindow(QMainWindow):
                             or evidence["false_normalized_sha256"][0] == evidence["baseline_normalized_sha256"]
                         ):
                             raise ValueError("Invalid active SQL injection evidence.")
-                        status = "confirmed"
+                        status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
                     elif evidence.get("detection") == "active_time_delay":
                         vendor = evidence.get("dbms")
                         controls, probes = evidence.get("baseline_durations_ms"), evidence.get("probe_durations_ms")
