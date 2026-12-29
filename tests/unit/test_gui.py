@@ -74,12 +74,12 @@ def _insert_finding(window):
         return finding.id
 
 
-def test_main_window_has_scanner_findings_and_sqli_pages(window):
+def test_main_window_has_scanner_findings_and_sqli_workspace_without_sidebar_duplicate(window):
     assert window.pages.count() == 3
-    assert window.navigation.count() == 3
+    assert window.navigation.count() == 2
     assert window.navigation.item(0).text() == "Scanner"
     assert window.navigation.item(1).text() == "Findings"
-    assert window.navigation.item(2).text() == "SQLi"
+    assert "SQLi" in window.tool_buttons
 
 
 def test_top_vulnerability_navigation_contains_oswa_modules(window):
@@ -89,6 +89,13 @@ def test_top_vulnerability_navigation_contains_oswa_modules(window):
     }
     assert expected.issubset(set(window.tool_buttons))
     assert window.pages.count() == 3
+
+
+def test_sqli_payload_activity_stays_in_sqli_workspace(window):
+    window._sqli_assessment_parameter = "id"
+    window._record_scan_payload("GET", "id", "1 AND 1=1", "true", 1, 200)
+    assert window.sqli_activity.count() == 1
+    assert window.scan_activity.count() == 0
 
 
 def test_sqli_workbench_has_editable_get_post_request_context(window):
