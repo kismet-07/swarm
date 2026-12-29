@@ -234,7 +234,7 @@ def run_website_scan(
     # Standard discovery files are queued after the root page so the entry
     # point is always assessed first. Robots rules are metadata, not permission.
     for path in ("/robots.txt", "/sitemap.xml"):
-        candidate = urlunsplit((target.scheme, target.netloc, path, "", ""))
+        candidate = urlunsplit((target.scheme, urlsplit(target.target_url).netloc, path, "", ""))
         try:
             _request_url(target, candidate)
         except ScopeViolation:
