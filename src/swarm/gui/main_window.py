@@ -1185,7 +1185,7 @@ class MainWindow(QMainWindow):
                     method == "GET"
                     and isinstance(parameter, str) and 0 < len(parameter) <= 128
                     and isinstance(payload, str) and 0 < len(payload) <= 256
-                    and condition in {"true", "false"}
+                    and condition in {"true", "false", "error_single_quote", "error_double_quote"}
                     and isinstance(repetition, int) and not isinstance(repetition, bool)
                     and repetition in {1, 2}
                     and isinstance(status, int) and not isinstance(status, bool)
@@ -1260,8 +1260,10 @@ class MainWindow(QMainWindow):
             or not parameter or len(parameter) > 128
             or not payload or len(payload) > 256
             or any(ord(char) < 0x20 or ord(char) == 0x7f for char in parameter + payload)
-            or condition not in {"true", "false"}
-            or repetition not in {1, 2}
+            or condition not in {"true", "false", "error_single_quote", "error_double_quote"}
+            or isinstance(repetition, bool) or repetition not in {1, 2}
+            or isinstance(status, bool) or not isinstance(status, int)
+            or not 100 <= status <= 599
         ):
             return
         activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
@@ -1663,12 +1665,21 @@ class MainWindow(QMainWindow):
                     if item.get("vulnerability_type") == "sql_injection"
                     and item.get("parameter") == self._sqli_assessment_parameter
                 ]
+                pending_results = [
+                    item for item in sqli_results
+                    if item.get("_status") == "awaiting_verification"
+                ]
+                confirmed_results = len(sqli_results) - len(pending_results)
+                if confirmed_results:
+                    outcome = f"{confirmed_results} confirmed finding(s)"
+                    if pending_results:
+                        outcome += f", {len(pending_results)} candidate(s) awaiting verification"
+                elif pending_results:
+                    outcome = f"{len(pending_results)} candidate(s) awaiting verification"
+                else:
+                    outcome = "no boolean- or error-based SQLi evidence detected by the current probes"
                 assessment_summary = (
-                    f"SQLi assessment complete for '{self._sqli_assessment_parameter}': "
-                    f"{len(sqli_results)} confirmed finding(s)."
-                    if sqli_results else
-                    f"SQLi assessment complete for '{self._sqli_assessment_parameter}': "
-                    "no confirmed boolean-based SQLi evidence."
+                    f"SQLi assessment complete for '{self._sqli_assessment_parameter}': {outcome}."
                 )
                 self.sqli_result.setText(assessment_summary)
                 self.sqli_activity.addItem(assessment_summary)

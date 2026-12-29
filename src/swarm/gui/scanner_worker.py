@@ -50,7 +50,7 @@ def scanner_process_entry(
                 "method": method[:10],
                 "parameter": parameter[:128],
                 "payload": payload[:256],
-                "condition": condition[:10],
+                "condition": condition[:32],
                 "repetition": repetition,
                 "status": status_code,
             })
