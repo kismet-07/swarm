@@ -171,7 +171,7 @@ class MainWindow(QMainWindow):
         self.tool_navigation = QHBoxLayout()
         self.tool_navigation.setSpacing(5)
         self.tool_buttons = {}
-        for tool_name in ("SQLi", "Database Enumeration", "XSS", "CSRF", "CORS", "Directory Traversal", "XXE", "SSTI", "Command Injection", "SSRF", "IDOR"):
+        for tool_name in ("SQLi", "XSS", "CSRF", "CORS", "Directory Traversal", "XXE", "SSTI", "Command Injection", "SSRF", "IDOR"):
             button = QPushButton(tool_name)
             button.setObjectName("toolTab")
             button.setCheckable(True)
@@ -183,11 +183,20 @@ class MainWindow(QMainWindow):
         self.tool_status = QLabel("Select a vulnerability module.")
         self.tool_status.setObjectName("muted")
         content_layout.addWidget(self.tool_status)
+        self.coming_soon_page = QWidget()
+        coming_layout = QVBoxLayout(self.coming_soon_page)
+        coming_layout.addStretch(1)
+        coming_title = QLabel("COMING SOON")
+        coming_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        coming_title.setStyleSheet("font-size: 48px; font-weight: 900; color: #7f8da3;")
+        coming_layout.addWidget(coming_title)
+        coming_layout.addStretch(1)
 
         self.pages = QStackedWidget()
         self.pages.addWidget(self._build_scanner_page())
         self.pages.addWidget(self._build_findings_page())
         self.pages.addWidget(self._build_sqli_page())
+        self.pages.addWidget(self.coming_soon_page)
         content_layout.addWidget(self.pages)
 
         root_layout.addWidget(sidebar)
@@ -204,7 +213,9 @@ class MainWindow(QMainWindow):
             self.pages.setCurrentIndex(2)
             self.page_title.setText("SQL Injection Assessment")
         else:
-            self.tool_status.setText(f"{tool_name} selected. Dedicated assessment engine is pending.")
+            self.tool_status.setText(f"{tool_name} is not implemented yet.")
+            self.pages.setCurrentWidget(self.coming_soon_page)
+            self.page_title.setText(tool_name)
 
     def _build_scanner_page(self) -> QWidget:
         page = QWidget()
@@ -317,14 +328,19 @@ class MainWindow(QMainWindow):
         self.sqli_parameter = QLineEdit()
         self.sqli_parameter.setPlaceholderText("Parameter to assess")
         request_layout.addWidget(self.sqli_parameter)
+        self.sqli_post_fields = QWidget()
+        post_layout = QVBoxLayout(self.sqli_post_fields)
+        post_layout.setContentsMargins(0, 0, 0, 0)
         self.sqli_headers = QTextEdit()
         self.sqli_headers.setPlaceholderText("Request headers (one Header: value per line)")
         self.sqli_headers.setMaximumHeight(90)
-        request_layout.addWidget(self.sqli_headers)
+        post_layout.addWidget(self.sqli_headers)
         self.sqli_body = QTextEdit()
         self.sqli_body.setPlaceholderText("POST request body (form or JSON)")
         self.sqli_body.setMaximumHeight(110)
-        request_layout.addWidget(self.sqli_body)
+        post_layout.addWidget(self.sqli_body)
+        request_layout.addWidget(self.sqli_post_fields)
+        self.sqli_method.currentTextChanged.connect(self._update_sqli_method_fields)
         self.sqli_cookie = QLineEdit()
         self.sqli_cookie.setPlaceholderText("Optional Cookie header (not saved)")
         request_layout.addWidget(self.sqli_cookie)
@@ -333,7 +349,7 @@ class MainWindow(QMainWindow):
         actions = QHBoxLayout()
         self.sqli_assess_button = QPushButton("Start SQLi Assessment")
         self.sqli_assess_button.setObjectName("primaryButton")
-        self.sqli_assess_button.clicked.connect(self._run_sqli_from_workspace)
+        self.sqli_assess_button.clicked.connect(self._handle_sqli_assess_button)
         self.sqli_clear_button = QPushButton("Clear request")
         self.sqli_clear_button.clicked.connect(self._clear_sqli_request)
         actions.addWidget(self.sqli_assess_button)
@@ -353,7 +369,28 @@ class MainWindow(QMainWindow):
         self.sqli_result.setWordWrap(True)
         layout.addWidget(self.sqli_result)
         self._sqli_context: dict[str, str] | None = None
+        self._update_sqli_method_fields(self.sqli_method.currentText())
         return page
+
+    def _update_sqli_method_fields(self, method: str) -> None:
+        self.sqli_post_fields.setVisible(method == "POST")
+
+    def _handle_sqli_assess_button(self) -> None:
+        if self._scan_process is not None and self._sqli_assessment_parameter:
+            self._cancel_sqli_assessment()
+            return
+        self._run_sqli_from_workspace()
+
+    def _cancel_sqli_assessment(self) -> None:
+        if self._scan_process is None or not self._sqli_assessment_parameter:
+            return
+        self._scan_timer.stop()
+        if self._scan_process.is_alive():
+            self._scan_process.terminate()
+        self._scan_process.join(timeout=2)
+        self.sqli_activity.addItem("Assessment cancelled by user.")
+        self.sqli_result.setText("SQLi assessment cancelled. Partial results were not persisted.")
+        self._cleanup_scan_worker()
 
     def _load_sqli_request(self, finding: dict[str, str]) -> None:
         self._sqli_context = dict(finding)
@@ -384,6 +421,8 @@ class MainWindow(QMainWindow):
         self.sqli_cookie.clear()
         self.sqli_activity.clear()
         self.sqli_result.setText("Request cleared.")
+        self.sqli_assess_button.setText("Start SQLi Assessment")
+        self.sqli_assess_button.setEnabled(True)
 
     def _run_sqli_from_workspace(self) -> None:
         if not self._sqli_context:
@@ -392,7 +431,7 @@ class MainWindow(QMainWindow):
         method = self.sqli_method.currentText()
         if method != "GET":
             self.sqli_result.setText(
-                "POST request editor is available, but active POST SQLi probing is not implemented yet. "
+                "POST request editing is available, but active POST SQLi probing is not implemented yet. "
                 "No request has been sent."
             )
             return
@@ -865,6 +904,8 @@ class MainWindow(QMainWindow):
             "Maximum: four boolean probes plus baseline."
         )
         self.sqli_activity.addItem("Starting isolated SQLi assessment worker...")
+        self.sqli_assess_button.setText("CANCEL ASSESSMENT")
+        self.sqli_assess_button.setEnabled(True)
         try:
             self._scan_process.start()
             credential_receiver.close()
@@ -1614,6 +1655,8 @@ class MainWindow(QMainWindow):
         self._scan_target_id = None
         self._scan_authorization_id = None
         self._sqli_assessment_parameter = None
+        self.sqli_assess_button.setText("Start SQLi Assessment")
+        self.sqli_assess_button.setEnabled(True)
         self.start_button.setText("SWARM IT")
         self.start_button.setEnabled(True)
         self.target_input.setEnabled(True)
