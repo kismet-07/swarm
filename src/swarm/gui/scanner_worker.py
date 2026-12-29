@@ -17,8 +17,15 @@ def scanner_process_entry(
     settings_data: dict[str, Any],
     target_url: str,
     max_pages: int = 25,
+    credential_receiver: Any = None,
 ) -> None:
+    cookie_header = ""
     try:
+        if credential_receiver is not None:
+            try:
+                cookie_header = credential_receiver.recv()
+            finally:
+                credential_receiver.close()
         settings = Settings(**settings_data)
         target = ScannerTarget.from_url(target_url)
 
@@ -43,6 +50,7 @@ def scanner_process_entry(
             max_pages=max_pages,
             progress_callback=report_progress,
             request_callback=report_request_started,
+            cookie_header=cookie_header,
         )
         event_queue.put({
             "type": "completed",
@@ -73,3 +81,5 @@ def scanner_process_entry(
         })
     except Exception as exc:
         event_queue.put({"type": "error", "error_type": type(exc).__name__})
+    finally:
+        cookie_header = ""
