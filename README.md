@@ -136,7 +136,9 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 
 ### Implementation roadmap
 
-- [ ] **Phase A — Scheduler foundation:** central scheduler, typed discovery/detection/verification tasks, bounded queues, deduplication, per-target limits, cancellation and worker lifecycle.
+**Phase A implementation note:** `swarm.core.orchestration.scheduler` provides the first scheduler foundation. It is intentionally not wired into the existing GUI scanner yet; the current process-based scanner remains unchanged until Phase B migrates discovery and initial detection behind the scheduler. Task handlers must use bounded network I/O timeouts and cooperative `TaskContext.checkpoint()` calls: Python threads cannot be safely force-killed, so scheduler deadlines do not replace transport-level timeouts.
+
+- [~] **Phase A — Scheduler foundation (partial):** typed task contracts, bounded per-kind queues, deduplication, per-target concurrency, worker isolation, cooperative cancellation/deadlines, bounded retries, serialized result persistence, progress events, and outstanding-task accounting are implemented as a standalone core scheduler. GUI/scanner integration, hard termination of blocked third-party calls, and full lifecycle integration remain incomplete.
 - [ ] **Phase B — Concurrent Worker 1 + Worker 2:** publish discovered inputs immediately; independently consume and assess them while crawling continues.
 - [ ] **Phase C — Live Findings prioritization:** separate discovered-input inventory, live candidates and confirmed findings; show status, severity potential, confidence and evidence.
 - [ ] **Phase D — Verification handoff:** top-menu modules load the selected candidate context, run asynchronously, and return confirmed/false-positive/inconclusive outcomes.
