@@ -318,3 +318,18 @@ python -m pip check
 
 Use SWARM only against systems for which explicit authorization has been obtained.
 
+
+
+## Native SQLi engine: current implementation
+
+SWARM's SQL injection assessment is an independently implemented, modular scanner feature. It uses public detection concepts (parameter context classification, boolean differential testing, repeatability checks, and sanitized evidence) without importing SQLmap source code or GPL payload definitions.
+
+Current active coverage:
+- Numeric GET parameters: repeatable true/false boolean differential.
+- Simple single-quoted string GET parameters, including hyphenated identifiers: repeatable true/false boolean differential.
+- Exact payloads are emitted to Scan Activity with condition, repetition, and HTTP status.
+- Parameter values and raw payloads are not persisted in finding evidence.
+- Existing passive database-error recognition remains an unconfirmed triage signal.
+- Active tests are limited to observed GET query values and remain subject to exact target-scope validation.
+
+Not yet implemented: DBMS fingerprinting, DBMS-specific error-based active verification, UNION-based tests, time-based tests, stacked-query assessment, inline-query assessment, POST body testing, and advanced response normalization. The current active request budget is 40 requests per scan and five eligible parameters.
