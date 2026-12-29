@@ -328,6 +328,15 @@ The checklist below is the implementation plan. Items remain unchecked until cod
 - [ ] Verify cancellation, request-budget exhaustion, timeouts, and worker failure behavior in the GUI.
 - [ ] Record a tagged baseline release after user acceptance.
 
+### Strict two-phase scan lifecycle
+
+- [x] Worker 1 completes the full authorized crawl and GET/POST input inventory before Worker 2 starts any active vulnerability probes.
+- [x] Worker 2 remains visibly in a waiting state throughout Worker 1 discovery; discovered inputs are buffered in a bounded queue only.
+- [x] After Worker 1 completes, reset the progress bar and switch its label to "Checking for possible vulnerabilities..." for Worker 2.
+- [x] Sort queued detection inputs by the existing input priority before checking them.
+- [x] Label crawler requests and progress explicitly as Worker 1; keep Worker 2 probe activity in the general Scan Activity panel, never in the operator SQLi workbench.
+- [x] Report progress for safety-budget-skipped inputs as well as checked and unsupported inputs.
+
 ### Scanner result and SQLi handoff hardening
 
 - [x] Keep origin-wide security-header findings represented by an endpoint inside the authorized path prefix (for example, `/mutillidae/`), so result validation cannot reject an otherwise successful scan for an out-of-prefix root URL.

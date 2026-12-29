@@ -24,18 +24,18 @@ def scanner_process_entry(
     credential_receiver: Any = None,
     start_url: str | None = None,
 ) -> None:
-    """Run Worker 1 discovery and Worker 2 detection concurrently.
+    """Run Worker 1 to completion, then run Worker 2 against its inventory.
 
-    Worker 1 publishes each newly discovered input to a bounded queue. Worker 2
-    consumes that queue immediately; it does not wait for the crawl to finish
-    and never writes to the SQLi operator workbench event stream.
+    Worker 1 publishes discovered inputs into a bounded in-memory queue, but
+    Worker 2 is not started until the complete crawl and inventory have ended.
+    This enforces the operator workflow: discovery first, vulnerability checks second.
     """
     import queue
 
     cookie_header = ""
     stage = "worker_initialization"
     detector = None
-    detection_queue = queue.Queue(maxsize=256)
+    detection_queue = queue.Queue(maxsize=10001)
     stop_detection = object()
     detection_findings: list[Any] = []
     observed_payloads: list[dict[str, Any]] = []
@@ -244,6 +244,10 @@ def scanner_process_entry(
                 ):
                     stats["skipped_budget"] += 1
                     stats["processed"] += 1
+                    event_queue.put({
+                        "type": "detection_progress", "done": stats["processed"],
+                        "total": max(stats["total"], stats["processed"]),
+                    })
                     continue
 
                 stats["checked"] += 1
@@ -320,11 +324,9 @@ def scanner_process_entry(
             })
 
         event_queue.put({"type": "worker_stage", "worker": "discovery", "state": "running"})
-        event_queue.put({"type": "worker_stage", "worker": "detection", "state": "running"})
-        detector = Thread(target=detection_worker, name="swarm-worker-2-detection", daemon=True)
-        detector.start()
+        event_queue.put({"type": "worker_stage", "worker": "detection", "state": "waiting"})
 
-        stage = "crawl_and_assessment"
+        stage = "worker_1_discovery"
         result = run_website_scan(
             settings, target, max_pages=max_pages,
             progress_callback=report_progress,
@@ -335,7 +337,27 @@ def scanner_process_entry(
             detection_callback=publish_detection,
             post_detection_callback=publish_post_detection,
         )
-        event_queue.put({"type": "worker_stage", "worker": "discovery", "state": "completed"})
+        # Worker 1 is completely finished: only now may Worker 2 begin network checks.
+        event_queue.put({
+            "type": "worker_stage", "worker": "discovery", "state": "completed",
+            "pages": len(result.observations), "get_inputs": stats["total_get"],
+            "post_inputs": stats["total_post"],
+        })
+        pending = []
+        while True:
+            try:
+                pending.append(detection_queue.get_nowait())
+            except queue.Empty:
+                break
+        pending.sort(key=lambda item: (item[0], item[1]))
+        for item in pending:
+            detection_queue.put(item)
+        event_queue.put({
+            "type": "worker_stage", "worker": "detection", "state": "running",
+            "total_inputs": len(pending),
+        })
+        detector = Thread(target=detection_worker, name="swarm-worker-2-detection", daemon=True)
+        detector.start()
         detection_queue.put(stop_detection)
         detector.join()
         event_queue.put({"type": "worker_stage", "worker": "detection", "state": "completed"})

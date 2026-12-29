@@ -1476,23 +1476,38 @@ class MainWindow(QMainWindow):
                     self._record_scan_payload(method, parameter, payload, condition, repetition, status)
             elif event.get("type") == "worker_stage":
                 worker, state = event.get("worker"), event.get("state")
-                if worker in {"discovery", "detection"} and state in {"running", "completed", "timed_out"}:
+                if worker in {"discovery", "detection"} and state in {"running", "waiting", "completed", "timed_out"}:
                     if self.scan_activity.count() < 2000:
                         self.scan_activity.addItem(f"WORKER {worker.upper()} · {state.upper()}")
                         self.scan_activity.scrollToBottom()
-                    if worker == "discovery" and state == "completed":
-                        self.scan_status.setText("Discovery complete. Worker 2 is finishing the remaining queued checks.")
+                    if worker == "discovery" and state == "running":
+                        self.scan_progress.setRange(0, 250)
+                        self.scan_progress.setValue(0)
+                        self.scan_progress.setFormat("Worker 1 · Crawling target... %p%")
+                        self.scan_status.setText("Worker 1 is crawling every reachable in-scope page and inventorying inputs. Worker 2 is waiting.")
+                    elif worker == "detection" and state == "waiting":
+                        self.scan_status.setText("Worker 2 is waiting. No vulnerability probes will run until Worker 1 completes.")
+                    elif worker == "discovery" and state == "completed":
+                        pages = event.get("pages", 0)
+                        get_inputs = event.get("get_inputs", 0)
+                        post_inputs = event.get("post_inputs", 0)
+                        if all(isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10000
+                               for value in (pages, get_inputs, post_inputs)):
+                            self.scan_status.setText(
+                                f"Worker 1 complete: {pages} pages crawled, {get_inputs} GET and {post_inputs} POST inputs inventoried. Worker 2 is starting."
+                            )
                     elif worker == "detection" and state == "running":
                         total = event.get("total_inputs")
                         if isinstance(total, int) and not isinstance(total, bool) and 0 <= total <= 10000:
                             self.scan_progress.setRange(0, max(1, total))
                             self.scan_progress.setValue(0)
                             self.scan_progress.setFormat("Checking for possible vulnerabilities... %p%")
-                            self.scan_status.setText("Worker 1 and Worker 2 are running concurrently; new inputs are checked as they are discovered.")
+                            self.scan_status.setText("Worker 1 has completed. Worker 2 is now checking the discovered inputs.")
                     elif worker == "detection" and state == "completed":
                         self.scan_progress.setRange(0, 100)
                         self.scan_progress.setValue(100)
                         self.scan_progress.setFormat("Vulnerability checks complete")
+                        self.scan_status.setText("Worker 1 discovery and Worker 2 vulnerability checks are complete.")
             elif event.get("type") == "detection_queued":
                 count = event.get("parameter_count")
                 if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 256 and self.scan_activity.count() < 2000:
@@ -1514,6 +1529,7 @@ class MainWindow(QMainWindow):
                     self.scan_progress.setRange(0, max(1, total))
                     self.scan_progress.setValue(done if total else 1)
                     self.scan_progress.setFormat("Checking for possible vulnerabilities... %p%")
+                    self.scan_status.setText(f"Worker 2 · Checked {done}/{total} discovered inputs.")
             elif event.get("type") == "detection_candidate":
                 title, endpoint, parameter = event.get("title"), event.get("endpoint"), event.get("parameter")
                 severity, confidence = event.get("severity"), event.get("confidence")
@@ -1590,7 +1606,7 @@ class MainWindow(QMainWindow):
                         self.sqli_result.setText(f"SQLi assessment request completed · HTTP {status}")
                     else:
                         self.scan_progress.setValue(done)
-                        self.scan_status.setText(f"Scanned {done}/250 pages · HTTP {status}")
+                        self.scan_status.setText(f"Worker 1 · Crawled {done}/250 pages · HTTP {status}")
             elif event.get("type") == "completed":
                 self._persist_scanner_result(event)
                 return
@@ -1618,10 +1634,10 @@ class MainWindow(QMainWindow):
         activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
         if url in self._scan_activity_rows:
             row = self._scan_activity_rows[url]
-            activity.item(row).setText(f"REQUEST  {url}" if self._sqli_assessment_parameter else f"SCANNING  {url}")
+            activity.item(row).setText(f"REQUEST  {url}" if self._sqli_assessment_parameter else f"WORKER 1 · CRAWLING  {url}")
             return
         row = activity.count()
-        activity.addItem(f"REQUEST  {url}" if self._sqli_assessment_parameter else f"SCANNING  {url}")
+        activity.addItem(f"REQUEST  {url}" if self._sqli_assessment_parameter else f"WORKER 1 · CRAWLING  {url}")
         self._scan_activity_rows[url] = row
         activity.scrollToBottom()
 

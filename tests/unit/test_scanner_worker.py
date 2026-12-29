@@ -2,7 +2,7 @@
 
 from swarm.config import Settings
 from swarm.engines.discovery import ParameterCandidate
-from swarm.engines.scanner.engine import ScannerObservation
+from swarm.engines.scanner.engine import ScannerObservation, ScannerResult
 from swarm.gui.scanner_worker import _safe_post_form_context
 
 
@@ -119,3 +119,74 @@ def test_operator_post_assessment_runs_boolean_probes_against_discovered_form(mo
     assert all("swarmprobe" in body or "OR" in body for _method, _url, body in calls)
     assert all("answer=" not in body and "challenge" not in body
                for _method, _url, body in calls)
+
+
+
+def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
+    import queue
+    from swarm.engines.scanner import engine
+    from swarm.gui import scanner_worker
+
+    order = []
+    events = queue.Queue()
+    baseline = _response("http://127.0.0.1/mutillidae/index.php", b"<html></html>")
+    result = ScannerResult(
+        target_url="http://127.0.0.1/mutillidae/",
+        observations=(baseline,), findings=(), discovered_urls=(baseline.url,),
+        skipped_out_of_scope=0,
+    )
+
+    def fake_scan(settings, target, **kwargs):
+        order.append("worker1_started")
+        kwargs["detection_callback"](
+            baseline.url, baseline, (("id", "1"),)
+        )
+        order.append("worker1_completed")
+        return result
+
+    def fake_error(*args, **kwargs):
+        order.append("worker2_probe")
+        return None
+
+    def fake_boolean(*args, **kwargs):
+        order.append("worker2_probe")
+        return None
+
+    class SynchronousThread:
+        def __init__(self, target, **kwargs):
+            self.target = target
+
+        def start(self):
+            order.append("worker2_started")
+            self.target()
+
+        def join(self):
+            pass
+
+        def is_alive(self):
+            return False
+
+    monkeypatch.setattr(scanner_worker, "run_website_scan", fake_scan)
+    monkeypatch.setattr(scanner_worker, "Thread", SynchronousThread)
+    monkeypatch.setattr(engine, "_active_get_error_finding", fake_error)
+    monkeypatch.setattr(engine, "_active_get_boolean_finding", fake_boolean)
+
+    scanner_worker.scanner_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/mutillidae/", 250,
+    )
+
+    assert order.index("worker1_completed") < order.index("worker2_started")
+    assert order.index("worker2_started") < order.index("worker2_probe")
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    stages = [
+        (item["worker"], item["state"])
+        for item in received if item.get("type") == "worker_stage"
+    ]
+    assert stages.index(("discovery", "completed")) < stages.index(("detection", "running"))
+    assert ("detection", "waiting") in stages
