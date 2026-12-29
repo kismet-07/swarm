@@ -1,5 +1,6 @@
 """Tests for SWARM's Scanner and findings interface."""
 
+import json
 import pytest
 import multiprocessing
 
