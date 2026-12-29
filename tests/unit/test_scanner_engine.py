@@ -235,7 +235,7 @@ def test_scanner_discovers_get_forms_and_static_javascript_endpoints(monkeypatch
             body = (
                 b'<html><form method="get" action="/search"><input name="q"></form>'
                 b'<form method="post" action="/submit"><input name="email"></form>'
-                b'<script src="/assets/app.js"></script></html>'
+                b'<script src="/assets/app.js"></script><script>fetch("/api/inline");</script></html>'
             )
             return _response(url, body, headers=(("content-type", "text/html"),))
         if url.endswith("/assets/app.js"):
@@ -254,6 +254,7 @@ def test_scanner_discovers_get_forms_and_static_javascript_endpoints(monkeypatch
     assert ("POST", "https://example.com/submit", ("email",)) in candidates
     assert ("POST", "https://example.com/api/update", ()) in candidates
     assert ("GET", "https://example.com/api/profile", ()) in candidates
+    assert ("GET", "https://example.com/api/inline", ()) in candidates
     assert "https://example.com/assets/app.js" in calls
     assert "https://example.com/search" in calls
     assert "https://example.com/api/profile" in calls
