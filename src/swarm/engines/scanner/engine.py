@@ -141,8 +141,8 @@ def validate_cookie_header(value: str | None) -> str:
         raise ValueError("Cookie header is invalid or exceeds 4096 characters.")
     if not value.isascii() or any(ord(char) < 0x20 or ord(char) == 0x7f for char in value):
         raise ValueError("Cookie header contains invalid control or non-ASCII characters.")
-    pair = r"[A-Za-z0-9!#$%&'*+.^_|~-]+=[^\\s;,\\x00-\\x1f\\x7f]+"
-    if not re.fullmatch(pair + r"(?:;\\s*" + pair + r")*", value):
+    pair = r"[A-Za-z0-9!#$%&'*+.^_|~-]+=[^\s;,\x00-\x1f\x7f]+"
+    if not re.fullmatch(pair + r"(?:;\s*" + pair + r")*", value):
         raise ValueError("Enter cookies as name=value pairs separated by semicolons.")
     return value
 
