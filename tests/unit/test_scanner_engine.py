@@ -19,7 +19,7 @@ def _response(url, body=b"", *, status=200, content_type="text/html", headers=()
     )
 
 
-def test_scanner_crawls_only_same_path_prefix_and_does_not_replay_queries(monkeypatch):
+def test_scanner_crawls_same_scope_routes_and_query_endpoints(monkeypatch):
     from swarm.engines.scanner import engine
 
     calls = []
@@ -40,9 +40,9 @@ def test_scanner_crawls_only_same_path_prefix_and_does_not_replay_queries(monkey
     target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
     result = run_website_scan(Settings(), target, max_pages=10)
 
-    assert calls == ["http://127.0.0.1/dvwa", "http://127.0.0.1/dvwa/page"]
+    assert calls == ["http://127.0.0.1/dvwa", "http://127.0.0.1/dvwa/page", "http://127.0.0.1/dvwa/search?q=secret"]
     assert result.skipped_out_of_scope >= 2
-    assert all("secret" not in url for url in result.discovered_urls)
+    assert "http://127.0.0.1/dvwa/search?q=secret" in result.discovered_urls
 
 
 def test_scanner_reports_missing_security_headers(monkeypatch):
@@ -67,7 +67,7 @@ def test_scanner_rejects_page_limit_above_hard_cap():
 
     target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
     with pytest.raises(ValueError):
-        run_website_scan(Settings(), target, max_pages=26)
+        run_website_scan(Settings(), target, max_pages=251)
 
 
 
