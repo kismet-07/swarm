@@ -242,6 +242,25 @@ SWARM will expose separate assessment modules over shared Core services:
 
 Both modules share project/target management, authorization, centralized scope enforcement, orchestration, HTTP transport, evidence, findings, and reporting. A discovered SQLi candidate may be handed from the web scanner to the SQLi engine, but every active request remains subject to the same authorization and scope checks. The web scanner is a future module and is not implemented by Milestone 9.
 
+## Active GET SQLi implementation status
+
+The first active slice now performs a bounded boolean-based differential check
+against numeric parameter values present in an actually crawled GET URL. It
+sends one true/false pair twice (four additional requests per parameter), uses
+the already-collected response as baseline, requires stable status codes and
+repeatable normalized response hashes, and stores only parameter names,
+endpoint paths, status codes, and response digests. It skips non-numeric values
+and parameter names that appear to contain credentials, secrets, tokens,
+session identifiers, or CSRF values. The scan-wide cap is 20 active SQLi
+requests across at most five parameters. POST forms and form-only GET
+parameters are not actively submitted or tested.
+
+This is not yet a broad SQLi engine: string-context probes, DBMS-specific
+error-based verification, time-based testing, and richer response normalization
+remain future work. A passive database error by itself remains
+awaiting_verification; only the repeatable boolean differential is persisted
+as confirmed.
+
 ## Next SQL Injection milestone: active GET assessment
 
 **Current implementation boundary:** GET and POST parameter discovery is implemented. Passive database-error triage can raise an unconfirmed signal, but it does not actively test parameters. POST forms are discovered and inventoried only; no POST form is submitted and no POST SQLi test is performed in this milestone.

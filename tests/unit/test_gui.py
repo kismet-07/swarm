@@ -716,3 +716,113 @@ def test_post_parameter_candidates_are_persisted_and_rendered_in_findings(window
     assert window.findings_table.rowCount() == 3
     assert all(window.findings_table.item(row, 1).text() == "Discovered POST parameter"
                for row in range(3))
+
+
+def test_active_boolean_sql_evidence_is_persisted_as_confirmed(window):
+    with window.database.sessions.begin() as session:
+        project = Project(name="Active SQLi persistence test")
+        session.add(project)
+        session.flush()
+        target_record = Target(project_id=project.id, base_url="https://example.com/")
+        session.add(target_record)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target_record.id,
+            authorization_note="Authorized active SQLi persistence test",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_project_id = project.id
+        window._scan_target_id = target_record.id
+        window._scan_authorization_id = authorization.id
+
+    window._scan_target = ScannerTarget.from_url("https://example.com/")
+    digest = "c" * 64
+    evidence = json.dumps({
+        "method": "GET",
+        "detection": "active_boolean_differential",
+        "technique": "numeric_boolean_pair",
+        "baseline_status": 200,
+        "true_statuses": [200, 200],
+        "false_statuses": [200, 200],
+        "baseline_normalized_sha256": digest,
+        "true_normalized_sha256": [digest, digest],
+        "false_normalized_sha256": ["d" * 64, "d" * 64],
+        "repeatable": True,
+        "unmodified_parameter_values_stored": False,
+    }, separators=(",", ":"))
+    window._persist_scanner_result({
+        "type": "completed",
+        "target_url": "https://example.com/",
+        "observations": [],
+        "findings": [{
+            "vulnerability_type": "sql_injection",
+            "title": "Boolean-based SQL injection (GET)",
+            "severity": "high",
+            "confidence": 90,
+            "endpoint": "https://example.com/item",
+            "parameter": "id",
+            "summary": "Repeatable boolean differential.",
+            "evidence_json": evidence,
+        }],
+    })
+
+    with window.database.sessions() as session:
+        finding = session.query(SecurityFinding).one()
+        assert finding.status == "confirmed"
+        assert finding.vulnerability_type == "sql_injection"
+        assert finding.evidence_json == evidence
+
+
+def test_active_boolean_sql_evidence_rejects_nonrepeatable_worker_payload(window):
+    with window.database.sessions.begin() as session:
+        project = Project(name="Invalid active SQLi evidence test")
+        session.add(project)
+        session.flush()
+        target_record = Target(project_id=project.id, base_url="https://example.com/")
+        session.add(target_record)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target_record.id,
+            authorization_note="Authorized evidence validation test",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_project_id = project.id
+        window._scan_target_id = target_record.id
+        window._scan_authorization_id = authorization.id
+
+    window._scan_target = ScannerTarget.from_url("https://example.com/")
+    digest = "e" * 64
+    evidence = json.dumps({
+        "method": "GET",
+        "detection": "active_boolean_differential",
+        "technique": "numeric_boolean_pair",
+        "baseline_status": 200,
+        "true_statuses": [200, 200],
+        "false_statuses": [200, 200],
+        "baseline_normalized_sha256": digest,
+        "true_normalized_sha256": [digest, digest],
+        "false_normalized_sha256": ["f" * 64, "f" * 64],
+        "repeatable": False,
+        "unmodified_parameter_values_stored": False,
+    })
+    window._persist_scanner_result({
+        "type": "completed",
+        "target_url": "https://example.com/",
+        "observations": [],
+        "findings": [{
+            "vulnerability_type": "sql_injection",
+            "title": "Forged SQLi",
+            "severity": "critical",
+            "confidence": 100,
+            "endpoint": "https://example.com/item",
+            "parameter": "id",
+            "summary": "Must not persist.",
+            "evidence_json": evidence,
+        }],
+    })
+    with window.database.sessions() as session:
+        assert session.query(SecurityFinding).count() == 0

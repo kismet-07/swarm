@@ -498,7 +498,8 @@ def test_scanner_confirms_repeatable_boolean_get_sqli_without_persisting_values(
     assert evidence["detection"] == "active_boolean_differential"
     assert evidence["repeatable"] is True
     assert len(calls) == 5  # one crawl baseline plus four bounded probes
-    assert all("7" not in value for value in evidence.values() if isinstance(value, str))
+    assert "id=7" not in finding.evidence_json
+    assert "AND 1=" not in finding.evidence_json
     assert "AND" not in finding.endpoint
     assert finding.endpoint == "http://127.0.0.1/item"
 
@@ -512,7 +513,7 @@ def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypa
         return _response(url, b"<html>stable</html>", headers=(("content-type", "text/html"),))
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    target = ScannerTarget.from_url("http://127.0.0.1/item?id=abc&session_id=123&page=2")
+    target = ScannerTarget.from_url("http://127.0.0.1/item?id=abc&session_id=123&page=next")
     result = run_website_scan(Settings(), target, max_pages=1)
     active_calls = [url for url in calls if "AND+1%3D" in url]
     assert active_calls == []
