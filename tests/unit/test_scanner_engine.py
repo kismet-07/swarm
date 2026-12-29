@@ -337,3 +337,34 @@ def test_scanner_ignores_generic_syntax_error_for_sql_triage(monkeypatch):
     target = ScannerTarget.from_url("https://example.com/?q=search")
     result = run_website_scan(Settings(), target, max_pages=1)
     assert not any(item.vulnerability_type == "sql_injection" for item in result.findings)
+
+
+def test_scanner_builds_deduplicated_get_parameter_inventory_without_values(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url.endswith("/"):
+            body = (
+                b'<html><a href="/search?q=secret&sort=asc">search</a>'
+                b'<a href="/search?q=other">duplicate route</a>'
+                b'<form method="get" action="/filter?category=private">'
+                b'<input name="term"><input type="hidden" name="csrf" value="sensitive"></form>'
+                b'<script>fetch("/api/items?cursor=private");</script></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"<html></html>", headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=10)
+    inventory = {(item.endpoint, item.parameter) for item in result.get_parameters}
+
+    assert ("https://example.com/search", "q") in inventory
+    assert ("https://example.com/search", "sort") in inventory
+    assert ("https://example.com/filter", "category") in inventory
+    assert ("https://example.com/filter", "term") in inventory
+    assert ("https://example.com/filter", "csrf") in inventory
+    assert ("https://example.com/api/items", "cursor") in inventory
+    assert len(inventory) == len(result.get_parameters)
+    assert all("secret" not in item.endpoint and "private" not in item.endpoint
+               for item in result.get_parameters)

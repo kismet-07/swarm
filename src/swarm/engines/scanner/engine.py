@@ -74,12 +74,21 @@ class ScannerFinding:
 
 
 @dataclass(frozen=True, slots=True)
+class ScannerParameter:
+    """A GET parameter name associated with a value-redacted endpoint."""
+    endpoint: str
+    parameter: str
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
 class ScannerResult:
     target_url: str
     observations: tuple[ScannerObservation, ...]
     findings: tuple[ScannerFinding, ...]
     discovered_urls: tuple[str, ...]
     skipped_out_of_scope: int
+    get_parameters: tuple[ScannerParameter, ...] = ()
 
 
 def _resolve_pinned_ip(target: ScannerTarget) -> str:
@@ -233,6 +242,7 @@ def run_website_scan(
     visited: set[str] = set()
     observations: list[ScannerObservation] = []
     findings: dict[tuple[str, str], ScannerFinding] = {}
+    get_parameter_inventory: dict[tuple[str, str], ScannerParameter] = {}
     skipped = 0
     script_fetches = 0
     sql_findings_added = 0
@@ -250,11 +260,33 @@ def run_website_scan(
             queued.add(candidate)
             queue.append((candidate, 0))
 
+    def record_get_parameters(raw_url: str, names, source: str) -> None:
+        """Store only endpoint paths and parameter names, never query values."""
+        try:
+            parts = urlsplit(raw_url)
+            _request_url(target, raw_url)
+        except (ScopeViolation, ValueError):
+            return
+        endpoint = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
+        for name in names:
+            if (not isinstance(name, str) or not name or len(name) > 256
+                    or any(ord(char) < 0x20 or ord(char) == 0x7f for char in name)):
+                continue
+            key = (endpoint, name)
+            get_parameter_inventory.setdefault(key, ScannerParameter(endpoint, name, source))
+
     while queue and len(observations) < max_pages:
         url, depth = queue.popleft()
         if url in visited:
             continue
         visited.add(url)
+        try:
+            current_query_names = tuple(name for name, _value in parse_qsl(
+                urlsplit(url).query, keep_blank_values=True, max_num_fields=256
+            ))
+            record_get_parameters(url, current_query_names, "visited_url")
+        except ValueError:
+            pass
         if request_callback is not None:
             request_callback(url)
         try:
@@ -396,6 +428,10 @@ def run_website_scan(
                 except ScopeViolation:
                     skipped += 1
                     continue
+                if candidate.method == "GET":
+                    record_get_parameters(candidate.url, (item.name for item in candidate.parameters), "javascript")
+                if candidate.method == "GET":
+                    record_get_parameters(candidate.url, (item.name for item in candidate.parameters), "javascript")
                 if candidate_callback is not None:
                     candidate_callback(candidate.method, candidate.url, tuple(item.name for item in candidate.parameters))
                 if candidate.method == "GET" and candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
@@ -464,6 +500,8 @@ def run_website_scan(
             except ScopeViolation:
                 skipped += 1
                 continue
+            if form.method == "GET":
+                record_get_parameters(form.url, (item.name for item in form.parameters), "get_form")
             if candidate_callback is not None:
                 candidate_callback(form.method, form.url, tuple(item.name for item in form.parameters))
             if form.method == "GET" and form.url not in queued and len(queued) < _MAX_QUEUED_URLS:
@@ -476,6 +514,7 @@ def run_website_scan(
             except ScopeViolation:
                 skipped += 1
                 continue
+            record_get_parameters(candidate.url, (item.name for item in candidate.parameters), "link")
             if candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
                 queued.add(candidate.url)
                 queue.append((candidate.url, depth + 1))
@@ -486,4 +525,5 @@ def run_website_scan(
         findings=tuple(findings.values()),
         discovered_urls=tuple(sorted(visited)),
         skipped_out_of_scope=skipped,
+        get_parameters=tuple(get_parameter_inventory.values()),
     )

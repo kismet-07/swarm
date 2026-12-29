@@ -948,6 +948,24 @@ class MainWindow(QMainWindow):
                 raise ValueError("Worker target mismatch.")
             observations = payload.get("observations")
             findings = payload.get("findings")
+            get_parameters = payload.get("get_parameters", [])
+            if not isinstance(get_parameters, list) or len(get_parameters) > 10000:
+                raise ValueError("Invalid GET parameter inventory.")
+            checked_get_parameters = []
+            seen_get_parameters = set()
+            for candidate in get_parameters:
+                if not isinstance(candidate, dict):
+                    raise ValueError("Invalid GET parameter candidate.")
+                endpoint, parameter, source = candidate.get("endpoint"), candidate.get("parameter"), candidate.get("source")
+                self._validate_scanner_url(target, endpoint)
+                if (urlsplit(endpoint).query or not isinstance(parameter, str) or not parameter
+                        or len(parameter) > 256 or any(ord(c) < 0x20 or ord(c) == 0x7f for c in parameter)
+                        or source not in {"visited_url", "link", "get_form", "javascript"}):
+                    raise ValueError("Invalid or unredacted GET parameter candidate.")
+                key = (endpoint, parameter)
+                if key not in seen_get_parameters:
+                    seen_get_parameters.add(key)
+                    checked_get_parameters.append((endpoint, parameter, source))
             if not isinstance(observations, list) or len(observations) > 250:
                 raise ValueError("Invalid observation count.")
             if not isinstance(findings, list) or len(findings) > 1500:
@@ -1049,6 +1067,13 @@ class MainWindow(QMainWindow):
                     ))
 
             page_count, finding_count = len(checked_observations), len(checked_findings)
+            self.scan_status.setText(
+                f"GET inventory captured: {len(checked_get_parameters)} unique endpoint/parameter pairs. "
+                f"{page_count} pages checked; {finding_count} findings recorded."
+            )
+            for endpoint, parameter, source in checked_get_parameters[:1000]:
+                if self.scan_activity.count() < 2000:
+                    self.scan_activity.addItem(f"GET PARAM  {endpoint}  · {parameter}  [{source}]")
             skipped = payload.get("skipped_out_of_scope", 0)
             if isinstance(skipped, bool) or not isinstance(skipped, int) or not 0 <= skipped <= 10000:
                 skipped = 0
