@@ -2,7 +2,7 @@
 
 SWARM (Security Workflow and Assessment Research Management) is an independent modular desktop platform for authorized web application, API, and database security assessments. The current development target is Linux/Kali Linux.
 
-> **Repository status:** The desktop GUI, passive discovery/import pipeline, Findings workflow, same-origin crawler, and dedicated native SQL Injection Workbench are implemented. The dedicated SQLi engine currently performs active assessment of selected **GET query parameters** using boolean-differential, error-signal, time-based, and UNION-marker techniques, plus DBMS fingerprinting and limited metadata enumeration. The broader advanced SQLi capabilities listed in the roadmap are **not implemented** until their checkboxes are completed and verified. Do not infer support from a planned item.
+> **Repository status:** The desktop GUI, Findings workflow, same-origin crawler, concurrent initial detection worker, and dedicated native SQL Injection Workbench are implemented. The SQLi engine performs bounded GET query and supported POST form checks during general scans, plus operator-triggered GET/POST workbench assessment using boolean-differential and repeatable error-signal techniques. Other advanced SQLi capabilities remain partial or planned. The broader advanced SQLi capabilities listed in the roadmap are **not implemented** until their checkboxes are completed and verified. Do not infer support from a planned item.
 
 ## Target Architecture — Product Baseline
 
@@ -10,7 +10,7 @@ This section is the product and engineering baseline for SWARM. Future implement
 
 ### Core operating model
 
-SWARM runs its general scan in **two strictly sequential phases**. Worker 1 completes the full bounded crawl and input inventory first. Worker 2 remains idle until Worker 1 has completed, then performs initial vulnerability checks against the collected discovery results.
+SWARM runs Worker 1 and Worker 2 **concurrently**. Worker 1 continuously crawls the authorized scope and publishes each newly discovered input to a bounded discovery queue. Worker 2 consumes those inputs immediately while the crawl continues. Bounded backpressure prevents unbounded queue growth; scan completion waits for both workers to finish.
 
 ```text
                          ┌─────────────────────────┐
@@ -31,13 +31,12 @@ SWARM runs its general scan in **two strictly sequential phases**. Worker 1 comp
                  │ forms, APIs,     │
                  │ parameters       │
                  └────────┬─────────┘
-                          │ crawl fully completed
+                          │
                  ┌────────▼─────────┐
-                 │ Phase handoff    │
-                 │ freeze discovery │
-                 │ input inventory  │
+                 │ Bounded discovery│
+                 │ input queue      │
                  └────────┬─────────┘
-                          │ start only after Worker 1 exits
+                          │ stream discoveries
                  ┌────────▼─────────┐
                  │ Worker 2         │
                  │ Initial Detection│
@@ -73,7 +72,7 @@ SWARM runs its general scan in **two strictly sequential phases**. Worker 1 comp
 - Build a bounded, value-redacted input inventory for Worker 2. Do not start vulnerability probes during discovery.
 
 **Worker 2 — Initial vulnerability detection**
-- Remain idle while Worker 1 is crawling. Start only after Worker 1 has completely returned and the discovery phase is marked complete.
+- Start before or alongside Worker 1 and consume each discovered GET parameter or eligible POST form field from the bounded queue while crawling continues.
 - Run applicable passive analysis and bounded, low-impact initial checks for supported vulnerability classes.
 - Create a candidate only when there is a meaningful signal; discovery by itself is not a vulnerability.
 - Attach evidence, affected endpoint/input, method/location, confidence and potential severity.
@@ -86,6 +85,20 @@ SWARM runs its general scan in **two strictly sequential phases**. Worker 1 comp
 - Workers perform network work; a central persistence layer owns database writes and transactions.
 - A failure in one worker or one assessment must not discard other workers' completed results.
 - Scan completion must account for queued and active detection/verification tasks; do not report fully complete while work remains.
+
+### Detection severity and confidence policy
+
+- Severity represents potential impact, not certainty. Confidence represents evidence strength; status represents workflow state.
+- A repeatable active boolean or quote-induced database-error differential is an SQLi candidate with **HIGH potential severity**, even while its status remains **Awaiting Verification**. Confidence must reflect the strength of the differential and must not be used to lower severity.
+- A passive database-error signature is a **LOW-severity triage/disclosure signal**, not proof that the selected parameter is injectable. It remains distinct in its title and evidence until active parameter influence is demonstrated.
+- Worker 2 findings are candidates. The SQLi Workbench is reserved for explicit operator-triggered verification; Worker 2 must report only to the general Scan Activity and Findings workflow.
+
+### POST form source/action context
+
+- A POST finding records both the form's action endpoint and the source page that contained the form.
+- The operator SQLi Workbench re-fetches the source page, finds the form by its action endpoint and selected field, and submits only bounded synthetic values.
+- Safe ephemeral CSRF defaults may be used for that assessment session. Challenge/answer controls and original submitted values are not replayed or persisted.
+- If the source page or matching form is no longer available, report a clear assessment error instead of silently treating the POST action URL as the form page.
 
 ### Findings and prioritization
 
@@ -264,9 +277,9 @@ The SQLi Workbench is a separate selected-request assessment workflow. It does n
 
 **Current SQLi limitations:**
 
-- Active injection locations are **GET query parameters only**.
+- Active injection locations currently include GET query parameters and selected read-oriented URL-encoded POST form fields.
 - The Workbench cookie field supplies session context; it does not mean cookie values are actively fuzzed.
-- POST form bodies, JSON bodies, custom headers, and cookie parameters are not active injection locations.
+- POST form checks are limited to eligible read-oriented forms and use synthetic values plus safe ephemeral form defaults. JSON bodies, custom headers, and cookie parameters are not active injection locations.
 - UNION testing confirms a reflected canary; it does not retrieve application records.
 - Metadata enumeration is currently limited to version/banner and current database name for supported profiles. It does not enumerate schemas, tables, columns, users, or data.
 - Stacked queries, out-of-band SQLi, and second-order SQLi are not implemented.
@@ -287,7 +300,7 @@ The following three phases consolidate the detailed milestones below. They are t
 
 - [x] Keep existing GET query parameter testing as the regression baseline.
 - [x] Add a bounded DBMS-specific boolean predicate family for MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2.
-- [ ] URL-encoded POST form parameter injection.
+- [~] Selected URL-encoded POST form parameter injection for bounded read-oriented forms; broader form coverage and location-specific controls remain open.
 - [ ] JSON scalar property injection, including bounded nested paths.
 - [ ] Selected custom header injection with transport/framing headers excluded.
 - [ ] Cookie parameter injection, distinct from the session cookie used for authentication.
@@ -350,7 +363,7 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 ### Milestone C — Active injection-location coverage
 
 - [ ] URL query parameters (existing location; regression coverage maintained).
-- [ ] URL-encoded POST form parameters.
+- [~] Selected read-oriented URL-encoded POST form parameters; broaden form coverage and verification.
 - [ ] Multipart form fields (file upload contents excluded by default).
 - [ ] JSON object properties, including nested objects and arrays with bounded traversal.
 - [ ] Custom request headers, excluding transport/security-sensitive headers by default.

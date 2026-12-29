@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import json
 import re
 
@@ -24,8 +24,32 @@ def scanner_process_entry(
     credential_receiver: Any = None,
     start_url: str | None = None,
 ) -> None:
+    """Run Worker 1 discovery and Worker 2 detection concurrently.
+
+    Worker 1 publishes each newly discovered input to a bounded queue. Worker 2
+    consumes that queue immediately; it does not wait for the crawl to finish
+    and never writes to the SQLi operator workbench event stream.
+    """
+    import queue
+
     cookie_header = ""
     stage = "worker_initialization"
+    detector = None
+    detection_queue = queue.Queue(maxsize=256)
+    stop_detection = object()
+    detection_findings: list[Any] = []
+    observed_payloads: list[dict[str, Any]] = []
+    detection_limits = {"parameters": 0, "requests": 0}
+    stats = {
+        "total": 0, "processed": 0, "checked": 0, "checked_get": 0,
+        "checked_post": 0, "skipped_unsupported": 0, "skipped_budget": 0,
+        "failed": 0, "total_get": 0, "total_post": 0,
+    }
+    seen_inputs: set[tuple[str, str, str]] = set()
+    max_detection_inputs = 10000
+    max_detection_parameters = 75
+    max_detection_requests = 900
+
     try:
         if credential_receiver is not None:
             try:
@@ -35,245 +59,287 @@ def scanner_process_entry(
         settings = Settings(**settings_data)
         target = ScannerTarget.from_url(target_url)
 
+        from swarm.engines.scanner.engine import (
+            _active_get_boolean_finding, _active_get_error_finding,
+            _active_post_findings,
+        )
+
         def report_request_started(url: str) -> None:
-            event_queue.put({
-                "type": "request_started",
-                "url": url[:2048],
-            })
+            event_queue.put({"type": "request_started", "url": url[:2048]})
 
         def report_candidate(method: str, url: str, parameters: tuple[str, ...]) -> None:
             event_queue.put({
-                "type": "candidate",
-                "method": method[:10],
-                "url": url[:2048],
+                "type": "candidate", "method": method[:10], "url": url[:2048],
                 "parameters": [name[:256] for name in parameters[:256]],
             })
 
-        observed_payloads: list[dict[str, Any]] = []
-
-        def report_payload(method: str, parameter: str, payload: str, condition: str, repetition: int, status_code: int) -> None:
-            # Never expose original request values in activity or evidence UI.
+        def report_payload(method: str, parameter: str, payload: str, condition: str,
+                           repetition: int, status_code: int) -> None:
+            # Preserve redacted evidence for the Scan Activity panel only.
             suffixes = (
-                " OR 1=1", " OR 1=2",
-                "' OR '1'='1", "' OR '1'='2",
-                "'", '"',
+                " OR 1=1", " OR 1=2", "' OR '1'='1", "' OR '1'='2", "'", '"',
             )
             suffix = next((item for item in suffixes if payload.endswith(item)), "")
-            safe_payload = "<redacted>" + suffix
             observed_payloads.append({
-                "method": method, "parameter": parameter, "payload": safe_payload,
-                "condition": condition, "repetition": repetition, "status": status_code,
-            })
-            event_queue.put({
-                "type": "sqli_probe",
-                "technique": "boolean" if condition in {"true", "false"} else "error",
+                "method": method, "parameter": parameter,
+                "payload": "<redacted>" + suffix, "condition": condition,
                 "repetition": repetition, "status": status_code,
             })
 
         def report_progress(done: int, maximum: int, url: str, status: int) -> None:
             event_queue.put({
-                "type": "progress",
-                "done": done,
-                "maximum": maximum,
-                "url": url[:2048],
-                "status": status,
+                "type": "progress", "done": done, "maximum": maximum,
+                "url": url[:2048], "status": status,
             })
 
-        from swarm.engines.scanner.engine import _active_get_boolean_finding, _active_get_error_finding, _active_post_findings
-        detection_findings = []
-        detection_limits = {"parameters": 0, "requests": 0}
-        pending_detection_jobs: list[tuple[str, Any, tuple[tuple[str, str], ...]]] = []
-        pending_detection_keys: set[tuple[str, tuple[str, ...]]] = set()
-        pending_post_jobs: list[tuple[str, tuple[Any, ...]]] = []
-        pending_post_keys: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
-        max_detection_inputs = 10000
+        def parameter_priority(name: str) -> int:
+            normalized = name.lower()
+            if normalized == "id" or normalized.endswith("_id") or normalized in {
+                "item", "product", "user", "username", "category", "isbn", "bookisbn",
+            }:
+                return 0
+            if normalized in {"q", "query", "search", "term", "lookup", "page", "keyword"}:
+                return 1
+            return 2
 
-        def publish_detection(url, baseline, pairs):
+        def enqueue_detection(item: tuple) -> None:
+            if stats["total"] >= max_detection_inputs:
+                event_queue.put({"type": "detection_skipped", "reason": "discovery_input_limit"})
+                return
+            stats["total"] += 1
+            if item[2] == "GET":
+                stats["total_get"] += 1
+            else:
+                stats["total_post"] += 1
+            # Bounded backpressure prevents unbounded memory growth while
+            # guaranteeing discovered inputs are not silently dropped.
+            detection_queue.put(item)
+
+        def publish_detection(url, baseline, pairs) -> None:
             normalized_pairs = tuple((str(name), str(value)) for name, value in pairs[:256])
-            key = (url, tuple(name for name, _value in normalized_pairs))
-            if key in pending_detection_keys:
-                return
-            current_count = sum(len(item[2]) for item in pending_detection_jobs)
-            if current_count + len(normalized_pairs) > max_detection_inputs:
-                event_queue.put({"type": "detection_skipped", "reason": "discovery_input_limit"})
-                return
-            pending_detection_keys.add(key)
-            pending_detection_jobs.append((url, baseline, normalized_pairs))
+            for name, value in normalized_pairs:
+                key = ("GET", url, name)
+                if key in seen_inputs:
+                    continue
+                seen_inputs.add(key)
+                priority = parameter_priority(name)
+                value_priority = 0 if value.isdigit() else 1
+                enqueue_detection((priority, value_priority, "GET", url, baseline, name, value, ()))
 
-        def publish_post_detection(url, _page_observation, parameters):
+        def publish_post_detection(url, page_observation, parameters) -> None:
             safe_parameters = tuple(parameters[:256])
-            signature = tuple((item.name, item.input_type) for item in safe_parameters)
-            key = (url, signature)
-            if key in pending_post_keys:
+            parameter_names = {item.name.lower() for item in safe_parameters}
+            if not (
+                parameter_names & {
+                    "id", "user_id", "userid", "username", "search", "q", "query",
+                    "lookup", "product_id", "item_id", "isbn", "bookisbn",
+                }
+                or any(item.input_type.lower() == "search" for item in safe_parameters)
+            ):
                 return
-            if sum(len(item[1]) for item in pending_post_jobs) + len(safe_parameters) > max_detection_inputs:
-                event_queue.put({"type": "detection_skipped", "reason": "discovery_input_limit"})
+            if parameter_names & {
+                "delete", "delete_account", "purchase", "checkout", "transfer",
+                "confirm_purchase",
+            }:
                 return
-            pending_post_keys.add(key)
-            pending_post_jobs.append((url, safe_parameters))
+
+            base_pairs: list[tuple[str, str]] = []
+            testable = []
+            for item in safe_parameters:
+                name = item.name
+                input_type = item.input_type.lower()
+                if (
+                    not name or len(name) > 128
+                    or any(ord(char) < 0x20 or ord(char) == 0x7f for char in name)
+                    or item.location != "body" or name.lower() == "answer"
+                    or "challenge" in name.lower()
+                ):
+                    continue
+                if re.search(
+                    r"(?i)(pass(?:word)?|token|secret|session|auth|csrf|key|cookie|credential|email)",
+                    name,
+                ):
+                    if input_type == "hidden" and re.search(r"(?i)(csrf|_token$)", name):
+                        base_pairs.append((name, item.default_value))
+                    elif input_type == "password":
+                        base_pairs.append((name, ""))
+                    elif input_type == "email":
+                        base_pairs.append((name, "swarm@example.invalid"))
+                    continue
+                if input_type == "file":
+                    continue
+                if input_type in {"radio", "checkbox"} and not item.selected:
+                    continue
+                if input_type in {"hidden", "select", "submit", "radio", "checkbox"}:
+                    value = item.default_value or ("submit" if input_type == "submit" else "")
+                    base_pairs.append((name, value))
+                elif input_type in {"text", "search", "number", "textarea"}:
+                    base_pairs.append((name, ""))
+                    testable.append(item)
+
+            for item in testable:
+                key = ("POST", url, item.name)
+                if key in seen_inputs:
+                    continue
+                seen_inputs.add(key)
+                original = (
+                    "1" if item.input_type.lower() == "number"
+                    or item.name.lower() == "id"
+                    or item.name.lower().endswith("_id")
+                    else "swarmprobe"
+                )
+                pairs = tuple(
+                    (name, original if name == item.name else value)
+                    for name, value in base_pairs
+                )
+                page_parts = urlsplit(page_observation.url)
+                try:
+                    safe_page_query = [
+                        (name, value) for name, value in parse_qsl(
+                            page_parts.query, keep_blank_values=True, max_num_fields=128
+                        )
+                        if not re.search(
+                            r"(?i)(pass(?:word)?|token|secret|session|auth|csrf|key|cookie|credential|email)",
+                            name,
+                        )
+                        and value.isascii()
+                        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value)
+                    ]
+                except ValueError:
+                    safe_page_query = []
+                safe_page_url = urlunsplit((
+                    page_parts.scheme, page_parts.netloc, page_parts.path or "/",
+                    urlencode(safe_page_query), "",
+                ))
+                enqueue_detection((
+                    parameter_priority(item.name), 0 if original.isdigit() else 1,
+                    "POST", url, None, item.name, original, pairs, safe_page_url,
+                ))
+
+        def detection_worker() -> None:
+            while True:
+                item = detection_queue.get()
+                if item is stop_detection:
+                    break
+                _priority, _value_priority, method, url, baseline, parameter, value, form_pairs, form_page_url = item
+                if (
+                    not value or len(value) > 128 or not value.isascii()
+                    or re.search(
+                        r"(?i)(pass(?:word)?|token|secret|session|auth|csrf|key|cookie|credential|email)",
+                        parameter,
+                    )
+                ):
+                    stats["skipped_unsupported"] += 1
+                    stats["processed"] += 1
+                    event_queue.put({
+                        "type": "detection_progress", "done": stats["processed"],
+                        "total": max(stats["total"], stats["processed"]),
+                    })
+                    continue
+
+                request_cost = 17 if method == "POST" else 8
+                if (
+                    stats["checked"] >= max_detection_parameters
+                    or detection_limits["requests"] + request_cost > max_detection_requests
+                ):
+                    stats["skipped_budget"] += 1
+                    stats["processed"] += 1
+                    continue
+
+                stats["checked"] += 1
+                stats["checked_post" if method == "POST" else "checked_get"] += 1
+                detection_limits["parameters"] = stats["checked"]
+                detection_limits["requests"] += request_cost
+                event_queue.put({
+                    "type": "detection_started", "method": method,
+                    "parameter": parameter,
+                })
+
+                def report_probe(probe_method, name, payload, condition, repetition, status):
+                    technique = "error" if condition.startswith("error_") else "boolean"
+                    event_queue.put({
+                        "type": "detection_probe", "technique": technique,
+                        "repetition": repetition, "status": status,
+                    })
+                    report_payload(probe_method, name, payload, condition, repetition, status)
+
+                try:
+                    if method == "GET":
+                        error_finding = _active_get_error_finding(
+                            target, url, parameter, baseline, settings, cookie_header,
+                            payload_callback=report_probe,
+                        )
+                        boolean_finding = _active_get_boolean_finding(
+                            target, url, parameter, baseline, settings, cookie_header,
+                            payload_callback=report_probe,
+                        )
+                        findings = tuple(
+                            item for item in (error_finding, boolean_finding)
+                            if item is not None
+                        )
+                    else:
+                        findings = _active_post_findings(
+                            target, url, parameter, form_pairs, value, settings,
+                            cookie_header, payload_callback=report_probe,
+                            form_page_url=form_page_url,
+                        )
+                except Exception:
+                    stats["failed"] += 1
+                    findings = ()
+                    event_queue.put({"type": "detection_failed", "error_type": "DetectionError"})
+
+                for finding in findings:
+                    detection_findings.append(finding)
+                    event_queue.put({
+                        "type": "detection_candidate",
+                        "vulnerability_type": finding.vulnerability_type,
+                        "title": finding.title[:200], "severity": finding.severity,
+                        "confidence": finding.confidence, "endpoint": finding.endpoint[:2048],
+                        "parameter": finding.parameter[:128], "summary": finding.summary[:2000],
+                        "evidence_json": finding.evidence_json[:4096],
+                    })
+                if not findings:
+                    event_queue.put({
+                        "type": "detection_finished", "parameter": parameter,
+                        "result": "no_signal",
+                    })
+                stats["processed"] += 1
+                event_queue.put({
+                    "type": "detection_progress", "done": stats["processed"],
+                    "total": max(stats["total"], stats["processed"]),
+                })
+
+            event_queue.put({
+                "type": "detection_summary",
+                "total": stats["total"], "checked": stats["checked"],
+                "checked_get": stats["checked_get"], "checked_post": stats["checked_post"],
+                "total_get": stats["total_get"], "total_post": stats["total_post"],
+                "skipped_unsupported": stats["skipped_unsupported"],
+                "skipped_budget": stats["skipped_budget"], "failed": stats["failed"],
+                "request_budget": max_detection_requests,
+            })
 
         event_queue.put({"type": "worker_stage", "worker": "discovery", "state": "running"})
+        event_queue.put({"type": "worker_stage", "worker": "detection", "state": "running"})
+        detector = Thread(target=detection_worker, name="swarm-worker-2-detection", daemon=True)
+        detector.start()
 
         stage = "crawl_and_assessment"
         result = run_website_scan(
-            settings,
-            target,
-            max_pages=max_pages,
+            settings, target, max_pages=max_pages,
             progress_callback=report_progress,
             request_callback=report_request_started,
             candidate_callback=report_candidate,
-            cookie_header=cookie_header,
-            start_url=start_url,
+            cookie_header=cookie_header, start_url=start_url,
             payload_callback=report_payload,
             detection_callback=publish_detection,
             post_detection_callback=publish_post_detection,
         )
         event_queue.put({"type": "worker_stage", "worker": "discovery", "state": "completed"})
-        max_detection_parameters = 75
-        max_detection_requests = 900
-        detection_inputs = []
-        seen_detection_inputs = set()
-        def parameter_priority(name):
-            normalized = name.lower()
-            if normalized == 'id' or normalized.endswith('_id') or normalized in {'item', 'product', 'user', 'username', 'category', 'isbn', 'bookisbn'}:
-                return 0
-            if normalized in {'q', 'query', 'search', 'term', 'lookup', 'page', 'keyword'}:
-                return 1
-            return 2
-        for input_url, input_baseline, input_pairs in pending_detection_jobs:
-            for input_parameter, input_value in input_pairs:
-                input_key = ('GET', input_url, input_parameter)
-                if input_key in seen_detection_inputs:
-                    continue
-                seen_detection_inputs.add(input_key)
-                value_priority = 0 if input_value.isdigit() else 1
-                detection_inputs.append((parameter_priority(input_parameter), value_priority, 'GET', input_url, input_baseline, input_parameter, input_value, ()))
-        for form_url, parameters in pending_post_jobs:
-            base_pairs = []
-            testable = []
-            parameter_names = {item.name.lower() for item in parameters}
-            if not (parameter_names & {'id', 'user_id', 'userid', 'username', 'search', 'q', 'query', 'lookup', 'product_id', 'item_id', 'isbn', 'bookisbn'}
-                    or any(item.input_type == 'search' for item in parameters)):
-                continue
-            if parameter_names & {'delete', 'delete_account', 'purchase', 'checkout', 'transfer', 'confirm_purchase'}:
-                continue
-            for item in parameters:
-                name = item.name
-                input_type = item.input_type.lower()
-                if (not name or len(name) > 128 or any(ord(char) < 0x20 or ord(char) == 0x7f for char in name)
-                        or item.location != 'body' or name.lower() == 'answer' or 'challenge' in name.lower()):
-                    continue
-                if re.search(r'(?i)(pass(?:word)?|token|secret|session|auth|csrf|key|cookie|credential|email)', name):
-                    if input_type == 'hidden' and re.search(r'(?i)(csrf|_token$)', name):
-                        base_pairs.append((name, item.default_value))
-                    elif input_type == 'password':
-                        base_pairs.append((name, ''))
-                    elif input_type == 'email':
-                        base_pairs.append((name, 'swarm@example.invalid'))
-                    continue
-                if input_type == 'file':
-                    continue
-                if input_type in {'radio', 'checkbox'} and not item.selected:
-                    continue
-                if input_type in {'hidden', 'select', 'submit', 'radio', 'checkbox'}:
-                    value = item.default_value
-                    if input_type == 'submit' and not value:
-                        value = 'submit'
-                    base_pairs.append((name, value))
-                elif input_type in {'text', 'search', 'number', 'textarea'}:
-                    base_pairs.append((name, ''))
-                    testable.append(item)
-            for item in testable:
-                input_key = ('POST', form_url, item.name)
-                if input_key in seen_detection_inputs:
-                    continue
-                seen_detection_inputs.add(input_key)
-                original = '1' if item.input_type == 'number' or item.name.lower() == 'id' or item.name.lower().endswith('_id') else 'swarmprobe'
-                pairs = [(name, original if name == item.name else value) for name, value in base_pairs]
-                value_priority = 0 if original.isdigit() else 1
-                detection_inputs.append((parameter_priority(item.name), value_priority, 'POST', form_url, None, item.name, original, tuple(pairs)))
-        detection_inputs.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[5]))
-        detection_total = len(detection_inputs)
-        total_get = sum(1 for item in detection_inputs if item[2] == 'GET')
-        total_post = detection_total - total_get
-        event_queue.put({"type": "worker_stage", "worker": "detection", "state": "running", "total_inputs": detection_total})
-        def detection_worker() -> None:
-            processed = 0
-            checked = 0
-            checked_get = 0
-            checked_post = 0
-            skipped_unsupported = 0
-            skipped_budget = 0
-            failed = 0
-            def report_progress() -> None:
-                event_queue.put({"type": "detection_progress", "done": processed, "total": detection_total})
-            def publish_candidate(finding) -> None:
-                detection_findings.append(finding)
-                event_queue.put({
-                    "type": "detection_candidate", "vulnerability_type": finding.vulnerability_type,
-                    "title": finding.title[:200], "severity": finding.severity,
-                    "confidence": finding.confidence, "endpoint": finding.endpoint[:2048],
-                    "parameter": finding.parameter[:128], "summary": finding.summary[:2000],
-                    "evidence_json": finding.evidence_json[:4096],
-                })
-            for index, (_priority, _value_priority, method, url, baseline, parameter, value, form_pairs) in enumerate(detection_inputs):
-                if (not value or len(value) > 128 or not value.isascii()
-                        or re.search(r'(?i)(pass(?:word)?|token|secret|session|auth|csrf|key|cookie|credential|email)', parameter)):
-                    skipped_unsupported += 1
-                    processed += 1
-                    report_progress()
-                    continue
-                request_cost = 17 if method == 'POST' else 8
-                if checked >= max_detection_parameters or detection_limits['requests'] + request_cost > max_detection_requests:
-                    skipped_budget = detection_total - index
-                    processed = detection_total
-                    report_progress()
-                    break
-                checked += 1
-                if method == 'GET':
-                    checked_get += 1
-                else:
-                    checked_post += 1
-                detection_limits['parameters'] = checked
-                detection_limits['requests'] += request_cost
-                event_queue.put({"type": "detection_started", "method": method, "parameter": parameter})
-                def report_probe(probe_method, name, payload, condition, repetition, status):
-                    technique = "error" if condition.startswith("error_") else "boolean"
-                    event_queue.put({"type": "detection_probe", "technique": technique,
-                                     "repetition": repetition, "status": status})
-                    report_payload(probe_method, name, payload, condition, repetition, status)
-                try:
-                    if method == 'GET':
-                        error_finding = _active_get_error_finding(target, url, parameter, baseline, settings, cookie_header, payload_callback=report_probe)
-                        boolean_finding = _active_get_boolean_finding(target, url, parameter, baseline, settings, cookie_header, payload_callback=report_payload)
-                        findings = tuple(item for item in (error_finding, boolean_finding) if item is not None)
-                    else:
-                        findings = _active_post_findings(target, url, parameter, form_pairs, value, settings, cookie_header, payload_callback=report_payload)
-                except Exception:
-                    failed += 1
-                    processed += 1
-                    event_queue.put({"type": "detection_failed", "error_type": "DetectionError"})
-                    report_progress()
-                    continue
-                for finding in findings:
-                    publish_candidate(finding)
-                if not findings:
-                    event_queue.put({"type": "detection_finished", "parameter": parameter, "result": "no_signal"})
-                processed += 1
-                report_progress()
-            event_queue.put({
-                "type": "detection_summary", "total": detection_total, "checked": checked,
-                "checked_get": checked_get, "checked_post": checked_post,
-                "total_get": total_get, "total_post": total_post,
-                "skipped_unsupported": skipped_unsupported, "skipped_budget": skipped_budget,
-                "failed": failed, "request_budget": max_detection_requests,
-            })
-        detector = Thread(target=detection_worker, name="swarm-worker-2-detection", daemon=True)
-        detector.start()
-        # Do not publish completion while Worker 2 is still running.
-        # Bounded HTTP timeouts and process-level cancellation govern this phase.
+        detection_queue.put(stop_detection)
         detector.join()
         event_queue.put({"type": "worker_stage", "worker": "detection", "state": "completed"})
+
         result = result.__class__(
             target_url=result.target_url, observations=result.observations,
             findings=tuple((*result.findings, *detection_findings)),
@@ -281,15 +347,10 @@ def scanner_process_entry(
             skipped_out_of_scope=result.skipped_out_of_scope,
             get_parameters=result.get_parameters, post_parameters=result.post_parameters,
         )
-        confirmed_boolean = any(
-            finding.vulnerability_type == "sql_injection"
-            and '"detection":"active_boolean_differential"' in finding.evidence_json
-            for finding in result.findings
-        )
-        if confirmed_boolean:
-            for item in observed_payloads:
-                if item["condition"] in {"true", "false"}:
-                    event_queue.put({"type": "sqli_payload_evidence", **item})
+
+        for item in observed_payloads:
+            if item["condition"] in {"true", "false"}:
+                event_queue.put({"type": "sqli_payload_evidence", **item})
 
         stage = "serialize_scan_result"
         event_queue.put({
@@ -298,10 +359,8 @@ def scanner_process_entry(
             "skipped_out_of_scope": result.skipped_out_of_scope,
             "observations": [
                 {
-                    "url": item.url,
-                    "status_code": item.status_code,
-                    "duration_ms": item.duration_ms,
-                    "response_bytes": item.response_bytes,
+                    "url": item.url, "status_code": item.status_code,
+                    "duration_ms": item.duration_ms, "response_bytes": item.response_bytes,
                     "body_sha256": item.body_sha256,
                 }
                 for item in result.observations
@@ -320,32 +379,28 @@ def scanner_process_entry(
             ],
             "findings": [
                 {
-                    "vulnerability_type": item.vulnerability_type,
-                    "title": item.title,
-                    "severity": item.severity,
-                    "confidence": item.confidence,
-                    "endpoint": item.endpoint,
-                    "parameter": item.parameter,
-                    "summary": item.summary,
-                    "evidence_json": item.evidence_json,
+                    "vulnerability_type": item.vulnerability_type, "title": item.title,
+                    "severity": item.severity, "confidence": item.confidence,
+                    "endpoint": item.endpoint, "parameter": item.parameter,
+                    "summary": item.summary, "evidence_json": item.evidence_json,
                 }
                 for item in result.findings
             ],
         })
     except Exception as exc:
-        # ValueError messages in this worker are bounded, application-authored
-        # validation details; never forward arbitrary exception text that could
-        # contain request URLs, credentials, or response content.
+        if detector is not None and detector.is_alive():
+            try:
+                detection_queue.put(stop_detection, timeout=2)
+                detector.join(timeout=10)
+            except Exception:
+                pass
         reason = str(exc)[:240] if isinstance(exc, ValueError) else ""
         event_queue.put({
-            "type": "error",
-            "error_type": type(exc).__name__,
-            "stage": stage,
-            "reason": reason,
+            "type": "error", "error_type": type(exc).__name__,
+            "stage": stage, "reason": reason,
         })
     finally:
         cookie_header = ""
-
 
 
 def _safe_post_form_context(parameters, selected_parameter: str):
@@ -394,6 +449,7 @@ def sqli_assessment_process_entry(
     event_queue: Any, settings_data: dict[str, Any], target_url: str,
     max_pages: int = 1, credential_receiver: Any = None,
     start_url: str | None = None, parameter: str = "", method: str = "GET",
+    post_url: str | None = None,
 ) -> None:
     """Run the independent SQLi engine against one observed GET or POST input."""
     cookie_header = ""
@@ -446,11 +502,13 @@ def sqli_assessment_process_entry(
             from swarm.engines.discovery import parse_html_document
             page = baseline.body.decode("utf-8", errors="replace")
             discovery = parse_html_document(page, start_url)
-            start_path = urlsplit(start_url).path
+            action_url = post_url or start_url
+            action_parts = urlsplit(action_url)
             matching_form = next((
                 form for form in discovery.forms
                 if form.method == "POST"
-                and urlsplit(form.url).path == start_path
+                and urlsplit(form.url).netloc.lower() == action_parts.netloc.lower()
+                and urlsplit(form.url).path == action_parts.path
                 and any(item.name == parameter for item in form.parameters)
             ), None)
             if matching_form is None:
@@ -461,6 +519,7 @@ def sqli_assessment_process_entry(
             findings = _active_post_findings(
                 target, matching_form.url, parameter, form_pairs, original,
                 settings, cookie_header, payload_callback=report,
+                form_page_url=start_url,
             )
             result_fingerprint = fingerprint.display_name
             result_confidence = fingerprint.confidence

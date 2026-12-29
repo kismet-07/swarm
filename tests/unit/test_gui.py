@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from swarm.config import Settings
-from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow, _safe_preview_html
+from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow, _safe_response_header_value, _safe_preview_html
 from swarm.gui.finding_evidence import FindingEvidenceDialog
 from swarm.storage.database import Database
 from swarm.security.scanner_scope import ScannerTarget
@@ -191,7 +191,7 @@ def test_sqli_workbench_has_editable_get_post_request_context(window):
     })
     assert window.pages.currentIndex() == 2
     assert window.sqli_method.currentText() == "POST"
-    assert window.sqli_url.text() == "https://example.com/search"
+    assert window.sqli_url.text() == "https://example.com/search?id=1"
     assert window.sqli_parameter.text() == "id"
     assert not window.sqli_post_fields.isHidden()
     window.sqli_method.setCurrentText("GET")
@@ -968,11 +968,15 @@ def test_persisted_post_sqli_finding_preserves_method_in_workbench(window):
     finding_id = _insert_finding(window)
     with window.database.sessions.begin() as session:
         record = session.get(SecurityFinding, finding_id)
-        record.evidence_json = json.dumps({"method": "POST", "detection": "active_error_signal"})
+        record.evidence_json = json.dumps({
+            "method": "POST", "detection": "active_error_signal",
+            "form_page_url": "http://127.0.0.1/mutillidae/search.php",
+        })
     window._refresh_findings()
     context = window._selected_finding_context(0)
     assert context is not None
     assert context["method"] == "POST"
+    assert context["form_page_url"] == "http://127.0.0.1/mutillidae/search.php"
     window._load_sqli_request(context)
     assert window.sqli_method.currentText() == "POST"
     assert "?" not in window.sqli_url.text()
@@ -1074,15 +1078,25 @@ def test_worker_two_candidate_is_persisted_before_scan_completion(window):
         "dbms_signals": [{"vendor": "mysql", "signature": "mysql_syntax"}],
         "baseline_dbms_signals": [], "probe_statuses": [200, 200, 200, 200],
         "repeatable": True, "payload_values_stored": False,
+        "form_page_url": "http://127.0.0.1/search.php",
         "confirmation": "candidate_requires_independent_verification",
     })
     error_event = {
         "endpoint": "http://127.0.0.1/item", "parameter": "id",
         "title": "Possible error-based SQL injection (mysql)",
-        "severity": "medium", "confidence": 65,
+        "severity": "high", "confidence": 65,
         "summary": "A repeatable DBMS error signature appeared after quote probes.",
         "evidence_json": error_evidence,
     }
     assert window._persist_live_detection_candidate(error_event)
     with window.database.sessions() as session:
         assert session.query(SecurityFinding).count() == 2
+
+
+
+def test_response_headers_redact_session_and_authorization_values():
+    assert _safe_response_header_value(
+        "set-cookie", "PHPSESSID=secret-session-value; path=/; SameSite=Lax"
+    ) == "PHPSESSID=<redacted>; path=/; SameSite=Lax"
+    assert _safe_response_header_value("authorization", "Bearer secret-token") == "<redacted>"
+    assert _safe_response_header_value("content-type", "text/html; charset=UTF-8") == "text/html; charset=UTF-8"

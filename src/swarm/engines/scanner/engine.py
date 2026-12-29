@@ -441,7 +441,7 @@ def _active_get_error_finding(
     return ScannerFinding(
         vulnerability_type="sql_injection",
         title=f"Possible error-based SQL injection ({', '.join(vendors)})",
-        severity="medium",
+        severity="high",
         confidence=65,
         endpoint=endpoint,
         parameter=parameter,
@@ -460,6 +460,7 @@ def _active_post_findings(
     settings: Settings,
     cookie_header: str,
     payload_callback=None,
+    form_page_url: str | None = None,
 ) -> tuple[ScannerFinding, ...]:
     """Run bounded repeatable SQLi checks against one safe POST form field.
 
@@ -527,6 +528,7 @@ def _active_post_findings(
         endpoint = urlunsplit((endpoint_parts.scheme, endpoint_parts.netloc, endpoint_parts.path or "/", "", ""))
         evidence = {
             "method": "POST", "detection": "active_error_signal",
+            "form_page_url": form_page_url or url,
             "technique": "repeatable_quote_error_probe",
             "dbms_signals": [{"vendor": item.vendor, "signature": item.signature}
                              for item in detected.values()],
@@ -539,7 +541,7 @@ def _active_post_findings(
         findings.append(ScannerFinding(
             vulnerability_type="sql_injection",
             title=f"Possible error-based SQL injection ({', '.join(vendors)})",
-            severity="medium", confidence=65, endpoint=endpoint, parameter=parameter,
+            severity="high", confidence=65, endpoint=endpoint, parameter=parameter,
             summary="A DBMS-specific error signature appeared after POST quote probes, was absent from baseline, and repeated.",
             evidence_json=json.dumps(evidence, separators=(",", ":")),
         ))
@@ -581,6 +583,7 @@ def _active_post_findings(
         endpoint = urlunsplit((endpoint_parts.scheme, endpoint_parts.netloc, endpoint_parts.path or "/", "", ""))
         evidence = {
             "method": "POST", "detection": "active_boolean_differential",
+            "form_page_url": form_page_url or url,
             "technique": f"{context}_boolean_pair", "context": context,
             "baseline_status": baseline.status_code,
             "true_statuses": [item.status_code for item in true_observations],
@@ -798,7 +801,7 @@ def run_website_scan(
                     }, separators=(",", ":"))
                     findings[finding_key] = ScannerFinding(
                         vulnerability_type="sql_injection",
-                        title=f"Database error signal ({signal.vendor})",
+                        title=f"Passive database error signal ({signal.vendor})",
                         severity="low",
                         confidence=signal.confidence,
                         endpoint=evidence_endpoint,

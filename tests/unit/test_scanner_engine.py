@@ -549,21 +549,30 @@ def test_scanner_inventories_post_form_body_parameters_without_submitting(monkey
 
 
 
-def test_worker_two_starts_only_after_worker_one_finishes_and_detects_boolean_get_sqli(monkeypatch):
+def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawling(monkeypatch):
     import json
     import queue
     from urllib.parse import parse_qs, urlsplit
     from swarm.engines.scanner import engine
     from swarm.gui.scanner_worker import scanner_process_entry
 
+    import threading
     calls = []
+    probe_started = threading.Event()
     baseline = b"<html>record 7</html>"
 
     def fake_fetch(target, url, settings, cookie_header=""):
         calls.append(url)
         if url == "http://127.0.0.1/":
-            body = b'<html><a href="/item?id=7">item</a></html>'
+            body = b'<html><a href="/item?id=7">item</a><a href="/other">other</a></html>'
+        elif url == "http://127.0.0.1/other":
+            # Worker 1 must still be fetching this second page while Worker 2
+            # has already started testing the input discovered on /item.
+            assert probe_started.wait(timeout=3)
+            body = b"<html>second page</html>"
         elif "/item?" in url:
+            if "OR+1%3D1" in url:
+                probe_started.set()
             value = parse_qs(urlsplit(url).query).get("id", ["7"])[0]
             if "OR 1=1" in value:
                 body = baseline
@@ -594,7 +603,8 @@ def test_worker_two_starts_only_after_worker_one_finishes_and_detects_boolean_ge
                               and item.get("state") == "running")
     first_probe = next(i for i, item in enumerate(received)
                        if item.get("type") == "detection_probe")
-    assert discovery_done < detection_started < first_probe
+    assert detection_started < discovery_done
+    assert first_probe < discovery_done
     completed = next(item for item in received if item.get("type") == "completed")
     finding = next(item for item in completed["findings"] if item["parameter"] == "id")
     evidence = json.loads(finding["evidence_json"])
@@ -604,6 +614,9 @@ def test_worker_two_starts_only_after_worker_one_finishes_and_detects_boolean_ge
     # The evidence stores response digests and status metadata, not the
     # response body, original query value, or generated injection payloads.
     assert "record 7" not in finding["evidence_json"]
+    assert not any(item.get("type") == "sqli_probe" for item in received), (
+        "Worker 2 must not publish activity events to the operator SQLi workbench."
+    )
     payload_evidence = [item for item in received if item.get("type") == "sqli_payload_evidence"]
     assert payload_evidence
     assert all(item["payload"].startswith("<redacted>") for item in payload_evidence)
@@ -691,6 +704,7 @@ def test_worker_two_detects_repeatable_boolean_sqli_in_post_search_form(monkeypa
     evidence = json.loads(candidate["evidence_json"])
     assert candidate["parameter"] == "username"
     assert evidence["method"] == "POST"
+    assert evidence["form_page_url"] == "http://127.0.0.1/"
     assert evidence["detection"] == "active_boolean_differential"
     assert evidence["repeatable"] is True
     assert all("csrf-value" not in str(item) for item in received)
@@ -761,7 +775,7 @@ def test_worker_two_runs_repeatable_dbms_error_detection(monkeypatch):
     )
     evidence = json.loads(candidate["evidence_json"])
     assert candidate["parameter"] == "id"
-    assert candidate["severity"] == "medium"
+    assert candidate["severity"] == "high"
     assert evidence["repeatable"] is True
     assert evidence["payload_values_stored"] is False
     assert len(evidence["probe_statuses"]) == 4

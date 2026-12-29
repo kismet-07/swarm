@@ -122,6 +122,21 @@ class _SafePreviewParser(HTMLParser):
         return "".join(self.output)
 
 
+
+def _safe_response_header_value(name: str, value: str) -> str:
+    """Redact response credentials before rendering them in the request workbench."""
+    normalized = name.strip().lower()
+    if normalized in {
+        "authorization", "proxy-authorization", "cookie", "www-authenticate",
+        "proxy-authenticate", "x-api-key", "x-auth-token",
+    }:
+        return "<redacted>"
+    if normalized in {"set-cookie", "set-cookie2"}:
+        cookie_pair, separator, attributes = value.partition(";")
+        cookie_name = cookie_pair.partition("=")[0][:128] or "cookie"
+        return f"{cookie_name}=<redacted>" + (f";{attributes}" if separator else "")
+    return value
+
 def _safe_preview_html(body: str, content_type: str) -> str:
     """Prepare response content for QTextBrowser; scripts, forms and remote assets are inert."""
     if "html" not in (content_type or "").lower():
@@ -684,7 +699,10 @@ class MainWindow(QMainWindow):
 
     def _request_replay_completed(self, result: dict) -> None:
         status = result["status"]
-        header_text = "\n".join(f"{name}: {value}" for name, value in result["headers"])
+        header_text = "\n".join(
+            f"{name}: {_safe_response_header_value(name, value)}"
+            for name, value in result["headers"]
+        )
         self.sqli_response_headers.setPlainText(
             f"HTTP {status} · {result['duration_ms']} ms\n{result.get('content_type', '')}\n\n{header_text}"
         )
@@ -1007,14 +1025,18 @@ class MainWindow(QMainWindow):
             }
         target_id = ""
         method = "GET"
+        form_page_url = ""
         with self.database.sessions() as session:
             record = session.get(SecurityFinding, finding_id)
             if record is not None:
                 target_id = str(record.target_id)
                 try:
                     evidence = json.loads(record.evidence_json or "{}")
-                    if isinstance(evidence, dict) and evidence.get("method") in {"GET", "POST"}:
-                        method = evidence["method"]
+                    if isinstance(evidence, dict):
+                        if evidence.get("method") in {"GET", "POST"}:
+                            method = evidence["method"]
+                        if method == "POST" and isinstance(evidence.get("form_page_url"), str):
+                            form_page_url = evidence["form_page_url"]
                 except (TypeError, ValueError):
                     pass
         return {
@@ -1025,6 +1047,7 @@ class MainWindow(QMainWindow):
             "status": str(item.data(Qt.ItemDataRole.UserRole + 4) or "new"),
             "target_id": target_id,
             "method": method,
+            "form_page_url": form_page_url,
         }
 
     def _show_finding_context_menu(self, position) -> None:
@@ -1124,13 +1147,15 @@ class MainWindow(QMainWindow):
                             "Run the Scanner on a URL containing it first."
                         )
                 else:
-                    # POST assessment re-fetches the authorized page and rebuilds
-                    # the form using safe synthetic values and ephemeral CSRF defaults.
-                    # It never reuses or persists the original submitted field values.
-                    observed_url = next((
-                        url for url in observations
-                        if urlsplit(url).path == parts.path
-                    ), endpoint_identity)
+                    # The finding endpoint is the form ACTION, not necessarily the
+                    # page containing the form. Re-fetch the recorded source page.
+                    # The action endpoint remains separately scope-validated.
+                    form_page_url = candidate.get("form_page_url", "")
+                    if form_page_url:
+                        self._validate_scanner_url(target, form_page_url)
+                        observed_url = form_page_url
+                    else:
+                        observed_url = endpoint_identity
                 self._scan_target = target
                 self._scan_target_id = target_id
                 self._scan_project_id = target_record.project_id
@@ -1172,6 +1197,7 @@ class MainWindow(QMainWindow):
                 observed_url,
                 parameter,
                 method,
+                endpoint_identity if method == "POST" else None,
             ),
             name="swarm-sqli-assessment",
             daemon=True,
@@ -1425,8 +1451,10 @@ class MainWindow(QMainWindow):
                 method, parameter = event.get("method"), event.get("parameter")
                 payload, condition = event.get("payload"), event.get("condition")
                 if method in {"GET", "POST"} and isinstance(parameter, str) and 0 < len(parameter) <= 128 and isinstance(payload, str) and 0 < len(payload) <= 256 and condition in {"true", "false", "boolean", "error", "time", "union", "enumeration"}:
-                    activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
-                    activity.addItem(f"PAYLOAD EVIDENCE · {method} {parameter}={payload!r} [{condition.upper()}]")
+                    # This event is emitted only by Worker 2 during a general scan.
+                    # Keep background detection activity out of the operator workbench.
+                    activity = self.scan_activity
+                    activity.addItem(f"WORKER 2 · PAYLOAD EVIDENCE · {method} {parameter}={payload!r} [{condition.upper()}]")
                     activity.scrollToBottom()
             elif event.get("type") == "sqli_payload":
                 method = event.get("method")
@@ -1453,14 +1481,14 @@ class MainWindow(QMainWindow):
                         self.scan_activity.addItem(f"WORKER {worker.upper()} · {state.upper()}")
                         self.scan_activity.scrollToBottom()
                     if worker == "discovery" and state == "completed":
-                        self.scan_status.setText("Crawling complete. Preparing the vulnerability checks...")
+                        self.scan_status.setText("Discovery complete. Worker 2 is finishing the remaining queued checks.")
                     elif worker == "detection" and state == "running":
-                        total = event.get("total_inputs", 0)
+                        total = event.get("total_inputs")
                         if isinstance(total, int) and not isinstance(total, bool) and 0 <= total <= 10000:
                             self.scan_progress.setRange(0, max(1, total))
                             self.scan_progress.setValue(0)
                             self.scan_progress.setFormat("Checking for possible vulnerabilities... %p%")
-                            self.scan_status.setText("Worker 1 finished. Worker 2 is checking discovered inputs.")
+                            self.scan_status.setText("Worker 1 and Worker 2 are running concurrently; new inputs are checked as they are discovered.")
                     elif worker == "detection" and state == "completed":
                         self.scan_progress.setRange(0, 100)
                         self.scan_progress.setValue(100)
@@ -1672,6 +1700,11 @@ class MainWindow(QMainWindow):
                 return False
             if evidence.get("method") not in {"GET", "POST"} or evidence.get("repeatable") is not True or evidence.get("payload_values_stored") is not False:
                 return False
+            if evidence.get("method") == "POST":
+                form_page_url = evidence.get("form_page_url")
+                if not isinstance(form_page_url, str) or not form_page_url or len(form_page_url) > 2048:
+                    return False
+                self._validate_scanner_url(target, form_page_url)
             detection_type = evidence.get("detection")
             if detection_type == "active_boolean_differential":
                 true_hashes = evidence.get("true_normalized_sha256")
