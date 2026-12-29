@@ -979,15 +979,49 @@ class MainWindow(QMainWindow):
                 title, severity = item.get("title"), item.get("severity")
                 confidence, parameter = item.get("confidence"), item.get("parameter")
                 summary = item.get("summary")
+                vulnerability_type = item.get("vulnerability_type")
+                evidence_json = item.get("evidence_json", "{}")
                 if (
-                    item.get("vulnerability_type") != "security_misconfiguration"
+                    vulnerability_type not in {"security_misconfiguration", "sql_injection"}
                     or not isinstance(title, str) or not 1 <= len(title) <= 200
                     or severity not in {"info", "low", "medium", "high", "critical"}
                     or isinstance(confidence, bool) or not isinstance(confidence, int) or not 0 <= confidence <= 100
                     or not isinstance(parameter, str) or len(parameter) > 128
                     or not isinstance(summary, str) or not 1 <= len(summary) <= 2000
+                    or not isinstance(evidence_json, str) or len(evidence_json) > 4096
                 ):
                     raise ValueError("Invalid finding metadata.")
+                try:
+                    evidence = json.loads(evidence_json)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("Invalid finding evidence.") from exc
+                if not isinstance(evidence, dict):
+                    raise ValueError("Invalid finding evidence.")
+                if vulnerability_type == "sql_injection":
+                    if (
+                        not parameter
+                        or evidence.get("detection") != "passive_database_error_signal"
+                        or evidence.get("method") != "GET"
+                        or evidence.get("vendor") not in {
+                            "mysql", "postgresql", "microsoft_sql_server",
+                            "oracle", "sqlite", "ibm_db2",
+                        }
+                        or not isinstance(evidence.get("signature"), str)
+                        or not re.fullmatch(r"[a-z0-9_]{1,64}", evidence["signature"])
+                        or not isinstance(evidence.get("response_body_sha256"), str)
+                        or not re.fullmatch(r"[a-f0-9]{64}", evidence["response_body_sha256"])
+                    ):
+                        raise ValueError("Invalid passive SQL error evidence.")
+                    item = dict(item)
+                    item["_status"] = "awaiting_verification"
+                    item["_evidence_json"] = evidence_json
+                else:
+                    item = dict(item)
+                    item["_status"] = "new"
+                    item["_evidence_json"] = json.dumps({
+                        "method": "GET",
+                        "detection": "response_security_header_presence",
+                    })
                 checked_findings.append(item)
 
             with self.database.sessions.begin() as session:
@@ -1010,8 +1044,8 @@ class MainWindow(QMainWindow):
                         title=item["title"], severity=item["severity"],
                         confidence=item["confidence"], endpoint=item["endpoint"],
                         parameter=item["parameter"], summary=item["summary"],
-                        evidence_json=json.dumps({"method": "GET", "detection": "response_security_header_presence"}),
-                        status="new",
+                        evidence_json=item["_evidence_json"],
+                        status=item["_status"],
                     ))
 
             page_count, finding_count = len(checked_observations), len(checked_findings)

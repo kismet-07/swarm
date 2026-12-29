@@ -84,6 +84,7 @@ def scanner_process_entry(
                     "endpoint": item.endpoint,
                     "parameter": item.parameter,
                     "summary": item.summary,
+                    "evidence_json": item.evidence_json,
                 }
                 for item in result.findings
             ],

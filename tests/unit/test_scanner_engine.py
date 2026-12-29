@@ -284,3 +284,56 @@ def test_scanner_discovers_sitemap_locations(monkeypatch):
 
     assert "https://example.com/sitemap.xml" in calls
     assert "https://example.com/hidden-route" in calls
+
+
+
+def test_scanner_marks_passive_database_error_as_unconfirmed_sql_signal(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url.endswith("/"):
+            body = b'<html><a href="/search?q=term">search</a></html>'
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        if "search?q=" in url:
+            body = b"You have an error in your SQL syntax near supplied input"
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"<html></html>", headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=4)
+    sql_findings = [item for item in result.findings if item.vulnerability_type == "sql_injection"]
+
+    assert len(sql_findings) == 1
+    finding = sql_findings[0]
+    assert finding.parameter == "q"
+    assert finding.severity == "low"
+    assert finding.confidence == 55
+    assert finding.endpoint == "https://example.com/search"
+    assert "unconfirmed triage signal" in finding.summary
+    assert '"detection":"passive_database_error_signal"' in finding.evidence_json
+    assert "supplied input" not in finding.evidence_json
+
+
+def test_scanner_does_not_report_sql_signal_without_query_parameter(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        return _response(url, b"ORA-00933: SQL command not properly ended", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=1)
+    assert not any(item.vulnerability_type == "sql_injection" for item in result.findings)
+
+
+def test_scanner_ignores_generic_syntax_error_for_sql_triage(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        return _response(url, b"Syntax error in configuration file", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/?q=search")
+    result = run_website_scan(Settings(), target, max_pages=1)
+    assert not any(item.vulnerability_type == "sql_injection" for item in result.findings)

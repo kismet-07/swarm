@@ -9,6 +9,7 @@ Active vulnerability checks remain limited to HTTP security-header presence.
 from __future__ import annotations
 
 import hashlib
+import json
 import http.client
 import ipaddress
 import re

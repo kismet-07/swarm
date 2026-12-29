@@ -541,3 +541,103 @@ def test_scanner_activity_displays_discovered_non_get_endpoint(window):
     assert window.scan_activity.item(0).text() == (
         "DISCOVERED POST  https://example.com/api/submit · params: email, csrf"
     )
+
+
+
+def test_sql_signal_is_persisted_as_awaiting_verification(window):
+    with window.database.sessions.begin() as session:
+        project = Project(name="SQL signal persistence test")
+        session.add(project)
+        session.flush()
+        target_record = Target(project_id=project.id, base_url="https://example.com/")
+        session.add(target_record)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target_record.id,
+            authorization_note="Authorized SQL signal test",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_project_id = project.id
+        window._scan_target_id = target_record.id
+        window._scan_authorization_id = authorization.id
+
+    window._scan_target = ScannerTarget.from_url("https://example.com/")
+    digest = "b" * 64
+    evidence = (
+        '{"method":"GET","detection":"passive_database_error_signal",'
+        '"vendor":"mysql","signature":"mysql_syntax",'
+        f'"response_body_sha256":"{digest}"' + "}"
+    )
+    payload = {
+        "type": "completed",
+        "target_url": "https://example.com/",
+        "skipped_out_of_scope": 0,
+        "observations": [{
+            "url": "https://example.com/",
+            "status_code": 200,
+            "duration_ms": 10,
+            "response_bytes": 64,
+            "body_sha256": digest,
+        }],
+        "findings": [{
+            "vulnerability_type": "sql_injection",
+            "title": "Database error signal (mysql)",
+            "severity": "low",
+            "confidence": 55,
+            "endpoint": "https://example.com/search",
+            "parameter": "q",
+            "summary": "Unconfirmed passive database error signal.",
+            "evidence_json": evidence,
+        }],
+    }
+    window._persist_scanner_result(payload)
+
+    with window.database.sessions() as session:
+        finding = session.query(SecurityFinding).one()
+        assert finding.vulnerability_type == "sql_injection"
+        assert finding.status == "awaiting_verification"
+        assert finding.parameter == "q"
+        assert finding.evidence_json == evidence
+
+
+def test_sql_signal_rejects_untrusted_evidence_from_worker(window):
+    with window.database.sessions.begin() as session:
+        project = Project(name="Invalid SQL signal test")
+        session.add(project)
+        session.flush()
+        target_record = Target(project_id=project.id, base_url="https://example.com/")
+        session.add(target_record)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target_record.id,
+            authorization_note="Authorized invalid SQL signal test",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_project_id = project.id
+        window._scan_target_id = target_record.id
+        window._scan_authorization_id = authorization.id
+
+    window._scan_target = ScannerTarget.from_url("https://example.com/")
+    payload = {
+        "type": "completed",
+        "target_url": "https://example.com/",
+        "observations": [],
+        "findings": [{
+            "vulnerability_type": "sql_injection",
+            "title": "Fake SQL finding",
+            "severity": "critical",
+            "confidence": 99,
+            "endpoint": "https://example.com/search",
+            "parameter": "q",
+            "summary": "Invalid evidence must be rejected.",
+            "evidence_json": '{"detection":"confirmed_exploit"}',
+        }],
+    }
+    window._persist_scanner_result(payload)
+    with window.database.sessions() as session:
+        assert session.query(SecurityFinding).count() == 0
+    assert "Scan failed" in window.scan_progress.format()
