@@ -215,6 +215,7 @@ def run_website_scan(
     max_pages: int = _MAX_PAGES,
     progress_callback=None,
     request_callback=None,
+    candidate_callback=None,
     cookie_header: str | None = None,
 ) -> ScannerResult:
     """Discover and crawl bounded same-scope pages, scripts, forms and sitemaps."""
@@ -340,6 +341,8 @@ def run_website_scan(
                 except ScopeViolation:
                     skipped += 1
                     continue
+                if candidate_callback is not None:
+                    candidate_callback(candidate.method, candidate.url, tuple(item.name for item in candidate.parameters))
                 if candidate.method == "GET" and candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
                     queued.add(candidate.url)
                     queue.append((candidate.url, depth + 1))
@@ -377,14 +380,14 @@ def run_website_scan(
         # GET forms are discoverable and can be crawled. POST/PUT/etc forms
         # are inventoried later but never submitted by this discovery worker.
         for form in document.forms:
-            if form.method != "GET":
-                continue
             try:
                 _request_url(target, form.url)
             except ScopeViolation:
                 skipped += 1
                 continue
-            if form.url not in queued and len(queued) < _MAX_QUEUED_URLS:
+            if candidate_callback is not None:
+                candidate_callback(form.method, form.url, tuple(item.name for item in form.parameters))
+            if form.method == "GET" and form.url not in queued and len(queued) < _MAX_QUEUED_URLS:
                 queued.add(form.url)
                 queue.append((form.url, depth + 1))
 
