@@ -25,6 +25,7 @@ class RequestReplayThread(QThread):
                 "method": self._args[3],
                 "status": observation.status_code,
                 "duration_ms": observation.duration_ms,
+                "content_type": observation.content_type,
                 "headers": [(name, value) for name, value in observation.headers
                             if name != "x-swarm-body-truncated"],
                 "body": observation.body[:524288].decode("utf-8", errors="replace"),

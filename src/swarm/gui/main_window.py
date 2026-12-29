@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -358,13 +359,22 @@ class MainWindow(QMainWindow):
         replay_actions.addStretch()
         layout.addLayout(replay_actions)
 
-        self.sqli_response = QTextEdit()
-        self.sqli_response.setReadOnly(True)
-        self.sqli_response.setPlaceholderText("Response preview appears here after a manual request.")
-        self.sqli_response.setMinimumHeight(90)
-        self.sqli_response.setMaximumHeight(180)
         layout.addWidget(QLabel("Response preview"))
-        layout.addWidget(self.sqli_response)
+        self.sqli_response_tabs = QTabWidget()
+        self.sqli_response_tabs.setObjectName("sqliResponseTabs")
+        self.sqli_response_tabs.setMinimumHeight(150)
+        self.sqli_response_tabs.setMaximumHeight(210)
+        self.sqli_response_headers = QTextEdit()
+        self.sqli_response_headers.setObjectName("sqliResponseHeaders")
+        self.sqli_response_headers.setReadOnly(True)
+        self.sqli_response_headers.setPlaceholderText("Response status and headers appear here.")
+        self.sqli_response_body = QTextEdit()
+        self.sqli_response_body.setObjectName("sqliResponseBody")
+        self.sqli_response_body.setReadOnly(True)
+        self.sqli_response_body.setPlaceholderText("Response body appears here.")
+        self.sqli_response_tabs.addTab(self.sqli_response_headers, "Headers")
+        self.sqli_response_tabs.addTab(self.sqli_response_body, "Body")
+        layout.addWidget(self.sqli_response_tabs)
 
         self.sqli_history = QListWidget()
         self.sqli_history.setMinimumHeight(42)
@@ -472,7 +482,8 @@ class MainWindow(QMainWindow):
         self.sqli_headers.clear()
         self.sqli_body.clear()
         self.sqli_cookie.clear()
-        self.sqli_response.clear()
+        self.sqli_response_headers.clear()
+        self.sqli_response_body.clear()
         self.sqli_history.clear()
         self._request_history.clear()
         self.sqli_activity.clear()
@@ -544,7 +555,8 @@ class MainWindow(QMainWindow):
 
         from swarm.gui.request_replay import RequestReplayThread
         self.sqli_send_button.setEnabled(False)
-        self.sqli_response.setPlainText("Request running...")
+        self.sqli_response_headers.setPlainText("Request running...")
+        self.sqli_response_body.clear()
         self.sqli_result.setText(f"Sending {method} request to the selected in-scope endpoint...")
         thread = RequestReplayThread(target, url, self.settings, method, headers, body, cookie)
         self._request_replay_thread = thread
@@ -557,10 +569,12 @@ class MainWindow(QMainWindow):
     def _request_replay_completed(self, result: dict) -> None:
         status = result["status"]
         header_text = "\n".join(f"{name}: {value}" for name, value in result["headers"])
-        suffix = "\n\n[Response body truncated at configured size limit.]" if result["truncated"] else ""
-        self.sqli_response.setPlainText(
-            f"HTTP {status} · {result['duration_ms']} ms\n{header_text}\n\n{result['body']}{suffix}"
+        self.sqli_response_headers.setPlainText(
+            f"HTTP {status} · {result['duration_ms']} ms\n{result.get('content_type', '')}\n\n{header_text}"
         )
+        suffix = "\n\n[Response body truncated at configured size limit.]" if result["truncated"] else ""
+        self.sqli_response_body.setPlainText(f"{result['body']}{suffix}")
+        self.sqli_response_tabs.setCurrentIndex(1)
         label = f"{result['method']} · HTTP {status} · {result['url']}"
         self._request_history = (self._request_history + [label])[-20:]
         self.sqli_history.clear()
@@ -571,7 +585,9 @@ class MainWindow(QMainWindow):
 
     def _request_replay_failed(self, error_type: str) -> None:
         safe_type = error_type if re.fullmatch(r"[A-Za-z0-9_]{1,80}", error_type) else "RequestError"
-        self.sqli_response.setPlainText(f"Request failed ({safe_type}). No response was saved.")
+        self.sqli_response_headers.setPlainText(f"Request failed ({safe_type}). No response was saved.")
+        self.sqli_response_body.clear()
+        self.sqli_response_tabs.setCurrentIndex(0)
         self.sqli_result.setText(f"Manual request failed ({safe_type}).")
 
     def _request_replay_finished(self) -> None:

@@ -921,3 +921,12 @@ def test_active_boolean_sql_evidence_rejects_nonrepeatable_worker_payload(window
     })
     with window.database.sessions() as session:
         assert session.query(SecurityFinding).count() == 0
+
+
+
+def test_sqli_response_preview_has_separate_headers_and_body_tabs(window):
+    assert window.sqli_response_tabs.count() == 2
+    assert window.sqli_response_tabs.tabText(0) == "Headers"
+    assert window.sqli_response_tabs.tabText(1) == "Body"
+    assert window.sqli_response_headers.isReadOnly()
+    assert window.sqli_response_body.isReadOnly()
