@@ -119,3 +119,29 @@ def test_per_target_concurrency_is_bounded():
     assert scheduler.wait_for_idle(2)
     scheduler.shutdown()
     assert active["max"] == 1
+
+
+def test_task_payload_is_immutable_after_submission_contract_creation():
+    from swarm.core.orchestration.scheduler import ScanTask
+    payload = {"endpoint": "/search"}
+    task = ScanTask("immutable", TaskKind.DISCOVERY, "t", "immutable", payload=payload)
+    payload["endpoint"] = "/changed"
+    assert task.payload["endpoint"] == "/search"
+    with pytest.raises(TypeError):
+        task.payload["endpoint"] = "/mutated"
+
+
+def test_cooperative_deadline_marks_slow_handler_timed_out():
+    from swarm.core.orchestration.scheduler import TaskState
+    outcomes = []
+    scheduler = ScanScheduler(
+        _handlers(lambda task, context: time.sleep(0.06)),
+        outcomes.append,
+    )
+    scheduler.start()
+    scheduler.submit(ScanTask(
+        "slow", TaskKind.DISCOVERY, "t", "slow", timeout_seconds=0.02,
+    ))
+    assert scheduler.wait_for_idle(2)
+    scheduler.shutdown()
+    assert outcomes[0].state == TaskState.TIMED_OUT

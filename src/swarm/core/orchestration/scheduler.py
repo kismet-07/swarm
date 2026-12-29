@@ -12,6 +12,7 @@ import queue
 import threading
 import time
 from typing import Any, Callable, Mapping
+from types import MappingProxyType
 
 
 class TaskKind(str, Enum):
@@ -63,6 +64,7 @@ class ScanTask:
             raise ValueError("timeout_seconds must be positive")
         if self.max_retries < 0:
             raise ValueError("max_retries cannot be negative")
+        object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,10 +165,10 @@ class ScanScheduler:
 
     def submit(self, task: ScanTask) -> bool:
         """Submit once. Returns False for duplicate; raises when queue is full."""
-        if not self._started or self._stopping:
-            raise SchedulerError("scheduler is not accepting tasks")
         key = (task.kind, task.target_id, task.dedupe_key)
         with self._lock:
+            if not self._started or self._stopping:
+                raise SchedulerError("scheduler is not accepting tasks")
             if key in self._dedupe:
                 return False
             self._dedupe.add(key)
@@ -239,6 +241,12 @@ class ScanScheduler:
                         slot.release()
                         acquired = False
                     continue
+                outcome = TaskOutcome(task, TaskState.FAILED, error_type=type(exc).__name__,
+                                      attempts=queued.attempts,
+                                      duration_seconds=time.monotonic() - started)
+            except BaseException as exc:
+                # An unexpected BaseException must not silently kill a worker
+                # and strand the scheduler's outstanding-task count.
                 outcome = TaskOutcome(task, TaskState.FAILED, error_type=type(exc).__name__,
                                       attempts=queued.attempts,
                                       duration_seconds=time.monotonic() - started)
