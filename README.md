@@ -242,11 +242,46 @@ SWARM will expose separate assessment modules over shared Core services:
 
 Both modules share project/target management, authorization, centralized scope enforcement, orchestration, HTTP transport, evidence, findings, and reporting. A discovered SQLi candidate may be handed from the web scanner to the SQLi engine, but every active request remains subject to the same authorization and scope checks. The web scanner is a future module and is not implemented by Milestone 9.
 
+## Next SQL Injection milestone: active GET assessment
+
+**Current implementation boundary:** GET and POST parameter discovery is implemented. Passive database-error triage can raise an unconfirmed signal, but it does not actively test parameters. POST forms are discovered and inventoried only; no POST form is submitted and no POST SQLi test is performed in this milestone.
+
+**Immediate scope: GET parameters only.** The next SQLi implementation must operate on GET query parameters discovered by the Scanner and must remain within the existing explicit target authorization and scope. Do not expand this milestone to POST, cookies, headers, JSON bodies, or other injection locations.
+
+Implementation sequence:
+
+1. Select eligible discovered GET query parameters and construct bounded requests while preserving unrelated query parameters.
+2. Capture a baseline response before sending test variants.
+3. Implement controlled boolean-based differential checks, using paired true/false conditions and repeatability checks. Compare response status and normalized response content; do not confirm SQLi from a single response difference.
+4. Implement error-based verification using recognized DBMS-specific error signatures. A database error alone is an unconfirmed signal, not a confirmed vulnerability.
+5. Capture reproducible evidence: HTTP method, parameter name, technique, sanitized request identity, baseline/test response status, response digests, comparison metrics, and verification outcome. Never persist parameter values, passwords, CSRF tokens, or session cookies in evidence.
+6. Keep discovered candidates, unconfirmed signals, and confirmed SQLi findings as distinct states. Only reproducible verification may create a confirmed finding.
+7. Enforce hard caps for requests per endpoint/parameter, total SQLi requests, response bytes, timeout, and concurrency. Revalidate authorization and scope before every active request. Never follow an out-of-scope redirect.
+
+The initial active implementation is GET-only and must not submit discovered POST forms.
+
+## Planned POST form workflow (later milestone)
+
+POST form discovery must eventually become visible in Findings as a grouped **POST Form · Candidate**, rather than appearing only in Scan Activity or as unrelated individual parameter rows. Selecting the candidate should open a dedicated request workspace from Findings, not a permanent sidebar menu.
+
+Planned workflow:
+
+1. Discover a POST form and record its source page, action URL, method, content type, and named field metadata.
+2. Show the form as a reviewable candidate in Findings, separate from confirmed vulnerabilities.
+3. Build a redacted request template without automatically submitting the form.
+4. Open a dedicated Request Editor / Repeater workspace. Support editable method, URL, headers, and body; manual send/resend; response status, headers, and body; request history; and copy request/response.
+5. Handle session cookies and dynamic CSRF tokens safely. Do not persist raw credentials, cookie values, or secret field values in ordinary history/evidence. Allow refresh/rebuild when tokens expire.
+6. Add the **Send to SQL Injection** action only when the SQLi engine supports the selected request method and body encoding. POST SQLi assessment is explicitly out of scope for the immediate GET milestone.
+7. Keep form discovery, request construction, Repeater, SQLi assessment, and Findings persistence as separate components sharing centralized authorization, scope enforcement, transport, and evidence handling.
+
+Future form/request support must account for multiple and duplicate forms, redirects, URL-encoded and multipart bodies, file uploads, JSON APIs, expired sessions, CSRF rotation, and out-of-scope redirects. A form candidate is not evidence of a vulnerability.
+
 ## Not implemented yet
 
 - GUI project/target/authorization management.
 - Generic worker supervisor, versioned/authenticated IPC, cancellation, and job queue.
-- Comprehensive web vulnerability coverage and specialized SQLi/XSS verification.
+- Active SQL injection verification (the immediate next milestone is GET-only; POST testing is deferred).
+- Comprehensive web vulnerability coverage and specialized XSS verification.
 - HTTP methods beyond the single GET lab probe.
 - General-purpose evidence management and reporting.
 - General-purpose SQL injection detection and verification techniques.
