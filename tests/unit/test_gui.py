@@ -89,9 +89,8 @@ def test_scanner_has_general_authorized_target_and_expected_button(window):
     assert window.sqli_lab_button.text() == "SQL INJECTION LAB (LOCAL DVWA)"
     assert window.scan_activity.count() == 0
     assert window.scan_progress.parentWidget().objectName() == "scanFooter"
-    assert not hasattr(window, "authorization_note")
-    assert not hasattr(window, "authorization_check")
-    assert not hasattr(window, "cookie_input")
+    assert window.cookie_input.echoMode() == window.cookie_input.EchoMode.Password
+    assert window.cookie_visibility_button.text() == "Show"
 
 
 def test_scanner_activity_lists_started_urls_and_updates_http_status(window):
@@ -206,20 +205,39 @@ def test_scanner_starts_isolated_worker_for_local_path_prefix(window, monkeypatc
         def join(self, timeout=None):
             pass
 
+    class FakePipe:
+        def __init__(self):
+            self.sent = []
+            self.closed = False
+        def send(self, value):
+            self.sent.append(value)
+        def close(self):
+            self.closed = True
+
     class FakeContext:
         def Queue(self, maxsize):
             return FakeQueue()
+        def Pipe(self, duplex=False):
+            assert duplex is False
+            receiver, sender = FakePipe(), FakePipe()
+            pipes.append((receiver, sender))
+            return receiver, sender
         def Process(self, *args, **kwargs):
             process = FakeProcess(*args, **kwargs)
             created.append(process)
             return process
 
     created = []
+    pipes = []
     monkeypatch.setattr(multiprocessing, "get_context", lambda method: FakeContext())
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
     window.target_input.setText("http://127.0.0.1/dvwa")
+    window.cookie_input.setText("PHPSESSID=abcdefgh12345678; security=low")
     window._start_scan()
     assert created and created[0].started
+    assert pipes[0][1].sent == ["PHPSESSID=abcdefgh12345678; security=low"]
+    assert pipes[0][1].closed
+    assert window.cookie_input.text() == ""
     assert window.start_button.isEnabled()
     assert window.start_button.text() == "CANCEL"
     assert window.scan_progress.maximum() == 25
@@ -559,3 +577,13 @@ def test_finding_evidence_dialog_displays_saved_sql_payloads(qt_app):
         assert dialog.evidence_table.item(0, 11).text() == "e" * 64
     finally:
         dialog.close()
+
+
+
+def test_scanner_cookie_visibility_toggle(window):
+    assert window.cookie_input.echoMode() == window.cookie_input.EchoMode.Password
+    window.cookie_visibility_button.setChecked(True)
+    assert window.cookie_input.echoMode() == window.cookie_input.EchoMode.Normal
+    assert window.cookie_visibility_button.text() == "Hide"
+    window.cookie_visibility_button.setChecked(False)
+    assert window.cookie_input.echoMode() == window.cookie_input.EchoMode.Password
