@@ -1240,7 +1240,7 @@ class MainWindow(QMainWindow):
         self.scan_progress.setRange(0, 250)
         self.scan_progress.setValue(0)
         self.scan_progress.setFormat("Discovery: %p%")
-        self.scan_status.setText("Worker 1 is crawling and inventorying the authorized target. Worker 2 is waiting.")
+        self.scan_status.setText("Starting isolated scanner worker: Worker 1 is crawling and inventorying the authorized target. Worker 2 is waiting.")
         try:
             self._scan_process.start()
             credential_receiver.close()
