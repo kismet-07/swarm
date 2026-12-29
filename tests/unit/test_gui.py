@@ -112,6 +112,7 @@ def test_medium_finding_loads_matching_discovered_parameter_into_sqli(window):
             target_id=target.id, authorization_note="Authorized fixture", confirmed=True
         )
         session.add(authorization)
+        session.flush()
         finding = SecurityFinding(
             target_id=target.id,
             authorization_id=authorization.id,
