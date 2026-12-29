@@ -152,22 +152,25 @@ def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
         order.append("worker2_probe")
         return None
 
-    class SynchronousThread:
+    import threading
+
+    class TrackingThread:
+        """Track the start order while retaining real asynchronous thread semantics."""
         def __init__(self, target, **kwargs):
-            self.target = target
+            self.thread = threading.Thread(target=target, **kwargs)
 
         def start(self):
             order.append("worker2_started")
-            self.target()
+            self.thread.start()
 
-        def join(self):
-            pass
+        def join(self, timeout=None):
+            self.thread.join(timeout)
 
         def is_alive(self):
-            return False
+            return self.thread.is_alive()
 
     monkeypatch.setattr(scanner_worker, "run_website_scan", fake_scan)
-    monkeypatch.setattr(scanner_worker, "Thread", SynchronousThread)
+    monkeypatch.setattr(scanner_worker, "Thread", TrackingThread)
     monkeypatch.setattr(engine, "_active_get_error_finding", fake_error)
     monkeypatch.setattr(engine, "_active_get_boolean_finding", fake_boolean)
 

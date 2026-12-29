@@ -329,6 +329,8 @@ The checklist below is the implementation plan. Items remain unchecked until cod
 - [ ] Record a tagged baseline release after user acceptance.
 
 ### Strict two-phase scan lifecycle
+- [x] Lifecycle regression test uses a real asynchronous thread with start-order instrumentation; a synchronous fake thread would deadlock because the worker consumes a stop sentinel queued after `start()` returns.
+
 
 - [x] Worker 1 completes the full authorized crawl and GET/POST input inventory before Worker 2 starts any active vulnerability probes.
 - [x] Worker 2 remains visibly in a waiting state throughout Worker 1 discovery; discovered inputs are buffered in a bounded queue only.
