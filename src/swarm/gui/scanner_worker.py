@@ -119,3 +119,77 @@ def scanner_process_entry(
         event_queue.put({"type": "error", "error_type": type(exc).__name__})
     finally:
         cookie_header = ""
+
+
+def sqli_assessment_process_entry(
+    event_queue: Any,
+    settings_data: dict[str, Any],
+    target_url: str,
+    max_pages: int = 1,
+    credential_receiver: Any = None,
+    start_url: str | None = None,
+    parameter: str = "",
+) -> None:
+    """Assess one observed GET parameter without invoking the site crawler."""
+    cookie_header = ""
+    try:
+        if credential_receiver is not None:
+            try:
+                cookie_header = credential_receiver.recv()
+            finally:
+                credential_receiver.close()
+        if not start_url or not parameter:
+            raise ValueError("Missing selected SQLi endpoint or parameter.")
+        settings = Settings(**settings_data)
+        target = ScannerTarget.from_url(target_url)
+        from swarm.engines.scanner.engine import _active_get_boolean_finding, _fetch
+
+        def report_payload(method, name, payload, condition, repetition, status):
+            event_queue.put({
+                "type": "sqli_payload",
+                "method": method[:10],
+                "parameter": name[:128],
+                "payload": payload[:256],
+                "condition": condition[:10],
+                "repetition": repetition,
+                "status": status,
+            })
+
+        event_queue.put({"type": "request_started", "url": start_url[:2048]})
+        baseline = _fetch(target, start_url, settings, cookie_header)
+        event_queue.put({
+            "type": "progress", "done": 1, "maximum": 1,
+            "url": start_url[:2048], "status": baseline.status_code,
+        })
+        finding = _active_get_boolean_finding(
+            target, start_url, parameter, baseline, settings,
+            cookie_header, payload_callback=report_payload,
+        )
+        event_queue.put({
+            "type": "completed",
+            "target_url": target.target_url,
+            "skipped_out_of_scope": 0,
+            "observations": [{
+                "url": baseline.url,
+                "status_code": baseline.status_code,
+                "duration_ms": baseline.duration_ms,
+                "response_bytes": baseline.response_bytes,
+                "body_sha256": baseline.body_sha256,
+            }],
+            "get_parameters": [],
+            "post_parameters": [],
+            "findings": ([{
+                "vulnerability_type": finding.vulnerability_type,
+                "title": finding.title,
+                "severity": finding.severity,
+                "confidence": finding.confidence,
+                "endpoint": finding.endpoint,
+                "parameter": finding.parameter,
+                "summary": finding.summary,
+                "evidence_json": finding.evidence_json,
+            }] if finding is not None else []),
+        })
+    except Exception as exc:
+        event_queue.put({"type": "error", "error_type": type(exc).__name__})
+    finally:
+        cookie_header = ""
