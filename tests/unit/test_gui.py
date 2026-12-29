@@ -16,6 +16,7 @@ from swarm.storage.models import (
     Base,
     AuthorizationGrant,
     DiscoveredEndpoint,
+    DiscoveredParameter,
     DiscoveryEndpointSource,
     HttpObservation,
     Project,
@@ -97,6 +98,71 @@ def test_sqli_payload_activity_stays_in_sqli_workspace(window):
     window._record_scan_payload("GET", "id", "1 AND 1=1", "true", 1, 200)
     assert window.sqli_activity.count() == 1
     assert window.scan_activity.count() == 0
+
+
+def test_medium_finding_loads_matching_discovered_parameter_into_sqli(window):
+    with window.database.sessions.begin() as session:
+        project = Project(name="SQLi handoff project")
+        session.add(project)
+        session.flush()
+        target = Target(project_id=project.id, base_url="https://example.com/")
+        session.add(target)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target.id, authorization_note="Authorized fixture", confirmed=True
+        )
+        session.add(authorization)
+        finding = SecurityFinding(
+            target_id=target.id,
+            authorization_id=authorization.id,
+            vulnerability_type="security_misconfiguration",
+            title="Missing security header",
+            severity="medium",
+            confidence=80,
+            endpoint="/search",
+            parameter="",
+            summary="Header missing",
+            evidence_json="{}",
+        )
+        session.add(finding)
+        endpoint = DiscoveredEndpoint(
+            target_id=target.id,
+            method="GET",
+            url="https://example.com/search",
+            url_kind="absolute",
+            identity_url="https://example.com/search",
+        )
+        session.add(endpoint)
+        session.flush()
+        session.add(DiscoveredParameter(
+            endpoint_id=endpoint.id, location="query", name="id"
+        ))
+        session.add(HttpObservation(
+            target_id=target.id,
+            authorization_id=authorization.id,
+            method="GET",
+            requested_url="https://example.com/search?id=6",
+            status_code=200,
+            duration_ms=12,
+            response_bytes=64,
+            body_sha256="a" * 64,
+        ))
+        finding_id = finding.id
+        target_id = target.id
+
+    window._load_sqli_request({
+        "id": finding_id,
+        "url": "https://example.com/search",
+        "parameter": "",
+        "type": "security_misconfiguration",
+        "status": "new",
+        "target_id": target_id,
+        "method": "GET",
+    })
+
+    assert window.sqli_parameter.text() == "id"
+    assert window.sqli_url.text() == "https://example.com/search"
+    assert window._sqli_context["parameter"] == "id"
 
 
 def test_sqli_workbench_has_editable_get_post_request_context(window):
