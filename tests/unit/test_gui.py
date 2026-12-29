@@ -111,9 +111,9 @@ def test_sqli_workbench_has_editable_get_post_request_context(window):
     assert window.sqli_method.currentText() == "POST"
     assert window.sqli_url.text() == "https://example.com/search?id=1"
     assert window.sqli_parameter.text() == "id"
-    assert window.sqli_post_fields.isVisible()
+    assert not window.sqli_post_fields.isHidden()
     window.sqli_method.setCurrentText("GET")
-    assert not window.sqli_post_fields.isVisible()
+    assert window.sqli_post_fields.isHidden()
 
 
 def test_scanner_has_general_authorized_target_and_expected_button(window):
