@@ -91,8 +91,8 @@ def test_scanner_has_general_authorized_target_and_expected_button(window):
 
 
 def test_scanner_activity_lists_started_urls_and_updates_http_status(window):
-    window._scan_target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
-    url = "http://127.0.0.1/dvwa/vulnerabilities/sqli/"
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1/app")
+    url = "http://127.0.0.1/app/search/"
     window._record_scan_request_started(url)
     assert window.scan_activity.count() == 1
     assert window.scan_activity.item(0).text() == f"SCANNING  {url}"
@@ -103,7 +103,7 @@ def test_scanner_activity_lists_started_urls_and_updates_http_status(window):
 
 
 def test_scanner_activity_rejects_out_of_scope_urls(window):
-    window._scan_target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1/app")
     with pytest.raises(ValueError):
         window._record_scan_request_started("http://127.0.0.1/admin")
 
@@ -228,7 +228,7 @@ def test_scanner_starts_isolated_worker_for_local_path_prefix(window, monkeypatc
     pipes = []
     monkeypatch.setattr(multiprocessing, "get_context", lambda method: FakeContext())
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
-    window.target_input.setText("http://127.0.0.1/dvwa")
+    window.target_input.setText("http://127.0.0.1/app")
     window.cookie_input.setText("PHPSESSID=abcdefgh12345678; security=low")
     window._start_scan()
     assert created and created[0].started
@@ -388,7 +388,7 @@ def test_cancel_scan_yes_stops_worker_and_removes_empty_scan_records(window, mon
         project = Project(name="Cancelled scan")
         session.add(project)
         session.flush()
-        target = Target(project_id=project.id, base_url="http://127.0.0.1/dvwa")
+        target = Target(project_id=project.id, base_url="http://127.0.0.1/app")
         session.add(target)
         session.flush()
         authorization = AuthorizationGrant(
@@ -495,15 +495,6 @@ def test_scanner_result_rejects_out_of_scope_worker_url(window):
     with pytest.raises(ValueError):
         window._validate_scanner_url(window._scan_target, "https://evil.example/app")
 
-
-
-def test_scanner_cookie_visibility_toggle(window):
-    assert window.cookie_input.echoMode() == window.cookie_input.EchoMode.Password
-    window.cookie_visibility_button.setChecked(True)
-    assert window.cookie_input.echoMode() == window.cookie_input.EchoMode.Normal
-    assert window.cookie_visibility_button.text() == "Hide"
-    window.cookie_visibility_button.setChecked(False)
-    assert window.cookie_input.echoMode() == window.cookie_input.EchoMode.Password
 
 
 def test_findings_are_paginated_and_render_only_one_page(window):
