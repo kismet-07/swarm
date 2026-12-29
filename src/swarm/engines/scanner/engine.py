@@ -39,7 +39,7 @@ _MAX_LINKS_PER_PAGE = 1000
 _MAX_QUEUED_URLS = 5000
 _MAX_SCRIPT_FETCHES = 100
 _MAX_URL_LENGTH = 2048
-_MAX_ACTIVE_SQLI_REQUESTS = 20
+_MAX_ACTIVE_SQLI_REQUESTS = 40
 _MAX_ACTIVE_SQLI_PARAMETERS = 5
 _SENSITIVE_PARAMETER = re.compile(r"(?:pass(?:word)?|secret|token|csrf|session|auth|cookie|api[_-]?key|credential)", re.I)
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
@@ -239,7 +239,7 @@ def _active_get_boolean_finding(
     cookie_header: str,
     payload_callback=None,
 ) -> ScannerFinding | None:
-    """Run a low-impact, repeatable boolean differential against one numeric GET value."""
+    """Run repeatable boolean differentials for numeric and quoted-string GET contexts."""
     try:
         parts = urlsplit(url)
         pairs = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=256)
@@ -254,9 +254,18 @@ def _active_get_boolean_finding(
     if selected is None:
         return None
     index, original = selected
-    # Only test simple numeric identifiers in this first active milestone.
-    # Do not synthesize values for form-only candidates or arbitrary strings.
-    if not original.isascii() or not original.isdigit() or len(original) > 12:
+    if not original or len(original) > 128 or not original.isascii():
+        return None
+
+    # Independently authored, low-impact boolean probes. The string context
+    # deliberately supports identifiers such as hyphenated ISBN values.
+    if original.isdigit() and len(original) <= 12:
+        context = "numeric"
+        true_suffix, false_suffix = " AND 1=1", " AND 1=2"
+    elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", original):
+        context = "single_quoted_string"
+        true_suffix, false_suffix = "' AND '1'='1", "' AND '1'='2"
+    else:
         return None
 
     def variant_url(suffix: str) -> str:
@@ -268,23 +277,22 @@ def _active_get_boolean_finding(
         _request_url(target, candidate)
         return candidate
 
+    true_payload = original + true_suffix
+    false_payload = original + false_suffix
     try:
-        true_payload = original + " AND 1=1"
-        false_payload = original + " AND 1=2"
-        true_url = variant_url(" AND 1=1")
-        false_url = variant_url(" AND 1=2")
-        true_first = _fetch(target, true_url, settings, cookie_header)
-        if payload_callback is not None:
-            payload_callback("GET", parameter, true_payload, "true", 1, true_first.status_code)
-        false_first = _fetch(target, false_url, settings, cookie_header)
-        if payload_callback is not None:
-            payload_callback("GET", parameter, false_payload, "false", 1, false_first.status_code)
-        true_second = _fetch(target, true_url, settings, cookie_header)
-        if payload_callback is not None:
-            payload_callback("GET", parameter, true_payload, "true", 2, true_second.status_code)
-        false_second = _fetch(target, false_url, settings, cookie_header)
-        if payload_callback is not None:
-            payload_callback("GET", parameter, false_payload, "false", 2, false_second.status_code)
+        true_url = variant_url(true_suffix)
+        false_url = variant_url(false_suffix)
+        true_observations = []
+        false_observations = []
+        for repetition in (1, 2):
+            true_observation = _fetch(target, true_url, settings, cookie_header)
+            true_observations.append(true_observation)
+            if payload_callback is not None:
+                payload_callback("GET", parameter, true_payload, "true", repetition, true_observation.status_code)
+            false_observation = _fetch(target, false_url, settings, cookie_header)
+            false_observations.append(false_observation)
+            if payload_callback is not None:
+                payload_callback("GET", parameter, false_payload, "false", repetition, false_observation.status_code)
     except (RuntimeError, ScopeViolation, ValueError):
         return None
 
@@ -296,19 +304,20 @@ def _active_get_boolean_finding(
         return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
     baseline_digest = normalized_digest(baseline, original)
-    true_digests = (
-        normalized_digest(true_first, original + " AND 1=1"),
-        normalized_digest(true_second, original + " AND 1=1"),
+    true_digests = tuple(
+        normalized_digest(item, true_payload) for item in true_observations
     )
-    false_digests = (
-        normalized_digest(false_first, original + " AND 1=2"),
-        normalized_digest(false_second, original + " AND 1=2"),
+    false_digests = tuple(
+        normalized_digest(item, false_payload) for item in false_observations
     )
-    stable_status = (
-        true_first.status_code == true_second.status_code == baseline.status_code
-        and false_first.status_code == false_second.status_code == baseline.status_code
+    stable_status = all(
+        item.status_code == baseline.status_code
+        for item in (*true_observations, *false_observations)
     )
-    repeatable = true_digests[0] == true_digests[1] and false_digests[0] == false_digests[1]
+    repeatable = (
+        true_digests[0] == true_digests[1]
+        and false_digests[0] == false_digests[1]
+    )
     differential = (
         true_digests[0] == baseline_digest
         and false_digests[0] != baseline_digest
@@ -321,27 +330,28 @@ def _active_get_boolean_finding(
     evidence = {
         "method": "GET",
         "detection": "active_boolean_differential",
-        "technique": "numeric_boolean_pair",
+        "technique": f"{context}_boolean_pair",
+        "context": context,
         "baseline_status": baseline.status_code,
-        "true_statuses": [true_first.status_code, true_second.status_code],
-        "false_statuses": [false_first.status_code, false_second.status_code],
+        "true_statuses": [item.status_code for item in true_observations],
+        "false_statuses": [item.status_code for item in false_observations],
         "baseline_normalized_sha256": baseline_digest,
         "true_normalized_sha256": list(true_digests),
         "false_normalized_sha256": list(false_digests),
         "repeatable": True,
-        "unmodified_parameter_values_stored": False,
+        "payload_values_stored": False,
     }
     return ScannerFinding(
         vulnerability_type="sql_injection",
-        title="Boolean-based SQL injection (GET)",
+        title=f"Boolean-based SQL injection (GET, {context.replace('_', ' ')})",
         severity="high",
         confidence=90,
         endpoint=endpoint,
         parameter=parameter,
         summary=(
-            "A numeric GET parameter produced a repeatable true/false response "
-            "difference: the true condition matched the baseline and the false "
-            "condition differed across two runs. Review the sanitized evidence."
+            f"A GET parameter produced a repeatable true/false response difference "
+            f"using the {context.replace('_', ' ')} context. The true condition "
+            "matched the baseline and the false condition differed across two runs."
         ),
         evidence_json=json.dumps(evidence, separators=(",", ":")),
     )
@@ -491,7 +501,7 @@ def run_website_scan(
         media_type = observation.content_type.split(";", 1)[0].strip().lower()
         decoded_body = observation.body.decode("utf-8", errors="replace")
 
-        # Active SQLi is deliberately limited to numeric values observed in
+        # Active SQLi tests numeric and simple quoted-string values observed in
         # actual crawled GET URLs. Form-only candidates and POST inputs are not sent.
         if active_sqli_requests < _MAX_ACTIVE_SQLI_REQUESTS and active_sqli_parameters < _MAX_ACTIVE_SQLI_PARAMETERS:
             try:
@@ -506,7 +516,9 @@ def run_website_scan(
                         or active_sqli_parameters >= _MAX_ACTIVE_SQLI_PARAMETERS):
                     break
                 if (parameter_name in tested_names or not parameter_value.isascii()
-                        or not parameter_value.isdigit() or _SENSITIVE_PARAMETER.search(parameter_name)):
+                        or not parameter_value or len(parameter_value) > 128
+                        or not (parameter_value.isdigit() or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", parameter_value))
+                        or _SENSITIVE_PARAMETER.search(parameter_name)):
                     continue
                 tested_names.add(parameter_name)
                 active_sqli_parameters += 1
