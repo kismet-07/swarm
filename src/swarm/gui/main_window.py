@@ -595,6 +595,7 @@ class MainWindow(QMainWindow):
                         DiscoveredParameter.name,
                         DiscoveredParameter.input_type,
                         DiscoveredParameter.last_seen_at,
+                        DiscoveredEndpoint.target_id,
                     )
                     .join(
                         DiscoveredEndpoint,
@@ -634,13 +635,14 @@ class MainWindow(QMainWindow):
                     ]
                     finding_context = (finding_id, full_url, parameter, vulnerability_type, status)
                 else:
-                    _parameter_id, method, endpoint, parameter, source, created_at = record
+                    _parameter_id, method, endpoint, parameter, source, created_at, candidate_target_id = record
                     values = [
                         "INFO", f"Discovered {method} parameter", endpoint, parameter,
                         "—", f"Candidate · {source or 'unknown'}",
                         created_at.strftime("%Y-%m-%d %H:%M"),
                     ]
                     finding_context = (None, endpoint, parameter, "discovered_parameter", "candidate")
+                    first = None
                 for column, value in enumerate(values):
                     item = QTableWidgetItem(str(value))
                     if column == 0:
@@ -651,6 +653,9 @@ class MainWindow(QMainWindow):
                 first = self.findings_table.item(row, 0)
                 for data_role, value in enumerate(finding_context):
                     first.setData(Qt.ItemDataRole.UserRole + data_role, value)
+                if record_type == "parameter":
+                    first.setData(Qt.ItemDataRole.UserRole + 5, candidate_target_id)
+                    first.setData(Qt.ItemDataRole.UserRole + 6, method)
         finally:
             self.findings_table.setUpdatesEnabled(True)
         total_pages = max(1, (self._findings_total + self.FINDINGS_PAGE_SIZE - 1) // self.FINDINGS_PAGE_SIZE)
@@ -669,7 +674,15 @@ class MainWindow(QMainWindow):
             return None
         finding_id = item.data(Qt.ItemDataRole.UserRole)
         if finding_id is None:
-            return None
+            return {
+                "id": "",
+                "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
+                "parameter": str(item.data(Qt.ItemDataRole.UserRole + 2) or ""),
+                "type": "discovered_parameter",
+                "status": "candidate",
+                "target_id": str(item.data(Qt.ItemDataRole.UserRole + 5) or ""),
+                "method": str(item.data(Qt.ItemDataRole.UserRole + 6) or ""),
+            }
         return {
             "id": str(finding_id),
             "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
@@ -689,11 +702,18 @@ class MainWindow(QMainWindow):
 
         menu = QMenu(self)
         copy_action = menu.addAction("Copy URL")
+        candidate = finding["type"] == "discovered_parameter"
         evidence_action = menu.addAction("View Evidence")
+        evidence_action.setEnabled(not candidate)
         false_positive_action = menu.addAction("Mark as False Positive")
+        false_positive_action.setEnabled(not candidate)
         menu.addSeparator()
-        sqli_action = menu.addAction("Send to SQL Injection")
+        sqli_action = menu.addAction("Assess with SQL Injection")
         xss_action = menu.addAction("Send to XSS")
+        xss_action.setEnabled(not candidate)
+        if candidate and finding.get("method") != "GET":
+            sqli_action.setEnabled(False)
+            sqli_action.setText("SQL Injection assessment unavailable for POST candidates")
         if finding["status"] == "false_positive":
             false_positive_action.setEnabled(False)
         selected = menu.exec(self.findings_table.viewport().mapToGlobal(position))
@@ -704,9 +724,135 @@ class MainWindow(QMainWindow):
         elif selected == false_positive_action:
             self._mark_false_positive(finding["id"])
         elif selected == sqli_action:
-            self._open_assessment_workspace("SQL Injection", finding)
+            if candidate:
+                self._start_sqli_candidate_assessment(finding)
+            else:
+                self._open_assessment_workspace("SQL Injection", finding)
         elif selected == xss_action:
             self._open_assessment_workspace("XSS", finding)
+
+
+    def _start_sqli_candidate_assessment(self, candidate: dict[str, str]) -> None:
+        """Re-assess a discovered GET parameter using its last observed in-scope URL."""
+        if self._scan_process is not None:
+            QMessageBox.warning(self, "Scanner busy", "Wait for the current scan to finish.")
+            return
+        target_id = candidate.get("target_id", "")
+        parameter = candidate.get("parameter", "")
+        endpoint = candidate.get("url", "")
+        if not target_id or not parameter or not endpoint:
+            QMessageBox.warning(self, "Candidate unavailable", "The selected candidate is incomplete.")
+            return
+        try:
+            cookie_header = validate_cookie_header(self.cookie_input.text().strip())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Invalid session cookie", str(exc))
+            return
+
+        # Recover an actual observed query URL. Candidate inventory intentionally
+        # stores names only; never synthesize a parameter value for active testing.
+        observed_url = None
+        try:
+            with self.database.sessions() as session:
+                target_record = session.get(Target, target_id)
+                authorization = session.scalar(
+                    select(AuthorizationGrant).where(
+                        AuthorizationGrant.target_id == target_id,
+                        AuthorizationGrant.confirmed.is_(True),
+                    ).order_by(AuthorizationGrant.created_at.desc())
+                )
+                observations = session.scalars(
+                    select(HttpObservation.requested_url).where(
+                        HttpObservation.target_id == target_id,
+                        HttpObservation.method == "GET",
+                    ).order_by(HttpObservation.created_at.desc()).limit(500)
+                ).all()
+                if target_record is None or authorization is None:
+                    raise ValueError("No confirmed authorization record exists for this target.")
+                for url in observations:
+                    parts = urlsplit(url)
+                    if urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")) != endpoint:
+                        continue
+                    try:
+                        pairs = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=256)
+                    except ValueError:
+                        continue
+                    value = next((value for name, value in pairs if name == parameter), None)
+                    if value is not None and value.isascii() and value.isdigit() and len(value) <= 12:
+                        observed_url = url
+                        break
+                if observed_url is None:
+                    raise ValueError(
+                        "No previously observed numeric GET value is available. "
+                        "Run the Scanner on a URL containing this parameter first."
+                    )
+                target_url = target_record.base_url
+                self._scan_target = ScannerTarget.from_url(target_url)
+                self._scan_target_id = target_id
+                self._scan_project_id = target_record.project_id
+                self._scan_authorization_id = authorization.id
+        except (ValueError, ScopeViolation) as exc:
+            QMessageBox.warning(self, "SQL Injection assessment unavailable", str(exc))
+            return
+        answer = QMessageBox.question(
+            self,
+            "Start SQL Injection assessment?",
+            f"Run the bounded GET boolean assessment for parameter '{parameter}'? "
+            "This sends one baseline GET plus four boolean test requests. "
+            "Only the selected in-scope endpoint is assessed.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            self._scan_target = None
+            self._scan_target_id = self._scan_project_id = self._scan_authorization_id = None
+            return
+
+        from swarm.gui.scanner_worker import scanner_process_entry
+        context = multiprocessing.get_context("spawn")
+        self._scan_queue = context.Queue(maxsize=16)
+        credential_receiver, credential_sender = context.Pipe(duplex=False)
+        self._scan_process = context.Process(
+            target=scanner_process_entry,
+            args=(
+                self._scan_queue,
+                self.settings.model_dump(mode="python"),
+                target_url,
+                1,
+                credential_receiver,
+                observed_url,
+            ),
+            name="swarm-sqli-assessment",
+            daemon=True,
+        )
+        self.scan_activity.clear()
+        self._scan_activity_rows.clear()
+        self.start_button.setText("ASSESSING SQLI")
+        self.start_button.setEnabled(False)
+        self.target_input.setEnabled(False)
+        self.scan_progress.setRange(0, 1)
+        self.scan_progress.setValue(0)
+        self.scan_progress.setFormat("SQLi assessment")
+        self.scan_status.setText(
+            f"Assessing GET parameter '{parameter}' at {endpoint}. "
+            "Maximum: four boolean probes plus baseline."
+        )
+        self.navigation.setCurrentRow(1)
+        try:
+            self._scan_process.start()
+            credential_receiver.close()
+            credential_sender.send(cookie_header)
+            credential_sender.close()
+            self.cookie_input.clear()
+        except Exception as exc:
+            try:
+                credential_receiver.close()
+                credential_sender.close()
+            except Exception:
+                pass
+            self._finish_scan_error(type(exc).__name__)
+            return
+        self._scan_timer.start()
 
     def _mark_false_positive(self, finding_id: str) -> None:
         try:

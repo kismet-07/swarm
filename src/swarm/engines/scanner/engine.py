@@ -344,14 +344,17 @@ def run_website_scan(
     request_callback=None,
     candidate_callback=None,
     cookie_header: str | None = None,
+    start_url: str | None = None,
 ) -> ScannerResult:
     """Discover and crawl bounded same-scope pages, scripts, forms and sitemaps."""
     cookie_header = validate_cookie_header(cookie_header)
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or not 1 <= max_pages <= _MAX_PAGES:
         raise ValueError(f"max_pages must be between 1 and {_MAX_PAGES}")
 
-    queue: deque[tuple[str, int]] = deque([(target.target_url, 0)])
-    queued = {target.target_url}
+    initial_url = start_url or target.target_url
+    _request_url(target, initial_url)
+    queue: deque[tuple[str, int]] = deque([(initial_url, 0)])
+    queued = {initial_url}
     visited: set[str] = set()
     observations: list[ScannerObservation] = []
     findings: dict[tuple[str, str], ScannerFinding] = {}

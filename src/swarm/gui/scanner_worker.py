@@ -18,6 +18,7 @@ def scanner_process_entry(
     target_url: str,
     max_pages: int = 250,
     credential_receiver: Any = None,
+    start_url: str | None = None,
 ) -> None:
     cookie_header = ""
     try:
@@ -60,6 +61,7 @@ def scanner_process_entry(
             request_callback=report_request_started,
             candidate_callback=report_candidate,
             cookie_header=cookie_header,
+            start_url=start_url,
         )
         event_queue.put({
             "type": "completed",
