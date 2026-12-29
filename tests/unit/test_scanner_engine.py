@@ -530,3 +530,50 @@ def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypa
     assert not any(item.vulnerability_type == "sql_injection"
                    and '"detection":"active_boolean_differential"' in item.evidence_json
                    for item in result.findings)
+
+
+def test_scanner_runs_repeatable_string_boolean_sqli_for_hyphenated_identifier(monkeypatch):
+    import json
+    from urllib.parse import parse_qs, urlsplit
+    from swarm.engines.scanner import engine
+
+    payload_events = []
+    original = "978-1-4028-9462-6"
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url == "http://127.0.0.1/":
+            body = b'<html><a href="/item?bookisbn=978-1-4028-9462-6">item</a></html>'
+        elif "/item?" in url:
+            value = parse_qs(urlsplit(url).query).get("bookisbn", [original])[0]
+            if value.endswith("' AND '1'='1"):
+                body = b"<html>matching ISBN record</html>"
+            elif value.endswith("' AND '1'='2"):
+                body = b"<html>no matching records</html>"
+            else:
+                body = b"<html>matching ISBN record</html>"
+        else:
+            body = b""
+        return _response(url, body, headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    result = run_website_scan(
+        Settings(),
+        ScannerTarget.from_url("http://127.0.0.1/"),
+        max_pages=4,
+        payload_callback=lambda *args: payload_events.append(args),
+    )
+    finding = next(
+        item for item in result.findings
+        if item.vulnerability_type == "sql_injection"
+        and item.parameter == "bookisbn"
+    )
+    evidence = json.loads(finding.evidence_json)
+
+    assert evidence["context"] == "single_quoted_string"
+    assert evidence["technique"] == "single_quoted_string_boolean_pair"
+    assert evidence["repeatable"] is True
+    assert len(payload_events) == 4
+    assert payload_events[0][2] == original + "' AND '1'='1"
+    assert payload_events[1][2] == original + "' AND '1'='2"
+    assert original not in finding.evidence_json
+    assert finding.endpoint == "http://127.0.0.1/item"
