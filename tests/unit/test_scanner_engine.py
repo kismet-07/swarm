@@ -245,8 +245,15 @@ def test_scanner_discovers_get_forms_and_static_javascript_endpoints(monkeypatch
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
     target = ScannerTarget.from_url("https://example.com/")
-    result = run_website_scan(Settings(), target, max_pages=10)
+    candidates = []
+    result = run_website_scan(
+        Settings(), target, max_pages=10,
+        candidate_callback=lambda method, url, parameters: candidates.append((method, url, parameters)),
+    )
 
+    assert ("POST", "https://example.com/submit", ("email",)) in candidates
+    assert ("POST", "https://example.com/api/update", ()) in candidates
+    assert ("GET", "https://example.com/api/profile", ()) in candidates
     assert "https://example.com/assets/app.js" in calls
     assert "https://example.com/search" in calls
     assert "https://example.com/api/profile" in calls
