@@ -421,6 +421,9 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "parameter_inventory_table"):
             return
         with self.database.sessions() as session:
+            target_id = self._scan_target_id or session.scalar(
+                select(Target.id).order_by(Target.created_at.desc()).limit(1)
+            )
             rows = session.execute(
                 select(
                     DiscoveredEndpoint.method,
@@ -429,9 +432,9 @@ class MainWindow(QMainWindow):
                     DiscoveredParameter.input_type,
                 )
                 .join(DiscoveredParameter, DiscoveredParameter.endpoint_id == DiscoveredEndpoint.id)
-                .where(DiscoveredEndpoint.target_id == self._scan_target_id)
+                .where(DiscoveredEndpoint.target_id == target_id)
                 .order_by(DiscoveredEndpoint.url, DiscoveredParameter.name)
-            ).all() if self._scan_target_id else []
+            ).all() if target_id else []
         table = self.parameter_inventory_table
         table.setUpdatesEnabled(False)
         try:
