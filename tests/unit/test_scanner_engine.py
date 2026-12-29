@@ -427,3 +427,39 @@ def test_scanner_inventories_inline_javascript_get_query_parameters(monkeypatch)
         "https://example.com/api/records",
         "record_id",
     ) in {(item.endpoint, item.parameter) for item in result.get_parameters}
+
+
+def test_scanner_inventories_post_form_body_parameters_without_submitting(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        if url.endswith("/"):
+            body = (
+                b'<html><form method="post" action="/account/login">'
+                b'<input name="username" value="alice">'
+                b'<input type="password" name="password" value="secret">'
+                b'<input type="hidden" name="csrf_token" value="private-token">'
+                b'<input type="submit" name="submit" value="Login">'
+                b'</form></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"<html></html>", content_type="text/html")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=10)
+
+    inventory = {(item.endpoint, item.parameter, item.method, item.location)
+                 for item in result.post_parameters}
+    assert inventory == {
+        ("https://example.com/account/login", "username", "POST", "body"),
+        ("https://example.com/account/login", "password", "POST", "body"),
+        ("https://example.com/account/login", "csrf_token", "POST", "body"),
+        ("https://example.com/account/login", "submit", "POST", "body"),
+    }
+    assert "https://example.com/account/login" not in calls
+    assert all("alice" not in repr(item) and "secret" not in repr(item)
+               and "private-token" not in repr(item) for item in result.post_parameters)

@@ -663,3 +663,56 @@ def test_sql_signal_rejects_untrusted_evidence_from_worker(window):
     with window.database.sessions() as session:
         assert session.query(SecurityFinding).count() == 0
     assert "Scan failed" in window.scan_progress.format()
+
+
+def test_post_parameter_candidates_are_persisted_and_rendered_in_findings(window):
+    from swarm.storage.models import DiscoveredEndpoint, DiscoveredParameter, DiscoveryEndpointSource
+
+    with window.database.sessions.begin() as session:
+        project = Project(name="POST inventory persistence test")
+        session.add(project)
+        session.flush()
+        target_record = Target(project_id=project.id, base_url="https://example.com/")
+        session.add(target_record)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target_record.id,
+            authorization_note="Authorized POST inventory test",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_project_id = project.id
+        window._scan_target_id = target_record.id
+        target_id = target_record.id
+        window._scan_authorization_id = authorization.id
+
+    window._scan_target = ScannerTarget.from_url("https://example.com/")
+    window._persist_scanner_result({
+        "type": "completed",
+        "target_url": "https://example.com/",
+        "observations": [],
+        "findings": [],
+        "post_parameters": [
+            {"endpoint": "https://example.com/login", "parameter": "username",
+             "source": "form", "location": "body", "input_type": "text"},
+            {"endpoint": "https://example.com/login", "parameter": "password",
+             "source": "form", "location": "body", "input_type": "password"},
+            {"endpoint": "https://example.com/login", "parameter": "csrf_token",
+             "source": "form", "location": "body", "input_type": "hidden"},
+        ],
+    })
+
+    with window.database.sessions() as session:
+        endpoint = session.query(DiscoveredEndpoint).filter_by(
+            target_id=target_id, method="POST", url="https://example.com/login"
+        ).one()
+        parameters = session.query(DiscoveredParameter).filter_by(endpoint_id=endpoint.id).all()
+        sources = session.query(DiscoveryEndpointSource).filter_by(endpoint_id=endpoint.id).all()
+        assert {item.name for item in parameters} == {"username", "password", "csrf_token"}
+        assert {item.location for item in parameters} == {"body"}
+        assert {item.source for item in sources} == {"form"}
+
+    assert window.findings_table.rowCount() == 3
+    assert all(window.findings_table.item(row, 1).text() == "Discovered POST parameter"
+               for row in range(3))

@@ -1188,12 +1188,18 @@ class MainWindow(QMainWindow):
 
             page_count, finding_count = len(checked_observations), len(checked_findings)
             self.scan_status.setText(
-                f"GET inventory captured: {len(checked_get_parameters)} unique endpoint/parameter pairs. "
+                f"Parameter inventory captured: {len(checked_get_parameters)} GET and "
+                f"{len(checked_post_parameters)} POST endpoint/parameter pairs. "
                 f"{page_count} pages checked; {finding_count} findings recorded."
             )
             for endpoint, parameter, source in checked_get_parameters[:1000]:
                 if self.scan_activity.count() < 2000:
                     self.scan_activity.addItem(f"GET PARAM  {endpoint}  · {parameter}  [{source}]")
+            for endpoint, parameter, input_type in checked_post_parameters[:1000]:
+                if self.scan_activity.count() < 2000:
+                    self.scan_activity.addItem(
+                        f"POST PARAM  {endpoint}  · {parameter}  [body:{input_type or 'field'}]"
+                    )
             skipped = payload.get("skipped_out_of_scope", 0)
             if isinstance(skipped, bool) or not isinstance(skipped, int) or not 0 <= skipped <= 10000:
                 skipped = 0

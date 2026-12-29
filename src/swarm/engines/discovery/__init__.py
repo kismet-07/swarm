@@ -149,12 +149,16 @@ class _DocumentParser(HTMLParser):
                         method=method.upper(),
                         parameters=[],
                     )
-        elif tag in {"input", "select", "textarea"} and self._form is not None:
+        elif tag in {"input", "select", "textarea", "button"} and self._form is not None:
             name = (attributes.get("name") or "").strip()
             if not name or "disabled" in attributes:
                 return
-            input_type = (attributes.get("type") or ("select" if tag == "select" else "textarea" if tag == "textarea" else "text")).strip().lower()
-            if tag == "input" and input_type in {"submit", "button", "image", "reset"}:
+            input_type = (attributes.get("type") or (
+                "submit" if tag == "button" else
+                "select" if tag == "select" else
+                "textarea" if tag == "textarea" else "text"
+            )).strip().lower()
+            if input_type in {"button", "reset", "image"}:
                 return
             location = "query" if self._form.method == "GET" else "body"
             if len(self._form.parameters) < _MAX_FORM_PARAMETERS:

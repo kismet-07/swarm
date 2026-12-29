@@ -75,10 +75,13 @@ class ScannerFinding:
 
 @dataclass(frozen=True, slots=True)
 class ScannerParameter:
-    """A GET parameter name associated with a value-redacted endpoint."""
+    """A value-redacted parameter candidate associated with an endpoint."""
     endpoint: str
     parameter: str
     source: str
+    method: str = "GET"
+    location: str = "query"
+    input_type: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +92,7 @@ class ScannerResult:
     discovered_urls: tuple[str, ...]
     skipped_out_of_scope: int
     get_parameters: tuple[ScannerParameter, ...] = ()
+    post_parameters: tuple[ScannerParameter, ...] = ()
 
 
 def _resolve_pinned_ip(target: ScannerTarget) -> str:
@@ -243,6 +247,7 @@ def run_website_scan(
     observations: list[ScannerObservation] = []
     findings: dict[tuple[str, str], ScannerFinding] = {}
     get_parameter_inventory: dict[tuple[str, str], ScannerParameter] = {}
+    post_parameter_inventory: dict[tuple[str, str], ScannerParameter] = {}
     skipped = 0
     script_fetches = 0
     sql_findings_added = 0
@@ -260,6 +265,31 @@ def run_website_scan(
         if candidate not in queued:
             queued.add(candidate)
             queue.append((candidate, 0))
+
+    def record_post_parameters(raw_url: str, parameters, source: str) -> None:
+        """Store POST form field names and types without retaining field values."""
+        try:
+            parts = urlsplit(raw_url)
+            _request_url(target, raw_url)
+        except (ScopeViolation, ValueError):
+            return
+        endpoint = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
+        for item in parameters:
+            name = getattr(item, "name", None)
+            location = getattr(item, "location", "body")
+            input_type = getattr(item, "input_type", "")
+            if (not isinstance(name, str) or not name or len(name) > 256
+                    or location != "body"
+                    or any(ord(char) < 0x20 or ord(char) == 0x7f for char in name)):
+                continue
+            key = (endpoint, name)
+            if key in post_parameter_inventory:
+                continue
+            if len(post_parameter_inventory) >= _MAX_GET_PARAMETER_CANDIDATES:
+                return
+            post_parameter_inventory[key] = ScannerParameter(
+                endpoint, name, source, "POST", "body", input_type[:64]
+            )
 
     def record_get_parameters(raw_url: str, names, source: str) -> None:
         """Store only endpoint paths and parameter names, never query values."""
@@ -507,6 +537,8 @@ def run_website_scan(
                 continue
             if form.method == "GET":
                 record_get_parameters(form.url, (item.name for item in form.parameters), "get_form")
+            elif form.method == "POST":
+                record_post_parameters(form.url, form.parameters, "form")
             if candidate_callback is not None:
                 candidate_callback(form.method, form.url, tuple(item.name for item in form.parameters))
             if form.method == "GET" and form.url not in queued and len(queued) < _MAX_QUEUED_URLS:
@@ -531,4 +563,5 @@ def run_website_scan(
         discovered_urls=tuple(sorted(visited)),
         skipped_out_of_scope=skipped,
         get_parameters=tuple(get_parameter_inventory.values()),
+        post_parameters=tuple(post_parameter_inventory.values()),
     )

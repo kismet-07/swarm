@@ -61,6 +61,7 @@ def test_extracts_get_and_post_forms_without_retaining_field_values() -> None:
         ("lang", "query", "url"),
         ("q", "query", "text"),
         ("category", "query", "select"),
+        ("submit", "query", "submit"),
     ]
     assert (post_form.url, post_form.method) == ("https://app.example.test/session", "POST")
     assert [(p.name, p.location, p.input_type) for p in post_form.parameters] == [

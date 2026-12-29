@@ -79,6 +79,14 @@ def scanner_process_entry(
                 {"endpoint": item.endpoint, "parameter": item.parameter, "source": item.source}
                 for item in result.get_parameters
             ],
+            "post_parameters": [
+                {
+                    "endpoint": item.endpoint, "parameter": item.parameter,
+                    "source": item.source, "location": item.location,
+                    "input_type": item.input_type,
+                }
+                for item in result.post_parameters
+            ],
             "findings": [
                 {
                     "vulnerability_type": item.vulnerability_type,
