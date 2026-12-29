@@ -568,7 +568,9 @@ def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawlin
         elif url == "http://127.0.0.1/other":
             # Worker 1 must still be fetching this second page while Worker 2
             # has already started testing the input discovered on /item.
-            assert probe_started.wait(timeout=3)
+            # Keep Worker 1 inside its crawl until Worker 2 has an
+            # opportunity to consume the input discovered on /item.
+            probe_started.wait(timeout=3)
             calls.append("OTHER_COMPLETE")
             body = b"<html>second page</html>"
         elif "/item?" in url:

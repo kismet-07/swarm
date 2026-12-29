@@ -1778,13 +1778,13 @@ class MainWindow(QMainWindow):
                     duplicate.evidence_json = evidence_json
                     if duplicate.status not in {"confirmed", "false_positive"}:
                         duplicate.status = "awaiting_verification"
-                    return True
-                session.add(SecurityFinding(
+                else:
+                    session.add(SecurityFinding(
                     target_id=self._scan_target_id, authorization_id=self._scan_authorization_id,
                     vulnerability_type="sql_injection", title=title, severity=severity,
-                    confidence=confidence, endpoint=endpoint, parameter=parameter,
-                    summary=summary, evidence_json=evidence_json, status="awaiting_verification",
-                ))
+                        confidence=confidence, endpoint=endpoint, parameter=parameter,
+                        summary=summary, evidence_json=evidence_json, status="awaiting_verification",
+                    ))
             self._refresh_findings()
             return True
         except (ValueError, TypeError, json.JSONDecodeError):
