@@ -421,47 +421,6 @@ class MainWindow(QMainWindow):
             return
         self._findings_page = 0
         self._refresh_findings()
-        self._refresh_dashboard()
-
-    def _clear_dashboard_data(self) -> None:
-        """Permanently clear every application data table, retaining schema/migrations."""
-        if self._scan_process is not None:
-            QMessageBox.warning(
-                self, "Scan running",
-                "Wait for the active scan to finish or cancel it before clearing all data.",
-            )
-            return
-        answer = QMessageBox.question(
-            self,
-            "Clear Dashboard Data",
-            "Permanently delete ALL SWARM assessment data, including projects, targets, "
-            "authorization records, findings, HTTP observations, and discovery inventory? "
-            "The database schema will remain. This cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            with self.database.sessions.begin() as session:
-                # Delete child tables before parents. Base metadata excludes Alembic's
-                # version table, so migration history and schema are preserved.
-                for table in reversed(Base.metadata.sorted_tables):
-                    session.execute(delete(table))
-        except Exception as exc:
-            QMessageBox.critical(
-                self, "Unable to clear dashboard",
-                f"Could not clear stored assessment data ({type(exc).__name__}).",
-            )
-            return
-        self.scan_activity.clear()
-        self._scan_activity_rows.clear()
-        self.scan_progress.setRange(0, 100)
-        self.scan_progress.setValue(0)
-        self.scan_progress.setFormat("Idle")
-        self.scan_status.setText("All stored assessment data has been cleared.")
-        self._refresh_findings()
-        self._refresh_dashboard()
 
     @staticmethod
     def _finding_url(target_url: str, endpoint: str, parameter: str) -> str:
@@ -822,7 +781,6 @@ class MainWindow(QMainWindow):
             )
             return
         self._refresh_findings()
-        self._refresh_dashboard()
 
     def _open_finding_evidence(self, finding_id: str) -> None:
         """Open sanitized, persisted evidence for a selected finding."""
@@ -1492,8 +1450,7 @@ class MainWindow(QMainWindow):
                     f"discovered; {skipped} out-of-scope links skipped."
                 )
             self._refresh_findings()
-            self._refresh_dashboard()
-            self._cleanup_scan_worker()
+                self._cleanup_scan_worker()
         except Exception as exc:
             self._finish_scan_error(type(exc).__name__)
 
