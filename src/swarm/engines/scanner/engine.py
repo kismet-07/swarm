@@ -308,9 +308,7 @@ def run_website_scan(
                         queue.append((sitemap_url, 0))
             continue
 
-        if "sitemap" in urlsplit(url).path.lower() and media_type in {
-            "application/xml", "text/xml", "application/octet-stream", ""
-        }:
+        if media_type in {"application/xml", "text/xml"} or urlsplit(url).path.lower().endswith(".xml"):
             try:
                 sitemap = parse_sitemap_xml(decoded_body, url)
             except (TypeError, ValueError):
@@ -376,6 +374,30 @@ def run_website_scan(
                 queued.add(script_url)
                 queue.append((script_url, depth + 1))
                 script_fetches += 1
+
+        # Parse inline JavaScript without executing it. Dynamic expressions are
+        # ignored by the bounded static endpoint parser.
+        inline_scripts = re.findall(
+            r"""<script\\b(?![^>]*\\bsrc\\s*=)[^>]*>(.*?)</script\\s*>""",
+            decoded_body,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        for inline_source in inline_scripts[:_MAX_SCRIPT_FETCHES]:
+            try:
+                js_candidates = parse_javascript_endpoints(inline_source, url)
+            except (TypeError, ValueError):
+                continue
+            for candidate in js_candidates:
+                try:
+                    _request_url(target, candidate.url)
+                except ScopeViolation:
+                    skipped += 1
+                    continue
+                if candidate_callback is not None:
+                    candidate_callback(candidate.method, candidate.url, tuple(item.name for item in candidate.parameters))
+                if candidate.method == "GET" and candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
+                    queued.add(candidate.url)
+                    queue.append((candidate.url, depth + 1))
 
         # GET forms are discoverable and can be crawled. POST/PUT/etc forms
         # are inventoried later but never submitted by this discovery worker.
