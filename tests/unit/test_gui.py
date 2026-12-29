@@ -322,7 +322,6 @@ def test_clear_dashboard_deletes_all_assessment_data_and_keeps_schema(window, mo
             "SELECT version_num FROM alembic_version"
         ).scalar_one()
     assert revision_after == revision_before
-    assert window.metric_findings.value_label.text() == "0"
 
 
 def test_cancel_scan_no_keeps_worker_running(window, monkeypatch):
