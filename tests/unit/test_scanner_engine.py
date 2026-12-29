@@ -1,0 +1,588 @@
+"""Unit tests for the bounded general website scanner."""
+
+from swarm.config import Settings
+from swarm.engines.scanner import ScannerObservation, run_website_scan
+from swarm.security.scanner_scope import ScannerTarget
+
+
+def _response(url, body=b"", *, status=200, content_type="text/html", headers=()):
+    import hashlib
+    return ScannerObservation(
+        url=url,
+        status_code=status,
+        duration_ms=1,
+        response_bytes=len(body),
+        body_sha256=hashlib.sha256(body).hexdigest(),
+        content_type=content_type,
+        headers=tuple(headers),
+        body=body,
+    )
+
+
+def test_scanner_crawls_same_scope_routes_and_query_endpoints(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        if url.endswith("/app"):
+            body = (
+                b'<html><a href="/app/page">inside</a>'
+                b'<a href="/app-evil">outside-prefix</a>'
+                b'<a href="/app/search?q=secret">query</a>'
+                b'<a href="https://other.example/">external</a></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"<html></html>", headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
+    result = run_website_scan(Settings(), target, max_pages=10)
+
+    crawl_requests = [
+        "http://127.0.0.1/app",
+        "http://127.0.0.1/app/page",
+        "http://127.0.0.1/app/search?q=secret",
+    ]
+    assert calls[:3] == crawl_requests
+    # The discovered string-valued query parameter is now actively assessed
+    # with two true/false repetitions after the crawl request.
+    assert len(calls) == 7
+    assert sum("AND+" in url for url in calls[3:]) == 4
+    assert result.skipped_out_of_scope >= 2
+    assert "http://127.0.0.1/app/search?q=secret" in result.discovered_urls
+
+
+def test_scanner_reports_missing_security_headers(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        return _response(url, b"not html", content_type="text/plain", headers=())
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=1)
+    titles = {finding.title for finding in result.findings}
+
+    assert "Missing Strict-Transport-Security header" not in titles
+    assert "Missing HTTP Strict-Transport-Security header" in titles
+    assert "Missing Content-Security-Policy header" in titles
+    assert len(result.observations) == 1
+
+
+def test_scanner_rejects_page_limit_above_hard_cap():
+    import pytest
+
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
+    with pytest.raises(ValueError):
+        run_website_scan(Settings(), target, max_pages=251)
+
+
+
+def test_scanner_follows_only_in_scope_redirects(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        if url.endswith("/app"):
+            return _response(
+                url, status=302, content_type="text/html",
+                headers=(("location", "/app/"),),
+            )
+        return _response(url, b"done", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
+    result = run_website_scan(Settings(), target, max_pages=5)
+    assert calls == ["http://127.0.0.1/app", "http://127.0.0.1/app/"]
+    assert len(result.observations) == 2
+
+
+def test_scanner_rejects_encoded_path_traversal(monkeypatch):
+    import pytest
+    from swarm.engines.scanner.engine import _request_url
+    from swarm.security.scope import ScopeViolation
+
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
+    with pytest.raises(ScopeViolation):
+        _request_url(target, "http://127.0.0.1/app/%2e%2e/admin")
+
+
+
+def test_scanner_follows_same_scope_query_redirect(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        if url.endswith("/app"):
+            return _response(
+                url, status=302, headers=(("location", "/app/login?next=%2Fadmin"),)
+            )
+        return _response(url, b"unexpected")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
+    result = run_website_scan(Settings(), target, max_pages=5)
+
+    assert calls == [
+        "http://127.0.0.1/app",
+        "http://127.0.0.1/app/login?next=%2Fadmin",
+    ]
+    assert result.skipped_out_of_scope == 0
+
+def test_scanner_emits_request_start_before_fetch(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    events = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        events.append(("fetch", url))
+        return _response(url, b"done", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
+    result = run_website_scan(
+        Settings(),
+        target,
+        max_pages=1,
+        request_callback=lambda url: events.append(("started", url)),
+    )
+
+    assert events == [
+        ("started", "http://127.0.0.1/app"),
+        ("fetch", "http://127.0.0.1/app"),
+    ]
+    assert len(result.observations) == 1
+
+
+
+def test_scanner_validates_and_passes_cookie_to_every_same_scope_request(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append((url, cookie_header))
+        if url.endswith("/private"):
+            body = b'<html><a href="/private/child">private</a></html>'
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"done", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/private")
+    run_website_scan(
+        Settings(), target, max_pages=2,
+        cookie_header="sessionid=abc123; csrftoken=xyz",
+    )
+    assert calls == [
+        ("https://example.com/private", "sessionid=abc123; csrftoken=xyz"),
+        ("https://example.com/private/child", "sessionid=abc123; csrftoken=xyz"),
+    ]
+
+
+def test_scanner_rejects_cookie_header_injection_and_malformed_pairs():
+    import pytest
+    from swarm.engines.scanner.engine import validate_cookie_header
+
+    assert validate_cookie_header("") == ""
+    assert validate_cookie_header("sessionid=abc123; csrftoken=xyz") == (
+        "sessionid=abc123; csrftoken=xyz"
+    )
+    for invalid in ("sessionid=abc\r\nHost: evil", "missing_equals", "a=1; broken", "a=1\nb=2"):
+        with pytest.raises(ValueError):
+            validate_cookie_header(invalid)
+
+
+
+def test_scanner_sends_cookie_header_on_actual_http_request():
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    received = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            received.append(self.headers.get("Cookie"))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(b"authenticated response")
+
+        def log_message(self, format, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        target = ScannerTarget.from_url(f"http://127.0.0.1:{server.server_port}/")
+        run_website_scan(
+            Settings(), target, max_pages=1,
+            cookie_header="sessionid=auth123; security=low",
+        )
+        assert received == ["sessionid=auth123; security=low"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+
+def test_scanner_discovers_get_forms_and_static_javascript_endpoints(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        if url.endswith("/"):
+            body = (
+                b'<html><form method="get" action="/search"><input name="q"></form>'
+                b'<form method="post" action="/submit"><input name="email"></form>'
+                b'<script src="/assets/app.js"></script><script>fetch("/api/inline");</script></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        if url.endswith("/assets/app.js"):
+            body = b"fetch('/api/profile'); axios.post('/api/update', data);"
+            return _response(url, body, content_type="application/javascript")
+        return _response(url, b"done", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    candidates = []
+    result = run_website_scan(
+        Settings(), target, max_pages=10,
+        candidate_callback=lambda method, url, parameters: candidates.append((method, url, parameters)),
+    )
+
+    assert ("POST", "https://example.com/submit", ("email",)) in candidates
+    assert ("POST", "https://example.com/api/update", ()) in candidates
+    assert ("GET", "https://example.com/api/profile", ()) in candidates
+    assert ("GET", "https://example.com/api/inline", ()) in candidates
+    assert "https://example.com/assets/app.js" in calls
+    assert "https://example.com/search" in calls
+    assert "https://example.com/api/profile" in calls
+    assert "https://example.com/submit" not in calls
+    assert "https://example.com/api/update" not in calls
+    assert len(result.observations) == len(calls)
+
+
+def test_scanner_discovers_sitemap_locations(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        if url.endswith("/sitemap.xml"):
+            body = (
+                b'<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                b'<url><loc>https://example.com/hidden-route</loc></url></urlset>'
+            )
+            return _response(url, body, content_type="application/xml")
+        return _response(url, b"<html></html>", headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    run_website_scan(Settings(), target, max_pages=10)
+
+    assert "https://example.com/sitemap.xml" in calls
+    assert "https://example.com/hidden-route" in calls
+
+
+
+def test_scanner_marks_passive_database_error_as_unconfirmed_sql_signal(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url.endswith("/"):
+            body = b'<html><a href="/search?q=term">search</a></html>'
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        if "search?q=" in url:
+            body = b"You have an error in your SQL syntax near supplied input"
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"<html></html>", headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=4)
+    sql_findings = [item for item in result.findings if item.vulnerability_type == "sql_injection"]
+
+    assert len(sql_findings) == 1
+    finding = sql_findings[0]
+    assert finding.parameter == "q"
+    assert finding.severity == "low"
+    assert finding.confidence == 55
+    assert finding.endpoint == "https://example.com/search"
+    assert "unconfirmed triage signal" in finding.summary
+    assert '"detection":"passive_database_error_signal"' in finding.evidence_json
+    assert "supplied input" not in finding.evidence_json
+
+
+def test_scanner_does_not_report_sql_signal_without_query_parameter(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        return _response(url, b"ORA-00933: SQL command not properly ended", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=1)
+    assert not any(item.vulnerability_type == "sql_injection" for item in result.findings)
+
+
+def test_scanner_ignores_generic_syntax_error_for_sql_triage(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        return _response(url, b"Syntax error in configuration file", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=1)
+    assert not any(item.vulnerability_type == "sql_injection" for item in result.findings)
+
+
+def test_scanner_builds_deduplicated_get_parameter_inventory_without_values(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url.endswith("/"):
+            body = (
+                b'<html><a href="/search?q=secret&sort=asc">search</a>'
+                b'<a href="/search?q=other">duplicate route</a>'
+                b'<form method="get" action="/filter?category=private">'
+                b'<input name="term"><input type="hidden" name="csrf" value="sensitive"></form>'
+                b'<script>fetch("/api/items?cursor=private");</script></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"<html></html>", headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=10)
+    inventory = {(item.endpoint, item.parameter) for item in result.get_parameters}
+
+    assert ("https://example.com/search", "q") in inventory
+    assert ("https://example.com/search", "sort") in inventory
+    assert ("https://example.com/filter", "category") in inventory
+    assert ("https://example.com/filter", "term") in inventory
+    assert ("https://example.com/filter", "csrf") in inventory
+    assert ("https://example.com/api/items", "cursor") in inventory
+    assert len(inventory) == len(result.get_parameters)
+    assert all("secret" not in item.endpoint and "private" not in item.endpoint
+               for item in result.get_parameters)
+
+
+
+def test_scanner_discovers_dvwa_low_security_sqli_get_id_parameter(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    sql_page = (
+        b'<html><body><form action="" method="GET">'
+        b'<p><label for="id">User ID:</label>'
+        b'<select name="id"><option value="1">1</option></select></p>'
+        b'<input type="submit" name="Submit" value="Submit">'
+        b'</form></body></html>'
+    )
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url == "http://127.0.0.1/dvwa":
+            body = (
+                b'<html><a href="/dvwa/vulnerabilities/sqli/">SQL Injection</a></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        if url == "http://127.0.0.1/dvwa/vulnerabilities/sqli/":
+            return _response(url, sql_page, headers=(("content-type", "text/html"),))
+        return _response(url, b"", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/dvwa/")
+    result = run_website_scan(Settings(), target, max_pages=10)
+
+    assert (
+        "http://127.0.0.1/dvwa/vulnerabilities/sqli/",
+        "id",
+    ) in {(item.endpoint, item.parameter) for item in result.get_parameters}
+    assert any(
+        item.endpoint == "http://127.0.0.1/dvwa/vulnerabilities/sqli/"
+        and item.parameter == "id"
+        and item.source == "get_form"
+        for item in result.get_parameters
+    )
+
+
+def test_scanner_inventories_inline_javascript_get_query_parameters(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url.endswith("/"):
+            body = (
+                b'<html><script>fetch("/api/records?record_id=7");</script></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=10)
+
+    assert (
+        "https://example.com/api/records",
+        "record_id",
+    ) in {(item.endpoint, item.parameter) for item in result.get_parameters}
+
+
+def test_scanner_inventories_post_form_body_parameters_without_submitting(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        if url.endswith("/"):
+            body = (
+                b'<html><form method="post" action="/account/login">'
+                b'<input name="username" value="alice">'
+                b'<input type="password" name="password" value="secret">'
+                b'<input type="hidden" name="csrf_token" value="private-token">'
+                b'<input type="submit" name="submit" value="Login">'
+                b'</form></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"<html></html>", content_type="text/html")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=10)
+
+    inventory = {(item.endpoint, item.parameter, item.method, item.location)
+                 for item in result.post_parameters}
+    assert inventory == {
+        ("https://example.com/account/login", "username", "POST", "body"),
+        ("https://example.com/account/login", "password", "POST", "body"),
+        ("https://example.com/account/login", "csrf_token", "POST", "body"),
+        ("https://example.com/account/login", "submit", "POST", "body"),
+    }
+    assert "https://example.com/account/login" not in calls
+    assert all("alice" not in repr(item) and "secret" not in repr(item)
+               and "private-token" not in repr(item) for item in result.post_parameters)
+
+
+
+def test_scanner_confirms_repeatable_boolean_get_sqli_without_persisting_values(monkeypatch):
+    import json
+    from urllib.parse import parse_qs, urlsplit
+    from swarm.engines.scanner import engine
+
+    calls = []
+    baseline = b"<html>record 7</html>"
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        if url == "http://127.0.0.1/":
+            body = b'<html><a href="/item?id=7">item</a></html>'
+        elif "/item?" in url:
+            query = parse_qs(urlsplit(url).query)
+            value = query.get("id", ["7"])[0]
+            if "AND 1=1" in value:
+                body = baseline
+            elif "AND 1=2" in value:
+                body = b"<html>no records</html>"
+            else:
+                body = baseline
+        else:
+            body = b""
+        return _response(url, body, headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    result = run_website_scan(
+        Settings(), ScannerTarget.from_url("http://127.0.0.1/"), max_pages=4
+    )
+    finding = next(item for item in result.findings if item.vulnerability_type == "sql_injection")
+    evidence = json.loads(finding.evidence_json)
+
+    assert finding.parameter == "id"
+    assert finding.severity == "high"
+    assert evidence["detection"] == "active_boolean_differential"
+    assert evidence["repeatable"] is True
+    assert len([url for url in calls if "AND+1%3D" in url]) == 4
+    assert "id=7" not in finding.evidence_json
+    assert "AND 1=" not in finding.evidence_json
+    assert finding.endpoint == "http://127.0.0.1/item"
+
+
+def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        if url == "http://127.0.0.1/":
+            body = (
+                b'<html><a href="/item?id=abc&session_id=123&page=next">item</a></html>'
+            )
+        else:
+            body = b"<html>stable</html>"
+        return _response(url, body, headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/")
+    result = run_website_scan(Settings(), target, max_pages=4)
+    active_calls = [url for url in calls if "AND+1%3D" in url]
+    assert active_calls == []
+    assert not any(item.vulnerability_type == "sql_injection"
+                   and '"detection":"active_boolean_differential"' in item.evidence_json
+                   for item in result.findings)
+
+
+def test_scanner_runs_repeatable_string_boolean_sqli_for_hyphenated_identifier(monkeypatch):
+    import json
+    from urllib.parse import parse_qs, urlsplit
+    from swarm.engines.scanner import engine
+
+    payload_events = []
+    original = "978-1-4028-9462-6"
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url == "http://127.0.0.1/":
+            body = b'<html><a href="/item?bookisbn=978-1-4028-9462-6">item</a></html>'
+        elif "/item?" in url:
+            value = parse_qs(urlsplit(url).query).get("bookisbn", [original])[0]
+            if value.endswith("' AND '1'='1"):
+                body = b"<html>matching ISBN record</html>"
+            elif value.endswith("' AND '1'='2"):
+                body = b"<html>no matching records</html>"
+            else:
+                body = b"<html>matching ISBN record</html>"
+        else:
+            body = b""
+        return _response(url, body, headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    result = run_website_scan(
+        Settings(),
+        ScannerTarget.from_url("http://127.0.0.1/"),
+        max_pages=4,
+        payload_callback=lambda *args: payload_events.append(args),
+    )
+    finding = next(
+        item for item in result.findings
+        if item.vulnerability_type == "sql_injection"
+        and item.parameter == "bookisbn"
+    )
+    evidence = json.loads(finding.evidence_json)
+
+    assert evidence["context"] == "single_quoted_string"
+    assert evidence["technique"] == "single_quoted_string_boolean_pair"
+    assert evidence["repeatable"] is True
+    assert len(payload_events) == 4
+    assert payload_events[0][2] == original + "' AND '1'='1"
+    assert payload_events[1][2] == original + "' AND '1'='2"
+    assert original not in finding.evidence_json
+    assert finding.endpoint == "http://127.0.0.1/item"
