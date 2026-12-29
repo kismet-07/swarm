@@ -6,14 +6,14 @@ from swarm.security.scanner_scope import ScannerTarget
 from swarm.security.scope import ScopeViolation
 
 
-def test_accepts_local_dvwa_path_prefix():
-    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
-    assert target.target_url == "http://127.0.0.1/dvwa"
-    assert target.path_prefix == "/dvwa"
+def test_accepts_local_path_path_prefix():
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
+    assert target.target_url == "http://127.0.0.1/app"
+    assert target.path_prefix == "/app"
     assert target.is_loopback is True
-    assert target.allows_path("/dvwa")
-    assert target.allows_path("/dvwa/vulnerabilities/sqli/")
-    assert not target.allows_path("/dvwa-evil/")
+    assert target.allows_path("/app")
+    assert target.allows_path("/app/private/")
+    assert not target.allows_path("/app-evil/")
     assert not target.allows_path("/admin")
 
 
@@ -30,13 +30,13 @@ def test_accepts_public_origin_with_path_prefix():
         "http://user:pass@example.com/",
         "http://10.0.0.1/",
         "http://192.168.1.10/app",
-        "http://127.0.0.1/dvwa?x=1",
-        "http://127.0.0.1/dvwa#fragment",
-        "http://127.0.0.1/dvwa/../admin",
-        "http://127.0.0.1/dvwa%2fadmin",
-        "http://127.0.0.1/dvwa/%2e%2e/admin",
-        "http://127.0.0.1:/dvwa",
-        "http://127.0.0.1\\/dvwa",
+        "http://127.0.0.1/app?x=1",
+        "http://127.0.0.1/app#fragment",
+        "http://127.0.0.1/app/../admin",
+        "http://127.0.0.1/app%2fadmin",
+        "http://127.0.0.1/app/%2e%2e/admin",
+        "http://127.0.0.1:/app",
+        "http://127.0.0.1\\/app",
     ],
 )
 def test_rejects_unsafe_scanner_targets(url):
