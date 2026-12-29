@@ -416,6 +416,9 @@ class MainWindow(QMainWindow):
         self._cleanup_scan_worker()
 
     def _load_sqli_request(self, finding: dict[str, str]) -> None:
+        if self._request_replay_thread is not None and self._request_replay_thread.isRunning():
+            self.sqli_result.setText("Wait for the current manual request to finish before changing request context.")
+            return
         self._sqli_context = dict(finding)
         method = finding.get("method", "GET").upper()
         request_url = finding.get("url", "")
@@ -476,6 +479,9 @@ class MainWindow(QMainWindow):
             button.setChecked(name == "SQLi")
 
     def _clear_sqli_request(self) -> None:
+        if self._request_replay_thread is not None and self._request_replay_thread.isRunning():
+            self.sqli_result.setText("Wait for the current manual request to finish before clearing the request.")
+            return
         self._sqli_context = None
         self.sqli_url.clear()
         self.sqli_parameter.clear()
@@ -543,7 +549,7 @@ class MainWindow(QMainWindow):
         self.sqli_response.setPlainText(
             f"HTTP {status} · {result['duration_ms']} ms\n{header_text}\n\n{result['body']}{suffix}"
         )
-        label = f"{self.sqli_method.currentText()} · HTTP {status} · {result['url']}"
+        label = f"{result['method']} · HTTP {status} · {result['url']}"
         self._request_history = (self._request_history + [label])[-20:]
         self.sqli_history.clear()
         self.sqli_history.addItems(self._request_history)
