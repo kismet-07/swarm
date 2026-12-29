@@ -267,9 +267,9 @@ def _active_get_boolean_finding(
         _request_url(target, candidate)
         return candidate
 
-    true_url = variant_url(" AND 1=1")
-    false_url = variant_url(" AND 1=2")
     try:
+        true_url = variant_url(" AND 1=1")
+        false_url = variant_url(" AND 1=2")
         true_first = _fetch(target, true_url, settings, cookie_header)
         false_first = _fetch(target, false_url, settings, cookie_header)
         true_second = _fetch(target, true_url, settings, cookie_header)

@@ -1122,6 +1122,7 @@ class MainWindow(QMainWindow):
                             evidence.get("technique") != "numeric_boolean_pair"
                             or evidence.get("repeatable") is not True
                             or evidence.get("unmodified_parameter_values_stored") is not False
+                            or isinstance(evidence.get("baseline_status"), bool)
                             or not isinstance(evidence.get("baseline_status"), int)
                             or not 100 <= evidence["baseline_status"] <= 599
                             or not isinstance(evidence.get("true_statuses"), list)
