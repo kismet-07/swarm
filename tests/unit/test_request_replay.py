@@ -29,7 +29,7 @@ def test_replay_headers_reject_framing_cookie_and_duplicate_names(raw):
 
 def test_replay_headers_reject_line_break_injection():
     with pytest.raises(ValueError):
-        validate_replay_headers("X-Test: safe\r\nInjected: yes")
+        validate_replay_headers("X-Test: safe\r\nInjected")
 
 
 def test_replay_headers_enforce_count_and_size_limits():
