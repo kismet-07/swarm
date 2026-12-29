@@ -61,11 +61,12 @@ class ScannerTarget:
                 address.scope_id is not None or address.ipv4_mapped is not None
             ):
                 raise ScopeViolation("Scoped and IPv4-mapped IPv6 addresses are not supported.")
-            if not is_loopback and (
-                not address.is_global or address.is_multicast or address.is_unspecified
-            ):
+            # Private and loopback addresses are legitimate scanner targets for
+            # authorized labs and internal assessments. Reject only address classes
+            # that cannot identify a unicast host target.
+            if address.is_multicast or address.is_unspecified or address.is_reserved or address.is_link_local:
                 raise ScopeViolation(
-                    "Private, reserved, unspecified, and multicast IP targets are denied."
+                    "Reserved, unspecified, multicast, and link-local IP targets are denied."
                 )
             host = address.compressed
 

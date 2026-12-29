@@ -23,13 +23,25 @@ def test_accepts_public_origin_with_path_prefix():
     assert target.target_url == "https://example.com/app"
 
 
+@pytest.mark.parametrize("url", [
+    "http://10.0.0.1/",
+    "http://172.16.0.10/",
+    "http://192.168.136.111/store",
+    "http://127.0.0.1/app",
+])
+def test_accepts_private_and_loopback_scanner_targets(url):
+    target = ScannerTarget.from_url(url)
+    assert target.is_ip_literal is True
+
+
 @pytest.mark.parametrize(
     "url",
     [
         "file:///etc/passwd",
         "http://user:pass@example.com/",
-        "http://10.0.0.1/",
-        "http://192.168.1.10/app",
+        "http://0.0.0.0/",
+        "http://224.0.0.1/",
+        "http://169.254.1.10/",
         "http://127.0.0.1/app?x=1",
         "http://127.0.0.1/app#fragment",
         "http://127.0.0.1/app/../admin",
