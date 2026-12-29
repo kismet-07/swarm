@@ -531,3 +531,13 @@ def test_findings_are_paginated_and_render_only_one_page(window):
     assert "Page 3 of 3" in window.findings_page_label.text()
     window._previous_findings_page()
     assert window.findings_table.rowCount() == 40
+
+
+
+def test_scanner_activity_displays_discovered_non_get_endpoint(window):
+    window._scan_target = ScannerTarget.from_url("https://example.com/")
+    window._record_scan_candidate("POST", "https://example.com/api/submit", ["email", "csrf"])
+    assert window.scan_activity.count() == 1
+    assert window.scan_activity.item(0).text() == (
+        "DISCOVERED POST  https://example.com/api/submit · params: email, csrf"
+    )
