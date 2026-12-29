@@ -334,10 +334,28 @@ def run_website_scan(
         if depth >= _MAX_DEPTH:
             continue
         media_type = observation.content_type.split(";", 1)[0].strip().lower()
+        decoded_body = observation.body.decode("utf-8", errors="replace")
+        if media_type in {"application/javascript", "text/javascript", "application/x-javascript"} or urlsplit(url).path.lower().endswith(".js"):
+            try:
+                js_candidates = parse_javascript_endpoints(decoded_body, url)
+            except (TypeError, ValueError):
+                continue
+            for js_candidate in js_candidates:
+                try:
+                    _request_url(target, js_candidate.url)
+                except ScopeViolation:
+                    skipped += 1
+                    continue
+                # Only GET endpoints are fetched. Mutating methods are discovered
+                # but never invoked by the crawler.
+                if js_candidate.method == "GET" and js_candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
+                    queued.add(js_candidate.url)
+                    queue.append((js_candidate.url, depth + 1))
+            continue
         if media_type not in {"text/html", "application/xhtml+xml"}:
             continue
         try:
-            document = parse_html_document(observation.body.decode("utf-8", errors="replace"), url)
+            document = parse_html_document(decoded_body, url)
         except (TypeError, ValueError):
             continue
         # Discover static JavaScript endpoints and same-scope script resources.
