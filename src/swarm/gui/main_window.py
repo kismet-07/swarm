@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from sqlalchemy import case, delete, func, select
+from sqlalchemy.exc import IntegrityError
 
 from swarm import __version__
 from swarm.config import Settings
@@ -121,6 +122,26 @@ class _SafePreviewParser(HTMLParser):
         self.close()
         return "".join(self.output)
 
+
+
+def _safe_integrity_error_detail(exc: IntegrityError) -> str:
+    """Describe a database constraint failure without exposing SQL or bound values."""
+    original = getattr(exc, "orig", None)
+    diagnostic = getattr(original, "diag", None)
+    constraint_name = getattr(diagnostic, "constraint_name", None)
+    if isinstance(constraint_name, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", constraint_name):
+        return f"result_persistence:IntegrityError constraint={constraint_name}"
+    message = str(original or "").splitlines()[0][:180]
+    safe_prefixes = (
+        "UNIQUE constraint failed:",
+        "NOT NULL constraint failed:",
+        "CHECK constraint failed:",
+        "FOREIGN KEY constraint failed",
+    )
+    safe_message = next((message for prefix in safe_prefixes if message.startswith(prefix)), "")
+    if safe_message:
+        return f"result_persistence:IntegrityError ({safe_message})"
+    return "result_persistence:IntegrityError constraint=unknown"
 
 
 def _safe_response_header_value(name: str, value: str) -> str:
@@ -2315,9 +2336,14 @@ class MainWindow(QMainWindow):
             self._refresh_findings()
             self._cleanup_scan_worker()
         except Exception as exc:
-            # Validation ValueErrors use fixed internal messages and are safe
-            # to display; arbitrary database/driver exceptions are type-only.
-            detail = f"result_validation: {str(exc)[:240]}" if isinstance(exc, ValueError) else f"result_persistence: {type(exc).__name__}"
+            # Surface only the violated constraint identifier/column names.
+            # Never display SQL statements, bound values, request data, or secrets.
+            if isinstance(exc, ValueError):
+                detail = f"result_validation: {str(exc)[:240]}"
+            elif isinstance(exc, IntegrityError):
+                detail = _safe_integrity_error_detail(exc)
+            else:
+                detail = f"result_persistence:{type(exc).__name__}"
             self._finish_scan_error(detail)
 
     @staticmethod

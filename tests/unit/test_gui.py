@@ -5,11 +5,12 @@ import pytest
 import multiprocessing
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from swarm.config import Settings
-from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow, _safe_response_header_value, _safe_preview_html
+from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow, _safe_response_header_value, _safe_preview_html, _safe_integrity_error_detail
 from swarm.gui.finding_evidence import FindingEvidenceDialog
 from swarm.storage.database import Database
 from swarm.security.scanner_scope import ScannerTarget
@@ -1108,3 +1109,23 @@ def test_response_headers_redact_session_and_authorization_values():
     ) == "PHPSESSID=<redacted>; path=/; SameSite=Lax"
     assert _safe_response_header_value("authorization", "Bearer secret-token") == "<redacted>"
     assert _safe_response_header_value("content-type", "text/html; charset=UTF-8") == "text/html; charset=UTF-8"
+
+
+
+def test_integrity_error_diagnostic_reports_only_safe_constraint_details():
+    exc = IntegrityError(
+        "INSERT INTO discovered_parameters ...",
+        {"name": "sensitive-user-value"},
+        Exception(
+            "UNIQUE constraint failed: discovered_parameters.endpoint_id, "
+            "discovered_parameters.location, discovered_parameters.name"
+        ),
+    )
+    detail = _safe_integrity_error_detail(exc)
+    assert detail == (
+        "result_persistence:IntegrityError (UNIQUE constraint failed: "
+        "discovered_parameters.endpoint_id, discovered_parameters.location, "
+        "discovered_parameters.name)"
+    )
+    assert "sensitive-user-value" not in detail
+    assert "INSERT" not in detail
