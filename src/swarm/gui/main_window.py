@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -360,12 +361,14 @@ class MainWindow(QMainWindow):
         self.sqli_response = QTextEdit()
         self.sqli_response.setReadOnly(True)
         self.sqli_response.setPlaceholderText("Response preview appears here after a manual request.")
-        self.sqli_response.setMinimumHeight(130)
+        self.sqli_response.setMinimumHeight(90)
+        self.sqli_response.setMaximumHeight(180)
         layout.addWidget(QLabel("Response preview"))
         layout.addWidget(self.sqli_response)
 
         self.sqli_history = QListWidget()
-        self.sqli_history.setMaximumHeight(80)
+        self.sqli_history.setMinimumHeight(42)
+        self.sqli_history.setMaximumHeight(64)
         layout.addWidget(QLabel("Recent request history (metadata only)"))
         layout.addWidget(self.sqli_history)
 
@@ -393,7 +396,16 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.sqli_result)
         self._sqli_context: dict[str, str] | None = None
         self._update_sqli_method_fields(self.sqli_method.currentText())
-        return page
+
+        # The Workbench exceeds the height of common Kali laptop viewports.
+        # A scroll area keeps every control reachable instead of clipping content.
+        scroll = QScrollArea()
+        scroll.setObjectName("sqliWorkbenchScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(page)
+        return scroll
 
     def _update_sqli_method_fields(self, method: str) -> None:
         self.sqli_post_fields.setVisible(method == "POST")
