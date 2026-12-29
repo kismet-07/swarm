@@ -356,7 +356,7 @@ def run_website_scan(
         # Fetch same-scope script resources, then parse their static endpoint
         # references. Dynamic JavaScript is intentionally not executed.
         script_refs = re.findall(
-            r"""<script\\b[^>]*\\bsrc\\s*=\\s*['"]([^'"]{1,2048})['"]""",
+            r"""<script\b[^>]*\bsrc\s*=\s*['"]([^'"]{1,2048})['"]""",
             decoded_body,
             flags=re.IGNORECASE,
         )
