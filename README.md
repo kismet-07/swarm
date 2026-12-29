@@ -4,6 +4,146 @@ SWARM (Security Workflow and Assessment Research Management) is an independent m
 
 > **Repository status:** The desktop GUI, passive discovery/import pipeline, Findings workflow, same-origin crawler, and dedicated native SQL Injection Workbench are implemented. The dedicated SQLi engine currently performs active assessment of selected **GET query parameters** using boolean-differential, error-signal, time-based, and UNION-marker techniques, plus DBMS fingerprinting and limited metadata enumeration. The broader advanced SQLi capabilities listed in the roadmap are **not implemented** until their checkboxes are completed and verified. Do not infer support from a planned item.
 
+## Target Architecture — Product Baseline
+
+This section is the product and engineering baseline for SWARM. Future implementation work must preserve these requirements. A feature must not be described as implemented until its code, persistence, UI behavior, and regression tests are present.
+
+### Core operating model
+
+SWARM performs **continuous discovery and vulnerability detection concurrently**. It does not wait for the crawler to finish before beginning initial vulnerability checks.
+
+```text
+                         ┌─────────────────────────┐
+                         │      User / GUI         │
+                         │ Target, scope, session  │
+                         └────────────┬────────────┘
+                                      │
+                         ┌────────────▼────────────┐
+                         │ Central Scan Scheduler  │
+                         │ bounded queues, dedupe, │
+                         │ limits, cancellation    │
+                         └──────┬───────────┬──────┘
+                                │           │
+                 ┌──────────────▼───┐   ┌───▼────────────────┐
+                 │ Worker 1         │   │ Worker 2           │
+                 │ Discovery/Crawler│──▶│ Initial Detection  │
+                 │ pages, routes,   │   │ passive + bounded  │
+                 │ forms, APIs,     │   │ active checks      │
+                 │ parameters       │   │ per discovered item│
+                 └──────────────────┘   └─────────┬──────────┘
+                                                  │
+                                      ┌───────────▼───────────┐
+                                      │ Live Candidate Queue  │
+                                      │ Findings / Prioritize │
+                                      └───────────┬───────────┘
+                                                  │ user selects
+                            ┌─────────────────────▼────────────────────┐
+                            │ Specialized Verification Workbenches     │
+                            │ SQLi · XSS · CSRF · CORS · Traversal ·   │
+                            │ XXE · SSTI · Command Injection · SSRF ·  │
+                            │ IDOR and future modules                   │
+                            └─────────────────────┬────────────────────┘
+                                                  │
+                                      ┌───────────▼───────────┐
+                                      │ Final Classification  │
+                                      │ confirmed / false     │
+                                      │ positive / inconclusive│
+                                      └───────────────────────┘
+```
+
+### Worker responsibilities
+
+**Worker 1 — Discovery and crawling**
+- Crawl reachable, in-scope pages and endpoints continuously.
+- Discover links, query parameters, forms, POST fields, API routes, JavaScript endpoint candidates, robots.txt and sitemap references.
+- Record request/response metadata and provenance for each discovered item.
+- Publish newly discovered endpoint/input tasks immediately; do not wait for the crawl to finish.
+
+**Worker 2 — Initial vulnerability detection**
+- Consume discovery tasks while Worker 1 continues crawling.
+- Run applicable passive analysis and bounded, low-impact initial checks for supported vulnerability classes.
+- Create a candidate only when there is a meaningful signal; discovery by itself is not a vulnerability.
+- Attach evidence, affected endpoint/input, method/location, confidence and potential severity.
+- Send candidates to the live Findings prioritization view immediately.
+- Do not label a candidate as confirmed solely from an initial signal.
+
+**Central scheduler and persistence**
+- Own bounded queues, worker lifecycle, per-target concurrency/rate limits, deduplication, retry policy, timeouts and cancellation.
+- Enforce the same target scope and safe HTTP transport for every worker and verification engine.
+- Workers perform network work; a central persistence layer owns database writes and transactions.
+- A failure in one worker or one assessment must not discard other workers' completed results.
+- Scan completion must account for queued and active detection/verification tasks; do not report fully complete while work remains.
+
+### Findings and prioritization
+
+The first/main page is the **live vulnerability prioritization workspace**. It must show Worker 2 candidates as they are discovered, while crawling is still active.
+
+Each candidate should expose:
+- Vulnerability type and concise title.
+- Endpoint, HTTP method, parameter and input location.
+- Potential severity, confidence and detection source.
+- Current state: `detected`, `verifying`, `confirmed`, `false_positive`, or `inconclusive`.
+- Evidence summary and timestamp.
+- Action to open the matching top-menu verification workbench with the candidate context preloaded.
+
+Keep discovered inputs separate from vulnerability candidates. A parameter found by the crawler is an inventory item, not a SQLi/XSS finding. Keep candidates separate from confirmed findings. Severity is based on demonstrated impact and evidence; an initial signal must not automatically become HIGH.
+
+### Top vulnerability menus are verification workbenches
+
+The top vulnerability menus are dedicated, specialized verification tools. They are not decorative shortcuts and must not be treated as independent generic scanners. Each workbench receives the selected candidate's endpoint, method, parameter/input location, request context and initial evidence. It then performs its own repeatable checks, records evidence, and returns a final classification.
+
+Planned verification modules:
+- **SQLi:** SQL injection verification and DBMS fingerprinting.
+- **Database Enumeration (within SQLi):** database names, schemas, tables, columns and explicitly selected data extraction, only after SQLi is verified and the operator explicitly starts each operation.
+- **XSS:** reflection/context analysis and execution verification.
+- **CSRF:** token and request-origin validation.
+- **CORS:** origin reflection, credential and policy validation.
+- **Directory Traversal:** traversal verification.
+- **XXE:** XML entity processing verification.
+- **SSTI:** template expression evaluation verification.
+- **Command Injection:** command execution verification.
+- **SSRF:** server-side request behavior verification.
+- **IDOR:** object-level authorization verification.
+
+### SQLi workbench capability target
+
+The SQLi workbench is intended to provide an independent, native assessment workflow with SQLmap/Havij-style capability concepts; it must not wrap or invoke SQLmap/Havij as its engine or copy their implementation/source.
+
+Target capabilities, implemented incrementally and accurately marked in the feature status table:
+- Boolean-based, error-based, UNION-based, time-based and inline injection assessment.
+- Context and DBMS-specific syntax handling, response normalization and repeatability checks.
+- DBMS fingerprinting and version identification.
+- Explicit database/schema/table/column enumeration.
+- Explicit, operator-selected and bounded data extraction.
+- Per-technique evidence, reproducibility, cancellation and assessment history.
+
+**Enumeration and extraction are never automatic side effects of detection.** They are separate operator-initiated actions after verification. Enforce row/byte/time limits, cancellation, sensitive-data handling, and audit records. Never claim a DBMS/version/schema/table/column or extracted value unless evidence supports it.
+
+### Engineering invariants
+
+1. Discovery and initial detection run concurrently.
+2. Worker 2 evaluates each eligible discovered endpoint/input, subject to documented limits; skipped items and reasons are visible.
+3. Candidates appear on the main Findings/prioritization page immediately.
+4. Candidate verification is delegated to the corresponding specialized workbench.
+5. Only sufficient reproducible evidence can produce a confirmed vulnerability.
+6. False positives and inconclusive assessments remain auditable and are not silently deleted.
+7. Scope validation, DNS pinning, TLS verification, redirect policy and request limits apply to every worker and module.
+8. Secrets, session cookies, raw credentials and sensitive payload values are not written to logs or ordinary finding metadata.
+9. Bounded concurrency, deduplication, timeouts, retry ceilings and graceful cancellation are mandatory.
+10. UI responsiveness and database integrity must be maintained under large scans.
+11. Progress reports distinguish crawling, detection, candidate verification and outstanding work.
+12. README feature status must reflect actual implementation and tested behavior, not the target architecture.
+
+### Implementation roadmap
+
+- [ ] **Phase A — Scheduler foundation:** central scheduler, typed discovery/detection/verification tasks, bounded queues, deduplication, per-target limits, cancellation and worker lifecycle.
+- [ ] **Phase B — Concurrent Worker 1 + Worker 2:** publish discovered inputs immediately; independently consume and assess them while crawling continues.
+- [ ] **Phase C — Live Findings prioritization:** separate discovered-input inventory, live candidates and confirmed findings; show status, severity potential, confidence and evidence.
+- [ ] **Phase D — Verification handoff:** top-menu modules load the selected candidate context, run asynchronously, and return confirmed/false-positive/inconclusive outcomes.
+- [ ] **Phase E — SQLi verification expansion:** strengthen the native SQLi engine, DBMS fingerprinting, explicit enumeration and bounded operator-initiated extraction.
+- [ ] **Phase F — Other specialized engines:** implement and test XSS, CSRF, CORS, traversal, XXE, SSTI, command injection, SSRF and IDOR verification.
+- [ ] **Phase G — Reliability and scale:** crash isolation, recovery, audit history, load tests, false-positive controls, and large Findings/candidate queues.
+
 ## Status legend
 
 - [x] Implemented in the repository (tests exist; user validation is noted separately where known).
