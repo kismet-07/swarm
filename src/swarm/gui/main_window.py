@@ -1888,8 +1888,9 @@ class MainWindow(QMainWindow):
                 assessment_summary = (
                     f"SQLi assessment complete for '{self._sqli_assessment_parameter}': {outcome}."
                 )
+                # Keep the completion summary in the dedicated result label.
+                # The activity list is reserved for individual probe events.
                 self.sqli_result.setText(assessment_summary)
-                self.sqli_activity.addItem(assessment_summary)
                 self.sqli_activity.scrollToBottom()
             else:
                 self.scan_status.setText(
