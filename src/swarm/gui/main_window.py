@@ -1902,6 +1902,10 @@ class MainWindow(QMainWindow):
         self.target_input.setEnabled(True)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API naming
+        if self._request_replay_thread is not None and self._request_replay_thread.isRunning():
+            QMessageBox.warning(self, "Request running", "Wait for the active request to finish before closing SWARM.")
+            event.ignore()
+            return
         if self._scan_process is not None and self._scan_process.is_alive():
             QMessageBox.warning(self, "Scan running", "Wait for the active scan to finish before closing SWARM.")
             event.ignore()

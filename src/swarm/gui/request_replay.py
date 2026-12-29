@@ -22,12 +22,13 @@ class RequestReplayThread(QThread):
             )
             self.completed.emit({
                 "url": observation.url,
+                "method": self._args[3],
                 "status": observation.status_code,
                 "duration_ms": observation.duration_ms,
                 "headers": [(name, value) for name, value in observation.headers
                             if name != "x-swarm-body-truncated"],
-                "body": observation.body.decode("utf-8", errors="replace"),
-                "truncated": truncated,
+                "body": observation.body[:524288].decode("utf-8", errors="replace"),
+                "truncated": truncated or len(observation.body) > 524288,
             })
         except Exception as exc:
             self.failed.emit(type(exc).__name__)

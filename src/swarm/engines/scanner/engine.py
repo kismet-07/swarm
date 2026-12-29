@@ -865,8 +865,15 @@ def send_scanner_request(
         raise ValueError("Request body exceeds the 1 MiB/request limit.")
     if method in {"GET", "HEAD"} and body:
         raise ValueError(f"{method} requests cannot contain a request body in this version.")
-    if len(headers) > 64:
+    if not isinstance(headers, tuple) or len(headers) > 64:
         raise ValueError("A maximum of 64 request headers is allowed.")
+    raw_headers = "\n".join(
+        f"{name}: {value}" for name, value in headers
+        if isinstance(name, str) and isinstance(value, str)
+    )
+    if len(raw_headers.splitlines()) != len(headers):
+        raise ValueError("Invalid request header collection.")
+    headers = validate_replay_headers(raw_headers)
     checked_cookie = validate_cookie_header(cookie_header)
     request_target, _path = _request_url(target, url)
     pinned_ip = _resolve_pinned_ip(target)
