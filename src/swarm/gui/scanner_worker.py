@@ -124,7 +124,7 @@ def scanner_process_entry(
                 seen_inputs.add(key)
                 priority = parameter_priority(name)
                 value_priority = 0 if value.isdigit() else 1
-                enqueue_detection((priority, value_priority, "GET", url, baseline, name, value, ()))
+                enqueue_detection((priority, value_priority, "GET", url, baseline, name, value, (), None))
 
         def publish_post_detection(url, page_observation, parameters) -> None:
             safe_parameters = tuple(parameters[:256])

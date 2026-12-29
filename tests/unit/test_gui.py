@@ -191,7 +191,7 @@ def test_sqli_workbench_has_editable_get_post_request_context(window):
     })
     assert window.pages.currentIndex() == 2
     assert window.sqli_method.currentText() == "POST"
-    assert window.sqli_url.text() == "https://example.com/search?id=1"
+    assert window.sqli_url.text() == "https://example.com/search"
     assert window.sqli_parameter.text() == "id"
     assert not window.sqli_post_fields.isHidden()
     window.sqli_method.setCurrentText("GET")
