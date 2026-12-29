@@ -1140,6 +1140,12 @@ class MainWindow(QMainWindow):
                         evidence_json=item["_evidence_json"],
                         status=item["_status"],
                     ))
+                # The session factory disables autoflush. Do not use ORM relationship
+                # collections for deduplication here: newly queued children are not
+                # reflected in those collections until a flush/reload and can otherwise
+                # violate the endpoint/parameter and endpoint/source unique constraints.
+                parameter_keys_by_endpoint: dict[str, set[tuple[str, str]]] = {}
+                source_keys_by_endpoint: dict[str, set[str]] = {}
                 for endpoint_url, parameter_name, source in checked_get_parameters:
                     endpoint_record = session.scalar(
                         select(DiscoveredEndpoint).where(
@@ -1159,27 +1165,44 @@ class MainWindow(QMainWindow):
                         )
                         session.add(endpoint_record)
                         session.flush()
-                    if not any(
-                        item.location == "query" and item.name == parameter_name
-                        for item in endpoint_record.parameters
-                    ):
+
+                    endpoint_id = endpoint_record.id
+                    if endpoint_id not in parameter_keys_by_endpoint:
+                        parameter_keys_by_endpoint[endpoint_id] = set(
+                            session.execute(
+                                select(DiscoveredParameter.location, DiscoveredParameter.name)
+                                .where(DiscoveredParameter.endpoint_id == endpoint_id)
+                            ).all()
+                        )
+                    parameter_key = ("query", parameter_name)
+                    if parameter_key not in parameter_keys_by_endpoint[endpoint_id]:
                         session.add(DiscoveredParameter(
-                            endpoint_id=endpoint_record.id,
+                            endpoint_id=endpoint_id,
                             location="query",
                             name=parameter_name,
                             input_type=source,
                         ))
+                        parameter_keys_by_endpoint[endpoint_id].add(parameter_key)
+
                     normalized_source = {
                         "visited_url": "link",
                         "link": "link",
                         "get_form": "form",
                         "javascript": "javascript",
                     }[source]
-                    if not any(item.source == normalized_source for item in endpoint_record.sources):
+                    if endpoint_id not in source_keys_by_endpoint:
+                        source_keys_by_endpoint[endpoint_id] = set(
+                            session.scalars(
+                                select(DiscoveryEndpointSource.source)
+                                .where(DiscoveryEndpointSource.endpoint_id == endpoint_id)
+                            ).all()
+                        )
+                    if normalized_source not in source_keys_by_endpoint[endpoint_id]:
                         session.add(DiscoveryEndpointSource(
-                            endpoint_id=endpoint_record.id,
+                            endpoint_id=endpoint_id,
                             source=normalized_source,
                         ))
+                        source_keys_by_endpoint[endpoint_id].add(normalized_source)
 
             page_count, finding_count = len(checked_observations), len(checked_findings)
             self.scan_status.setText(
