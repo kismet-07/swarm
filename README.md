@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** The redesigned GUI includes a separate local-DVWA SQLi workspace connected to the existing boolean-based detector. It displays each exact payload, endpoint, HTTP method, parameter, response status, duration, and result-row count as tests run. Core persists the exact payload and per-request metadata in finding evidence; session cookies are passed to the worker through a one-shot local IPC pipe and are not persisted. This SQLi adapter is deliberately restricted to the fixed loopback DVWA target and is not yet a general bug bounty SQLi engine. The separate website Scanner remains a bounded GET crawler whose active checks currently cover missing HTTP security headers only. The new GUI integration and tests are pending user validation in Kali Linux.
+> **Current status:** SWARM's general website Scanner now performs bounded same-origin discovery across deeper HTML routes, GET forms, static JavaScript endpoint references, robots.txt, and sitemap documents. It supports an optional visible session-cookie field and uses DNS-pinned requests with strict host/port/path scope enforcement. Findings are paginated to keep the GUI responsive. Current active vulnerability detection remains limited to HTTP security-header checks; broad route discovery is not yet equivalent to SQLi, XSS, access-control, or business-logic testing. The specialized SQL Injection engine is a separate development priority.
 
 ## Approved architecture
 
@@ -31,7 +31,7 @@ Architecture rules:
 - Every active network request must pass centralized authorization and scope enforcement.
 - Scope is default-deny; explicit exclusions override allow rules.
 - Authorization and scope must be revalidated before scans, at stage boundaries, and before every request.
-- The general website Scanner does not implicitly run SQL injection checks. The dedicated Local DVWA SQL Injection Lab requires an explicit authorization assertion and note, and accepts a masked session-cookie field. The cookie is transferred to the spawned worker through a one-shot local pipe, is not logged, and is not persisted.
+- The general Scanner accepts an optional visible session-cookie header and passes it to its worker through a one-shot local pipe. Cookies are not persisted or logged.
 
 ## Technology baseline
 
@@ -205,10 +205,6 @@ SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP
 - SQLite has no native row-level security. The single-user desktop application enforces project/target ownership through Core-controlled repository access and SQLite foreign keys. No SECURITY DEFINER functions are applicable to this SQLite design.
 
 
-### Legacy local-lab adapter
-
-The repository retains the narrowly scoped DVWA boolean-SQLi adapter as a regression fixture for the original live-lab milestone. It is not exposed in the redesigned GUI and is not the general-purpose Scanner or SQL Injection engine. It still requires a local DVWA session cookie when invoked through its legacy CLI. Do not use it as a substitute for the planned general website assessment workflow.
-
 ### Milestone 10: Scanner and Findings GUI refactor
 
 **Status: Implemented on `feature/gui-first-assessment`; pending user validation in Kali Linux.**
@@ -216,14 +212,14 @@ The repository retains the narrowly scoped DVWA boolean-SQLi adapter as a regres
 - Window title: **Security Workflow and Assessment Research Management**.
 - Sidebar branding displays **SWARM** only.
 - Replaces **SQLi Lab** with **Scanner**.
-- Removes the visible DVWA-specific authorization form and DVWA cookie input. The general Scanner separately provides an optional session-cookie field for authenticated same-origin crawling.
+- Provides an optional visible session-cookie field for authenticated same-origin crawling.
 - Scanner target input is labeled **Authorized Target**, with the **SWARM IT** action placed at the right end of the same row.
 - The Scanner activity panel occupies the main workspace and displays each full in-scope request URL immediately before its GET request, then updates that row with the returned HTTP status. The progress indicator and scan status are grouped in a bottom footer.
-- The general Scanner includes an optional masked **Session Cookie** field with a Show/Hide control. A validated Cookie header is passed to the spawned worker over a one-shot local pipe, applied to same-origin in-scope GET requests, and cleared from the GUI immediately after handoff. It is not written to SQLite, worker events, findings, or logs. Cookies are never sent to a different origin because every request is restricted to the exact authorized scheme, host, port, and path prefix.
+- The general Scanner includes an optional **Session Cookie** field displayed as plain text. A validated Cookie header is passed to the spawned worker over a one-shot local pipe, applied only to in-scope same-origin requests, and cleared from the GUI immediately after handoff. It is not written to SQLite, worker events, findings, or logs.
 - Connects the Scanner action to a spawned, network-only worker. The Core GUI process owns database writes and validates worker results before persistence.
-- Performs bounded same-origin, same-port, path-prefix GET crawling (maximum 25 pages, depth 2, bounded links and response bodies), with DNS pinning and TLS verification. Redirects are manually revalidated and only same-scope destinations are queued; forms are not submitted, and query values are not replayed.
+- Performs bounded same-origin, same-port, path-prefix GET discovery (maximum 250 requests, depth 5, up to 1,000 links per page and 5,000 queued URLs), with DNS pinning and TLS verification. It discovers HTML links, GET form actions, static JavaScript endpoints, robots.txt sitemap declarations, and sitemap locations. POST forms are discovered as a future test surface but are never submitted by the discovery crawler. Query-bearing GET links remain intact as endpoint candidates.
 - Reports actual page progress and completion state in the footer progress bar. Persists HTTP observation metadata and findings through the Core process.
-- Initial active detection coverage is limited to missing HTTP security headers (CSP, HSTS on HTTPS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy). This is not yet a comprehensive vulnerability scanner and does not currently test SQL injection, XSS, authentication, authorization, or business logic.
+- Current active detection coverage is limited to missing HTTP security headers (CSP, HSTS on HTTPS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy). Discovery coverage is broader, but the scanner does not yet test SQL injection, XSS, authentication, authorization, or business logic.
 - Findings displays a **Full URL** column and supports a right-click context menu: Copy URL, Mark as False Positive, Send to SQL Injection, and Send to XSS. The URL retains the recorded query string for exact manual reproduction.
 - Adds **Clear Findings**, which requires confirmation and permanently deletes all finding records while retaining projects, targets, and observations.
 - Adds Dashboard **Clear**, which requires confirmation and deletes every application data table (projects, targets, authorizations, findings, HTTP observations, and discovery inventory) in one transaction. Alembic migration history and the database schema are retained.
@@ -239,7 +235,7 @@ The repository retains the narrowly scoped DVWA boolean-SQLi adapter as a regres
 
 SWARM will expose separate assessment modules over shared Core services:
 
-1. **SQL Injection Engine (first priority):** independently implemented, SQLMap-like SQL injection assessment. The long-term direction includes boolean-, error-, time-, and UNION-based techniques, DBMS identification, dialect-aware adapters, parameter discovery, and reproducible verification. Each technique and DBMS capability must be implemented and regression-tested before being advertised as supported. The current DVWA adapter is only a fixed local integration test, not a general SQLi engine.
+1. **SQL Injection Engine (first priority):** independently implemented, SQLMap-like SQL injection assessment. The long-term direction includes boolean-, error-, time-, and UNION-based techniques, DBMS identification, dialect-aware adapters, parameter discovery, and reproducible verification. Each technique and DBMS capability must be implemented and regression-tested before being advertised as supported. The SQLi engine is independently implemented and must not depend on a demonstration application.
 2. **Web Vulnerability Scanner (separate module):** broader authorized web application assessment from a supplied target. It will use passive discovery and controlled crawling to inventory pages, endpoints, forms, parameters, JavaScript references, and APIs, then run category-specific vulnerability checks. It must not become a monolithic scanner or bypass the SQLi engine's specialized verification.
 
 Both modules share project/target management, authorization, centralized scope enforcement, orchestration, HTTP transport, evidence, findings, and reporting. A discovered SQLi candidate may be handed from the web scanner to the SQLi engine, but every active request remains subject to the same authorization and scope checks. The web scanner is a future module and is not implemented by Milestone 9.
@@ -251,7 +247,7 @@ Both modules share project/target management, authorization, centralized scope e
 - Comprehensive web vulnerability coverage and specialized SQLi/XSS verification.
 - HTTP methods beyond the single GET lab probe.
 - General-purpose evidence management and reporting.
-- General-purpose SQL injection detection beyond the fixed DVWA lab check.
+- General-purpose SQL injection detection and verification techniques.
 - Windows packaging and cross-platform validation (deferred; current development is Linux/Kali-first).
 
 Do not treat a planned feature as supported until implementation and tests verify it.
@@ -266,14 +262,3 @@ python -m pip check
 
 Use SWARM only against systems for which explicit authorization has been obtained.
 
-
-### SQL Injection Lab UI and payload evidence (current feature branch)
-
-- The Scanner page exposes a separate **SQL INJECTION LAB (LOCAL DVWA)** action. It does not change the behavior of the general website crawler.
-- Current adapter scope is fixed to `http://127.0.0.1/dvwa` and `/dvwa/vulnerabilities/sqli/`; it sends only three GET checks to query parameter `id`: baseline `1`, boolean true `1' AND '1'='1`, and boolean false `1' AND '1'='2`.
-- The UI displays the test name, exact payload, endpoint, method, parameter/location, HTTP status, duration, response byte count, observed result-row count, and response SHA-256 digest. A payload is shown as pending before the request; completed response metadata fills the same row, including non-200 response status when received.
-- Finding evidence stores the exact payload, endpoint path, method, parameter and location, request URL, response status, duration, response byte count, SHA-256 digest, result-row count, and observation record ID. The Findings context menu includes **View Evidence** so these details remain inspectable after the assessment dialog closes. Session cookies and response bodies are not stored.
-- Core validates the payload against the fixed test-case allowlist before persistence. Worker result metadata is validated again in Core.
-- The session cookie field is masked. The cookie is sent to the spawned worker through a one-shot local IPC pipe and is not placed in the database or application logs.
-- This is a controlled local-lab integration only. It does not yet test arbitrary bug bounty endpoints, POST/body parameters, authenticated public targets, or other SQLi techniques. The current response marker counter is a narrow DVWA Low heuristic, not a general-purpose SQLi response-differential engine.
-- Validation is pending in the user's Kali environment. No test-pass claim is made until the user runs the updated branch.
