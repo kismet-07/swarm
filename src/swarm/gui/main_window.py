@@ -1394,8 +1394,10 @@ class MainWindow(QMainWindow):
                     if self.scan_activity.count() < 2000:
                         self.scan_activity.addItem(f"DETECTION CANDIDATE · {severity.upper()} · {title} · {endpoint} · {parameter}")
                         self.scan_activity.scrollToBottom()
-                    self._persist_live_detection_candidate(event)
-                    self.scan_status.setText("Worker 2 candidate validated and added to Findings.")
+                    if self._persist_live_detection_candidate(event):
+                        self.scan_status.setText("Worker 2 candidate validated and added to Findings.")
+                    else:
+                        self.scan_status.setText("Worker 2 candidate received but rejected by evidence validation.")
             elif event.get("type") == "detection_finished":
                 parameter = event.get("parameter")
                 if isinstance(parameter, str) and len(parameter) <= 128 and self.scan_activity.count() < 2000:
@@ -1526,12 +1528,12 @@ class MainWindow(QMainWindow):
         activity.item(row).setText(f"HTTP {status}  {url}")
         activity.scrollToBottom()
 
-    def _persist_live_detection_candidate(self, event: dict) -> None:
+    def _persist_live_detection_candidate(self, event: dict) -> bool:
         """Validate and persist a Worker 2 result before the crawl completes."""
         try:
             target = self._scan_target
             if target is None or not self._scan_target_id or not self._scan_authorization_id:
-                return
+                return False
             endpoint, parameter = event.get("endpoint"), event.get("parameter")
             title, summary = event.get("title"), event.get("summary")
             evidence_json = event.get("evidence_json")
@@ -1574,7 +1576,7 @@ class MainWindow(QMainWindow):
                     SecurityFinding.evidence_json == evidence_json,
                 ))
                 if duplicate:
-                    return
+                    return True
                 session.add(SecurityFinding(
                     target_id=self._scan_target_id, authorization_id=self._scan_authorization_id,
                     vulnerability_type="sql_injection", title=title, severity=severity,
@@ -1582,8 +1584,9 @@ class MainWindow(QMainWindow):
                     summary=summary, evidence_json=evidence_json, status="confirmed",
                 ))
             self._refresh_findings()
+            return True
         except (ValueError, TypeError, json.JSONDecodeError):
-            return
+            return False
 
     def _persist_scanner_result(self, payload: dict) -> None:
         try:
@@ -1841,6 +1844,15 @@ class MainWindow(QMainWindow):
                         duration_ms=duration, response_bytes=size, body_sha256=digest,
                     ))
                 for item in checked_findings:
+                    duplicate = session.scalar(select(SecurityFinding.id).where(
+                        SecurityFinding.target_id == self._scan_target_id,
+                        SecurityFinding.vulnerability_type == item["vulnerability_type"],
+                        SecurityFinding.endpoint == item["endpoint"],
+                        SecurityFinding.parameter == item["parameter"],
+                        SecurityFinding.evidence_json == item["_evidence_json"],
+                    ))
+                    if duplicate:
+                        continue
                     session.add(SecurityFinding(
                         target_id=self._scan_target_id,
                         authorization_id=self._scan_authorization_id,

@@ -941,3 +941,45 @@ def test_sqli_response_preview_has_separate_headers_and_body_tabs(window):
     assert window.sqli_response_tabs.tabText(1) == "Body"
     assert window.sqli_response_headers.isReadOnly()
     assert window.sqli_response_body.isReadOnly()
+
+
+def test_worker_two_candidate_is_persisted_before_scan_completion(window):
+    with window.database.sessions.begin() as session:
+        project = Project(name="Live detection candidate test")
+        session.add(project)
+        session.flush()
+        target_record = Target(project_id=project.id, base_url="http://127.0.0.1/")
+        session.add(target_record)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target_record.id, authorization_note="Authorized live candidate test",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_target_id = target_record.id
+        window._scan_authorization_id = authorization.id
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1/")
+    evidence = json.dumps({
+        "method": "GET", "detection": "active_boolean_differential",
+        "technique": "numeric_boolean_pair", "context": "numeric",
+        "baseline_status": 200, "true_statuses": [200, 200],
+        "false_statuses": [200, 200],
+        "baseline_normalized_sha256": "a" * 64,
+        "true_normalized_sha256": ["a" * 64, "a" * 64],
+        "false_normalized_sha256": ["b" * 64, "b" * 64],
+        "repeatable": True, "payload_values_stored": False,
+    })
+    event = {
+        "endpoint": "http://127.0.0.1/item", "parameter": "id",
+        "title": "Boolean-based SQL injection (GET, numeric)",
+        "severity": "high", "confidence": 90,
+        "summary": "Repeatable true/false differential.",
+        "evidence_json": evidence,
+    }
+    assert window._persist_live_detection_candidate(event)
+    assert window._persist_live_detection_candidate(event)  # idempotent
+    with window.database.sessions() as session:
+        finding = session.query(SecurityFinding).one()
+        assert finding.status == "confirmed"
+        assert finding.parameter == "id"
