@@ -237,7 +237,7 @@ def test_scanner_starts_isolated_worker_for_local_path_prefix(window, monkeypatc
     assert window.cookie_input.text() == ""
     assert window.start_button.isEnabled()
     assert window.start_button.text() == "CANCEL"
-    assert window.scan_progress.maximum() == 25
+    assert window.scan_progress.maximum() == 250
     assert "Starting isolated scanner worker" in window.scan_status.text()
     window._cleanup_scan_worker()
 
