@@ -273,20 +273,16 @@ def _active_get_boolean_finding(
         false_payload = original + " AND 1=2"
         true_url = variant_url(" AND 1=1")
         false_url = variant_url(" AND 1=2")
-        if payload_callback is not None:
-            true_first = _fetch(target, true_url, settings, cookie_header)
+        true_first = _fetch(target, true_url, settings, cookie_header)
         if payload_callback is not None:
             payload_callback("GET", parameter, true_payload, "true", 1, true_first.status_code)
-        if payload_callback is not None:
-            false_first = _fetch(target, false_url, settings, cookie_header)
+        false_first = _fetch(target, false_url, settings, cookie_header)
         if payload_callback is not None:
             payload_callback("GET", parameter, false_payload, "false", 1, false_first.status_code)
-        if payload_callback is not None:
-            true_second = _fetch(target, true_url, settings, cookie_header)
+        true_second = _fetch(target, true_url, settings, cookie_header)
         if payload_callback is not None:
             payload_callback("GET", parameter, true_payload, "true", 2, true_second.status_code)
-        if payload_callback is not None:
-            false_second = _fetch(target, false_url, settings, cookie_header)
+        false_second = _fetch(target, false_url, settings, cookie_header)
         if payload_callback is not None:
             payload_callback("GET", parameter, false_payload, "false", 2, false_second.status_code)
     except (RuntimeError, ScopeViolation, ValueError):
