@@ -1193,12 +1193,12 @@ class MainWindow(QMainWindow):
         if self._scan_target is None:
             raise ValueError("No active scan target.")
         self._validate_scanner_url(self._scan_target, url)
+        activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
         if url in self._scan_activity_rows:
             row = self._scan_activity_rows[url]
-            self.scan_activity.item(row).setText(f"SCANNING  {url}")
+            activity.item(row).setText(f"REQUEST  {url}" if self._sqli_assessment_parameter else f"SCANNING  {url}")
             return
-        row = self.scan_activity.count()
-        activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
+        row = activity.count()
         activity.addItem(f"REQUEST  {url}" if self._sqli_assessment_parameter else f"SCANNING  {url}")
         self._scan_activity_rows[url] = row
         activity.scrollToBottom()
