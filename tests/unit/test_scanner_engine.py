@@ -26,23 +26,23 @@ def test_scanner_crawls_same_scope_routes_and_query_endpoints(monkeypatch):
 
     def fake_fetch(target, url, settings, cookie_header=""):
         calls.append(url)
-        if url.endswith("/dvwa"):
+        if url.endswith("/app"):
             body = (
-                b'<html><a href="/dvwa/page">inside</a>'
-                b'<a href="/dvwa-evil">outside-prefix</a>'
-                b'<a href="/dvwa/search?q=secret">query</a>'
+                b'<html><a href="/app/page">inside</a>'
+                b'<a href="/app-evil">outside-prefix</a>'
+                b'<a href="/app/search?q=secret">query</a>'
                 b'<a href="https://other.example/">external</a></html>'
             )
             return _response(url, body, headers=(("content-type", "text/html"),))
         return _response(url, b"<html></html>", headers=(("content-type", "text/html"),))
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
     result = run_website_scan(Settings(), target, max_pages=10)
 
-    assert calls == ["http://127.0.0.1/dvwa", "http://127.0.0.1/dvwa/page", "http://127.0.0.1/dvwa/search?q=secret"]
+    assert calls == ["http://127.0.0.1/app", "http://127.0.0.1/app/page", "http://127.0.0.1/app/search?q=secret"]
     assert result.skipped_out_of_scope >= 2
-    assert "http://127.0.0.1/dvwa/search?q=secret" in result.discovered_urls
+    assert "http://127.0.0.1/app/search?q=secret" in result.discovered_urls
 
 
 def test_scanner_reports_missing_security_headers(monkeypatch):
@@ -65,7 +65,7 @@ def test_scanner_reports_missing_security_headers(monkeypatch):
 def test_scanner_rejects_page_limit_above_hard_cap():
     import pytest
 
-    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
     with pytest.raises(ValueError):
         run_website_scan(Settings(), target, max_pages=251)
 
@@ -78,17 +78,17 @@ def test_scanner_follows_only_in_scope_redirects(monkeypatch):
 
     def fake_fetch(target, url, settings, cookie_header=""):
         calls.append(url)
-        if url.endswith("/dvwa"):
+        if url.endswith("/app"):
             return _response(
                 url, status=302, content_type="text/html",
-                headers=(("location", "/dvwa/"),),
+                headers=(("location", "/app/"),),
             )
         return _response(url, b"done", content_type="text/plain")
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
     result = run_website_scan(Settings(), target, max_pages=5)
-    assert calls == ["http://127.0.0.1/dvwa", "http://127.0.0.1/dvwa/"]
+    assert calls == ["http://127.0.0.1/app", "http://127.0.0.1/app/"]
     assert len(result.observations) == 2
 
 
@@ -97,9 +97,9 @@ def test_scanner_rejects_encoded_path_traversal(monkeypatch):
     from swarm.engines.scanner.engine import _request_url
     from swarm.security.scope import ScopeViolation
 
-    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
     with pytest.raises(ScopeViolation):
-        _request_url(target, "http://127.0.0.1/dvwa/%2e%2e/admin")
+        _request_url(target, "http://127.0.0.1/app/%2e%2e/admin")
 
 
 
@@ -110,17 +110,17 @@ def test_scanner_skips_query_bearing_redirect_without_path_only_request(monkeypa
 
     def fake_fetch(target, url, settings, cookie_header=""):
         calls.append(url)
-        if url.endswith("/dvwa"):
+        if url.endswith("/app"):
             return _response(
-                url, status=302, headers=(("location", "/dvwa/login?next=%2Fadmin"),)
+                url, status=302, headers=(("location", "/app/login?next=%2Fadmin"),)
             )
         return _response(url, b"unexpected")
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
     result = run_website_scan(Settings(), target, max_pages=5)
 
-    assert calls == ["http://127.0.0.1/dvwa"]
+    assert calls == ["http://127.0.0.1/app"]
     assert result.skipped_out_of_scope == 1
 
 def test_scanner_emits_request_start_before_fetch(monkeypatch):
@@ -133,7 +133,7 @@ def test_scanner_emits_request_start_before_fetch(monkeypatch):
         return _response(url, b"done", content_type="text/plain")
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    target = ScannerTarget.from_url("http://127.0.0.1/dvwa")
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
     result = run_website_scan(
         Settings(),
         target,
@@ -142,8 +142,8 @@ def test_scanner_emits_request_start_before_fetch(monkeypatch):
     )
 
     assert events == [
-        ("started", "http://127.0.0.1/dvwa"),
-        ("fetch", "http://127.0.0.1/dvwa"),
+        ("started", "http://127.0.0.1/app"),
+        ("fetch", "http://127.0.0.1/app"),
     ]
     assert len(result.observations) == 1
 
