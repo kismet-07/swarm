@@ -440,6 +440,7 @@ class MainWindow(QMainWindow):
                 f"Could not delete findings ({type(exc).__name__}).",
             )
             return
+        self._findings_page = 0
         self._refresh_findings()
         self._refresh_dashboard()
 
@@ -797,7 +798,7 @@ class MainWindow(QMainWindow):
                 self._scan_queue,
                 self.settings.model_dump(mode="python"),
                 target.target_url,
-                25,
+                250,
                 credential_receiver,
             ),
             name="swarm-website-scanner",
