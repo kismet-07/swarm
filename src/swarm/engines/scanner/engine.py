@@ -247,6 +247,7 @@ def run_website_scan(
     script_fetches = 0
     sql_findings_added = 0
     _MAX_SQL_TRIAGE_FINDINGS = 250
+    _MAX_GET_PARAMETER_CANDIDATES = 10000
 
     # Standard discovery files are queued after the root page so the entry
     # point is always assessed first. Robots rules are metadata, not permission.
@@ -273,7 +274,11 @@ def run_website_scan(
                     or any(ord(char) < 0x20 or ord(char) == 0x7f for char in name)):
                 continue
             key = (endpoint, name)
-            get_parameter_inventory.setdefault(key, ScannerParameter(endpoint, name, source))
+            if key in get_parameter_inventory:
+                continue
+            if len(get_parameter_inventory) >= _MAX_GET_PARAMETER_CANDIDATES:
+                return
+            get_parameter_inventory[key] = ScannerParameter(endpoint, name, source)
 
     while queue and len(observations) < max_pages:
         url, depth = queue.popleft()
@@ -430,8 +435,6 @@ def run_website_scan(
                     continue
                 if candidate.method == "GET":
                     record_get_parameters(candidate.url, (item.name for item in candidate.parameters), "javascript")
-                if candidate.method == "GET":
-                    record_get_parameters(candidate.url, (item.name for item in candidate.parameters), "javascript")
                 if candidate_callback is not None:
                     candidate_callback(candidate.method, candidate.url, tuple(item.name for item in candidate.parameters))
                 if candidate.method == "GET" and candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
@@ -486,6 +489,8 @@ def run_website_scan(
                 except ScopeViolation:
                     skipped += 1
                     continue
+                if candidate.method == "GET":
+                    record_get_parameters(candidate.url, (item.name for item in candidate.parameters), "javascript")
                 if candidate_callback is not None:
                     candidate_callback(candidate.method, candidate.url, tuple(item.name for item in candidate.parameters))
                 if candidate.method == "GET" and candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:

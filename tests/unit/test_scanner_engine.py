@@ -368,3 +368,62 @@ def test_scanner_builds_deduplicated_get_parameter_inventory_without_values(monk
     assert len(inventory) == len(result.get_parameters)
     assert all("secret" not in item.endpoint and "private" not in item.endpoint
                for item in result.get_parameters)
+
+
+
+def test_scanner_discovers_dvwa_low_security_sqli_get_id_parameter(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    sql_page = (
+        b'<html><body><form action="" method="GET">'
+        b'<p><label for="id">User ID:</label>'
+        b'<select name="id"><option value="1">1</option></select></p>'
+        b'<input type="submit" name="Submit" value="Submit">'
+        b'</form></body></html>'
+    )
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url == "http://127.0.0.1/dvwa/":
+            body = (
+                b'<html><a href="/dvwa/vulnerabilities/sqli/">SQL Injection</a></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        if url == "http://127.0.0.1/dvwa/vulnerabilities/sqli/":
+            return _response(url, sql_page, headers=(("content-type", "text/html"),))
+        return _response(url, b"", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/dvwa/")
+    result = run_website_scan(Settings(), target, max_pages=10)
+
+    assert (
+        "http://127.0.0.1/dvwa/vulnerabilities/sqli/",
+        "id",
+    ) in {(item.endpoint, item.parameter) for item in result.get_parameters}
+    assert any(
+        item.endpoint == "http://127.0.0.1/dvwa/vulnerabilities/sqli/"
+        and item.parameter == "id"
+        and item.source == "get_form"
+        for item in result.get_parameters
+    )
+
+
+def test_scanner_inventories_inline_javascript_get_query_parameters(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url.endswith("/"):
+            body = (
+                b'<html><script>fetch("/api/records?record_id=7");</script></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=10)
+
+    assert (
+        "https://example.com/api/records",
+        "record_id",
+    ) in {(item.endpoint, item.parameter) for item in result.get_parameters}

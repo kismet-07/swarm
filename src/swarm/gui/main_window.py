@@ -39,7 +39,10 @@ from swarm.security.scope import ScopeViolation
 from swarm.security.scanner_scope import ScannerTarget
 from swarm.engines.scanner.engine import validate_cookie_header
 from swarm.storage.database import Database
-from swarm.storage.models import Base, AuthorizationGrant, HttpObservation, Project, SecurityFinding, Target
+from swarm.storage.models import (
+    Base, AuthorizationGrant, DiscoveryEndpointSource, DiscoveredEndpoint,
+    DiscoveredParameter, HttpObservation, Project, SecurityFinding, Target,
+)
 
 
 class AssessmentWorkspaceDialog(QDialog):
@@ -138,8 +141,9 @@ class MainWindow(QMainWindow):
 
         self.navigation = QListWidget()
         self.navigation.setObjectName("navigation")
-        self.navigation.addItems(["Dashboard", "Scanner", "Findings"])
+        self.navigation.addItems(["Dashboard", "Scanner", "Findings", "Parameter Inventory"])
         self.findings_navigation_item = self.navigation.item(2)
+        self.parameter_inventory_navigation_item = self.navigation.item(3)
         self.navigation.setCurrentRow(0)
         sidebar_layout.addWidget(self.navigation)
         sidebar_layout.addStretch()
@@ -167,6 +171,7 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._build_dashboard_page())
         self.pages.addWidget(self._build_scanner_page())
         self.pages.addWidget(self._build_findings_page())
+        self.pages.addWidget(self._build_parameter_inventory_page())
         content_layout.addWidget(self.pages)
 
         root_layout.addWidget(sidebar)
@@ -376,6 +381,71 @@ class MainWindow(QMainWindow):
         layout.addLayout(findings_actions)
         return page
 
+    def _build_parameter_inventory_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 8, 0, 0)
+        title = QLabel("Discovered GET parameters")
+        title.setObjectName("sectionTitle")
+        description = QLabel(
+            "Passive crawling inventory only. Values are not stored and no forms are submitted. "
+            "A parameter listed here is discovered input, not a vulnerability verdict."
+        )
+        description.setWordWrap(True)
+        description.setObjectName("muted")
+        layout.addWidget(title)
+        layout.addWidget(description)
+        self.parameter_inventory_table = QTableWidget(0, 4)
+        self.parameter_inventory_table.setHorizontalHeaderLabels(
+            ["Method", "Endpoint", "Parameter", "Discovery source"]
+        )
+        self.parameter_inventory_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Interactive
+        )
+        self.parameter_inventory_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
+        self.parameter_inventory_table.setColumnWidth(0, 90)
+        self.parameter_inventory_table.setColumnWidth(2, 180)
+        self.parameter_inventory_table.setColumnWidth(3, 180)
+        self.parameter_inventory_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.parameter_inventory_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.parameter_inventory_table.setAlternatingRowColors(True)
+        layout.addWidget(self.parameter_inventory_table)
+        refresh = QPushButton("Refresh inventory")
+        refresh.clicked.connect(self._refresh_parameter_inventory)
+        layout.addWidget(refresh)
+        return page
+
+    def _refresh_parameter_inventory(self) -> None:
+        if not hasattr(self, "parameter_inventory_table"):
+            return
+        with self.database.sessions() as session:
+            rows = session.execute(
+                select(
+                    DiscoveredEndpoint.method,
+                    DiscoveredEndpoint.url,
+                    DiscoveredParameter.name,
+                    DiscoveredParameter.input_type,
+                )
+                .join(DiscoveredParameter, DiscoveredParameter.endpoint_id == DiscoveredEndpoint.id)
+                .where(DiscoveredEndpoint.target_id == self._scan_target_id)
+                .order_by(DiscoveredEndpoint.url, DiscoveredParameter.name)
+            ).all() if self._scan_target_id else []
+        table = self.parameter_inventory_table
+        table.setUpdatesEnabled(False)
+        try:
+            table.setRowCount(len(rows))
+            for row_index, (method, endpoint, parameter, source) in enumerate(rows):
+                values = [method, endpoint, parameter, source or "unknown"]
+                for column, value in enumerate(values):
+                    table.setItem(row_index, column, QTableWidgetItem(str(value)))
+        finally:
+            table.setUpdatesEnabled(True)
+        self.parameter_inventory_navigation_item.setText(
+            f"Parameter Inventory ({len(rows)})" if rows else "Parameter Inventory"
+        )
+
     def _apply_style(self) -> None:
         self.setStyleSheet(
             """
@@ -414,11 +484,13 @@ class MainWindow(QMainWindow):
     def _change_page(self, index: int) -> None:
         if 0 <= index < self.pages.count():
             self.pages.setCurrentIndex(index)
-            self.page_title.setText(["Dashboard", "Scanner", "Findings"][index])
+            self.page_title.setText(["Dashboard", "Scanner", "Findings", "Parameter Inventory"][index])
             if index == 0:
                 self._refresh_dashboard()
             elif index == 2:
                 self._refresh_findings()
+            elif index == 3:
+                self._refresh_parameter_inventory()
 
     def _clear_findings(self) -> None:
         """Permanently delete all findings after explicit confirmation."""
@@ -1065,6 +1137,46 @@ class MainWindow(QMainWindow):
                         evidence_json=item["_evidence_json"],
                         status=item["_status"],
                     ))
+                for endpoint_url, parameter_name, source in checked_get_parameters:
+                    endpoint_record = session.scalar(
+                        select(DiscoveredEndpoint).where(
+                            DiscoveredEndpoint.target_id == self._scan_target_id,
+                            DiscoveredEndpoint.method == "GET",
+                            DiscoveredEndpoint.url_kind == "absolute",
+                            DiscoveredEndpoint.identity_url == endpoint_url,
+                        )
+                    )
+                    if endpoint_record is None:
+                        endpoint_record = DiscoveredEndpoint(
+                            target_id=self._scan_target_id,
+                            method="GET",
+                            url=endpoint_url,
+                            url_kind="absolute",
+                            identity_url=endpoint_url,
+                        )
+                        session.add(endpoint_record)
+                        session.flush()
+                    if not any(
+                        item.location == "query" and item.name == parameter_name
+                        for item in endpoint_record.parameters
+                    ):
+                        session.add(DiscoveredParameter(
+                            endpoint_id=endpoint_record.id,
+                            location="query",
+                            name=parameter_name,
+                            input_type=source,
+                        ))
+                    normalized_source = {
+                        "visited_url": "link",
+                        "link": "link",
+                        "get_form": "form",
+                        "javascript": "javascript",
+                    }[source]
+                    if not any(item.source == normalized_source for item in endpoint_record.sources):
+                        session.add(DiscoveryEndpointSource(
+                            endpoint_id=endpoint_record.id,
+                            source=normalized_source,
+                        ))
 
             page_count, finding_count = len(checked_observations), len(checked_findings)
             self.scan_status.setText(
@@ -1085,6 +1197,7 @@ class MainWindow(QMainWindow):
                 f"{skipped} out-of-scope links skipped."
             )
             self._refresh_findings()
+            self._refresh_parameter_inventory()
             self._refresh_dashboard()
             self._cleanup_scan_worker()
         except Exception as exc:
