@@ -1385,7 +1385,14 @@ class MainWindow(QMainWindow):
             elif event.get("type") == "error":
                 error_type = event.get("error_type")
                 safe_type = error_type if isinstance(error_type, str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}", error_type) else "WorkerError"
-                self._finish_scan_error(safe_type)
+                stage = event.get("stage")
+                safe_stage = stage if isinstance(stage, str) and re.fullmatch(r"[a-z_]{1,48}", stage) else "unknown_stage"
+                reason = event.get("reason")
+                safe_reason = reason if isinstance(reason, str) and len(reason) <= 240 and not any(ord(c) < 0x20 for c in reason) else ""
+                detail = f"{safe_type} during {safe_stage}"
+                if safe_reason:
+                    detail += f": {safe_reason}"
+                self._finish_scan_error(detail)
                 return
 
         if self._scan_process is not None and not self._scan_process.is_alive() and not received:
@@ -1888,7 +1895,10 @@ class MainWindow(QMainWindow):
             self._refresh_findings()
             self._cleanup_scan_worker()
         except Exception as exc:
-            self._finish_scan_error(type(exc).__name__)
+            # Validation ValueErrors use fixed internal messages and are safe
+            # to display; arbitrary database/driver exceptions are type-only.
+            detail = f"result_validation: {str(exc)[:240]}" if isinstance(exc, ValueError) else f"result_persistence: {type(exc).__name__}"
+            self._finish_scan_error(detail)
 
     @staticmethod
     def _validate_scanner_url(target: ScannerTarget, url: object) -> None:

@@ -22,6 +22,7 @@ def scanner_process_entry(
     start_url: str | None = None,
 ) -> None:
     cookie_header = ""
+    stage = "worker_initialization"
     try:
         if credential_receiver is not None:
             try:
@@ -68,6 +69,7 @@ def scanner_process_entry(
                 "status": status,
             })
 
+        stage = "crawl_and_assessment"
         result = run_website_scan(
             settings,
             target,
@@ -89,6 +91,7 @@ def scanner_process_entry(
                 if item["condition"] in {"true", "false"}:
                     event_queue.put({"type": "sqli_payload_evidence", **item})
 
+        stage = "serialize_scan_result"
         event_queue.put({
             "type": "completed",
             "target_url": result.target_url,
@@ -130,7 +133,16 @@ def scanner_process_entry(
             ],
         })
     except Exception as exc:
-        event_queue.put({"type": "error", "error_type": type(exc).__name__})
+        # ValueError messages in this worker are bounded, application-authored
+        # validation details; never forward arbitrary exception text that could
+        # contain request URLs, credentials, or response content.
+        reason = str(exc)[:240] if isinstance(exc, ValueError) else ""
+        event_queue.put({
+            "type": "error",
+            "error_type": type(exc).__name__,
+            "stage": stage,
+            "reason": reason,
+        })
     finally:
         cookie_header = ""
 
