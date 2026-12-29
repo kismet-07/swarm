@@ -809,7 +809,7 @@ class MainWindow(QMainWindow):
         self.start_button.setText("CANCEL")
         self.start_button.setEnabled(True)
         self.target_input.setEnabled(False)
-        self.scan_progress.setRange(0, 25)
+        self.scan_progress.setRange(0, 250)
         self.scan_progress.setValue(0)
         self.scan_progress.setFormat("Scanning: %p%")
         self.scan_status.setText("Starting isolated scanner worker...")
@@ -852,7 +852,7 @@ class MainWindow(QMainWindow):
             elif event.get("type") == "progress":
                 done, status, url = event.get("done"), event.get("status"), event.get("url")
                 if (
-                    isinstance(done, int) and not isinstance(done, bool) and 0 <= done <= 25
+                    isinstance(done, int) and not isinstance(done, bool) and 0 <= done <= 250
                     and isinstance(status, int) and 100 <= status <= 599
                     and isinstance(url, str) and len(url) <= 2048
                 ):
@@ -862,7 +862,7 @@ class MainWindow(QMainWindow):
                         self._finish_scan_error("InvalidWorkerURL")
                         return
                     self.scan_progress.setValue(done)
-                    self.scan_status.setText(f"Scanned {done}/25 pages · HTTP {status}")
+                    self.scan_status.setText(f"Scanned {done}/250 pages · HTTP {status}")
             elif event.get("type") == "completed":
                 self._persist_scanner_result(event)
                 return
