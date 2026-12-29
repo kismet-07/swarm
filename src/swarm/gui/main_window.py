@@ -1546,10 +1546,10 @@ class MainWindow(QMainWindow):
                     or isinstance(confidence, bool) or not isinstance(confidence, int)
                     or not 0 <= confidence <= 100
                     or not isinstance(evidence_json, str) or len(evidence_json) > 4096):
-                return
+                return False
             evidence = json.loads(evidence_json)
             if not isinstance(evidence, dict):
-                return
+                return False
             true_hashes, false_hashes = evidence.get("true_normalized_sha256"), evidence.get("false_normalized_sha256")
             hashes = [evidence.get("baseline_normalized_sha256")]
             if isinstance(true_hashes, list):
@@ -1564,9 +1564,11 @@ class MainWindow(QMainWindow):
                     or not isinstance(true_hashes, list) or len(true_hashes) != 2
                     or not isinstance(false_hashes, list) or len(false_hashes) != 2
                     or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value) for value in hashes)
+                    or hashes[1:3] != [hashes[0], hashes[0]]
+                    or hashes[3] == hashes[0] or hashes[4] == hashes[0]
                     or len(statuses) != 4
                     or any(isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 599 for value in statuses)):
-                return
+                return False
             with self.database.sessions.begin() as session:
                 duplicate = session.scalar(select(SecurityFinding.id).where(
                     SecurityFinding.target_id == self._scan_target_id,
