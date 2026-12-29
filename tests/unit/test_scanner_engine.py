@@ -639,6 +639,7 @@ def test_run_website_scan_publishes_observed_baselines_to_detection_worker(monke
     published = []
     run_website_scan(
         Settings(), ScannerTarget.from_url("http://127.0.0.1/"), max_pages=1,
+        start_url="http://127.0.0.1/item?id=7",
         detection_callback=lambda url, baseline, pairs: published.append((url, baseline, pairs)),
     )
     assert len(published) == 1

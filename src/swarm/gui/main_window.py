@@ -1394,7 +1394,8 @@ class MainWindow(QMainWindow):
                     if self.scan_activity.count() < 2000:
                         self.scan_activity.addItem(f"DETECTION CANDIDATE · {severity.upper()} · {title} · {endpoint} · {parameter}")
                         self.scan_activity.scrollToBottom()
-                    self.scan_status.setText("Worker 2 found a candidate; final evidence validation and persistence are pending.")
+                    self._persist_live_detection_candidate(event)
+                    self.scan_status.setText("Worker 2 candidate validated and added to Findings.")
             elif event.get("type") == "detection_finished":
                 parameter = event.get("parameter")
                 if isinstance(parameter, str) and len(parameter) <= 128 and self.scan_activity.count() < 2000:
@@ -1524,6 +1525,65 @@ class MainWindow(QMainWindow):
         activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
         activity.item(row).setText(f"HTTP {status}  {url}")
         activity.scrollToBottom()
+
+    def _persist_live_detection_candidate(self, event: dict) -> None:
+        """Validate and persist a Worker 2 result before the crawl completes."""
+        try:
+            target = self._scan_target
+            if target is None or not self._scan_target_id or not self._scan_authorization_id:
+                return
+            endpoint, parameter = event.get("endpoint"), event.get("parameter")
+            title, summary = event.get("title"), event.get("summary")
+            evidence_json = event.get("evidence_json")
+            severity, confidence = event.get("severity"), event.get("confidence")
+            self._validate_scanner_url(target, endpoint)
+            if (urlsplit(endpoint).query or not isinstance(parameter, str) or not parameter
+                    or len(parameter) > 128 or not isinstance(title, str) or not 1 <= len(title) <= 200
+                    or not isinstance(summary, str) or not 1 <= len(summary) <= 2000
+                    or severity not in {"info", "low", "medium", "high", "critical"}
+                    or isinstance(confidence, bool) or not isinstance(confidence, int)
+                    or not 0 <= confidence <= 100
+                    or not isinstance(evidence_json, str) or len(evidence_json) > 4096):
+                return
+            evidence = json.loads(evidence_json)
+            if not isinstance(evidence, dict):
+                return
+            true_hashes, false_hashes = evidence.get("true_normalized_sha256"), evidence.get("false_normalized_sha256")
+            hashes = [evidence.get("baseline_normalized_sha256")]
+            if isinstance(true_hashes, list):
+                hashes.extend(true_hashes)
+            if isinstance(false_hashes, list):
+                hashes.extend(false_hashes)
+            statuses = evidence.get("true_statuses", []) + evidence.get("false_statuses", [])
+            if (evidence.get("method") != "GET"
+                    or evidence.get("detection") != "active_boolean_differential"
+                    or evidence.get("repeatable") is not True
+                    or evidence.get("payload_values_stored") is not False
+                    or not isinstance(true_hashes, list) or len(true_hashes) != 2
+                    or not isinstance(false_hashes, list) or len(false_hashes) != 2
+                    or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value) for value in hashes)
+                    or len(statuses) != 4
+                    or any(isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 599 for value in statuses)):
+                return
+            with self.database.sessions.begin() as session:
+                duplicate = session.scalar(select(SecurityFinding.id).where(
+                    SecurityFinding.target_id == self._scan_target_id,
+                    SecurityFinding.vulnerability_type == "sql_injection",
+                    SecurityFinding.endpoint == endpoint,
+                    SecurityFinding.parameter == parameter,
+                    SecurityFinding.evidence_json == evidence_json,
+                ))
+                if duplicate:
+                    return
+                session.add(SecurityFinding(
+                    target_id=self._scan_target_id, authorization_id=self._scan_authorization_id,
+                    vulnerability_type="sql_injection", title=title, severity=severity,
+                    confidence=confidence, endpoint=endpoint, parameter=parameter,
+                    summary=summary, evidence_json=evidence_json, status="confirmed",
+                ))
+            self._refresh_findings()
+        except (ValueError, TypeError, json.JSONDecodeError):
+            return
 
     def _persist_scanner_result(self, payload: dict) -> None:
         try:

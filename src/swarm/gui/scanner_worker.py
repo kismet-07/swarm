@@ -72,6 +72,78 @@ def scanner_process_entry(
                 "status": status,
             })
 
+        from swarm.engines.scanner.engine import _active_get_boolean_finding
+        detection_queue: Queue = Queue(maxsize=64)
+        detection_findings = []
+        detection_limits = {"parameters": 0, "requests": 0}
+        detection_lock = Lock()
+        stop_detection = object()
+
+        def detection_worker() -> None:
+            event_queue.put({"type": "worker_stage", "worker": "detection", "state": "running"})
+            while True:
+                job = detection_queue.get()
+                try:
+                    if job is stop_detection:
+                        return
+                    url, baseline, pairs = job
+                    tested = set()
+                    for parameter, value in pairs:
+                        if parameter in tested or not parameter:
+                            continue
+                        tested.add(parameter)
+                        if (not value or len(value) > 128 or not value.isascii()
+                                or not (value.isdigit() or re.fullmatch(
+                                    r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value
+                                ))
+                                or re.search(r"(?i)(pass(word)?|token|secret|session|auth|csrf|key|cookie)", parameter)):
+                            event_queue.put({"type": "detection_skipped", "reason": "unsupported_or_sensitive_input"})
+                            continue
+                        with detection_lock:
+                            if detection_limits["parameters"] >= 5 or detection_limits["requests"] + 4 > 40:
+                                event_queue.put({"type": "detection_skipped", "reason": "active_probe_budget_exhausted"})
+                                continue
+                            detection_limits["parameters"] += 1
+                            detection_limits["requests"] += 4
+                        event_queue.put({"type": "detection_started", "method": "GET", "parameter": parameter})
+                        def report_probe(method, name, payload, condition, repetition, status):
+                            event_queue.put({"type": "detection_probe", "technique": "boolean",
+                                             "repetition": repetition, "status": status})
+                        try:
+                            finding = _active_get_boolean_finding(
+                                target, url, parameter, baseline, settings, cookie_header,
+                                payload_callback=report_probe,
+                            )
+                        except Exception:
+                            event_queue.put({"type": "detection_failed", "error_type": "DetectionError"})
+                            continue
+                        if finding is not None:
+                            detection_findings.append(finding)
+                            event_queue.put({
+                                "type": "detection_candidate",
+                                "vulnerability_type": finding.vulnerability_type,
+                                "title": finding.title[:200], "severity": finding.severity,
+                                "confidence": finding.confidence,
+                                "endpoint": finding.endpoint[:2048], "parameter": finding.parameter[:128],
+                                "summary": finding.summary[:2000],
+                                "evidence_json": finding.evidence_json[:4096],
+                            })
+                        else:
+                            event_queue.put({"type": "detection_finished", "parameter": parameter, "result": "no_signal"})
+                finally:
+                    detection_queue.task_done()
+
+        event_queue.put({"type": "worker_stage", "worker": "discovery", "state": "running"})
+        detector = Thread(target=detection_worker, name="swarm-worker-2-detection", daemon=True)
+        detector.start()
+
+        def publish_detection(url, baseline, pairs):
+            try:
+                detection_queue.put((url, baseline, pairs), timeout=1.0)
+                event_queue.put({"type": "detection_queued", "parameter_count": len(pairs)})
+            except Full:
+                event_queue.put({"type": "detection_skipped", "reason": "detection_queue_full"})
+
         stage = "crawl_and_assessment"
         result = run_website_scan(
             settings,
