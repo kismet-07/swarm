@@ -184,3 +184,37 @@ def test_scanner_rejects_cookie_header_injection_and_malformed_pairs():
     for invalid in ("sessionid=abc\\r\\nHost: evil", "missing_equals", "a=1; broken", "a=1\\nb=2"):
         with pytest.raises(ValueError):
             validate_cookie_header(invalid)
+
+
+
+def test_scanner_sends_cookie_header_on_actual_http_request():
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    received = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            received.append(self.headers.get("Cookie"))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(b"authenticated response")
+
+        def log_message(self, format, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        target = ScannerTarget.from_url(f"http://127.0.0.1:{server.server_port}/")
+        run_website_scan(
+            Settings(), target, max_pages=1,
+            cookie_header="sessionid=auth123; security=low",
+        )
+        assert received == ["sessionid=auth123; security=low"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
