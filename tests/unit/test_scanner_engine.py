@@ -579,6 +579,7 @@ def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypa
 
 
 def test_independent_worker_two_detects_repeatable_string_boolean_sqli(monkeypatch):
+    import json
     import queue
     from urllib.parse import parse_qs, urlsplit
     from swarm.engines.scanner import engine
@@ -608,8 +609,11 @@ def test_independent_worker_two_detects_repeatable_string_boolean_sqli(monkeypat
         "http://127.0.0.1/", max_pages=4,
     )
     received = []
-    while not events.empty():
-        received.append(events.get_nowait())
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
     candidate = next(item for item in received if item.get("type") == "detection_candidate")
     assert candidate["parameter"] == "bookisbn"
     assert candidate["severity"] == "high"
