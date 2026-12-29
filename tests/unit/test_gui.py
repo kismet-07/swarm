@@ -74,11 +74,12 @@ def _insert_finding(window):
         return finding.id
 
 
-def test_main_window_has_scanner_and_findings_pages(window):
-    assert window.pages.count() == 2
-    assert window.navigation.count() == 2
+def test_main_window_has_scanner_findings_and_sqli_pages(window):
+    assert window.pages.count() == 3
+    assert window.navigation.count() == 3
     assert window.navigation.item(0).text() == "Scanner"
     assert window.navigation.item(1).text() == "Findings"
+    assert window.navigation.item(2).text() == "SQLi"
 
 
 def test_top_vulnerability_navigation_contains_oswa_modules(window):
@@ -87,7 +88,23 @@ def test_top_vulnerability_navigation_contains_oswa_modules(window):
         "XXE", "SSTI", "Command Injection", "SSRF", "IDOR",
     }
     assert expected.issubset(set(window.tool_buttons))
-    assert window.pages.count() == 2
+    assert window.pages.count() == 3
+
+
+def test_sqli_workbench_has_editable_get_post_request_context(window):
+    window._load_sqli_request({
+        "url": "https://example.com/search?id=1",
+        "parameter": "id",
+        "type": "discovered_parameter",
+        "method": "POST",
+        "target_id": "target-1",
+    })
+    assert window.pages.currentIndex() == 2
+    assert window.sqli_method.currentText() == "POST"
+    assert window.sqli_url.text() == "https://example.com/search?id=1"
+    assert window.sqli_parameter.text() == "id"
+    assert window.sqli_body.isEnabled()
+    assert window.sqli_headers.isEnabled()
 
 
 def test_scanner_has_general_authorized_target_and_expected_button(window):
