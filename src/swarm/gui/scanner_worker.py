@@ -35,6 +35,14 @@ def scanner_process_entry(
                 "url": url[:2048],
             })
 
+        def report_candidate(method: str, url: str, parameters: tuple[str, ...]) -> None:
+            event_queue.put({
+                "type": "candidate",
+                "method": method[:10],
+                "url": url[:2048],
+                "parameters": [name[:256] for name in parameters[:256]],
+            })
+
         def report_progress(done: int, maximum: int, url: str, status: int) -> None:
             event_queue.put({
                 "type": "progress",
@@ -50,6 +58,7 @@ def scanner_process_entry(
             max_pages=max_pages,
             progress_callback=report_progress,
             request_callback=report_request_started,
+            candidate_callback=report_candidate,
             cookie_header=cookie_header,
         )
         event_queue.put({
