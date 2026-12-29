@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
+    QComboBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -141,7 +143,7 @@ class MainWindow(QMainWindow):
 
         self.navigation = QListWidget()
         self.navigation.setObjectName("navigation")
-        self.navigation.addItems(["Scanner", "Findings"])
+        self.navigation.addItems(["Scanner", "Findings", "SQLi"])
         self.findings_navigation_item = self.navigation.item(1)
         self.navigation.setCurrentRow(0)
         sidebar_layout.addWidget(self.navigation)
@@ -185,6 +187,7 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.addWidget(self._build_scanner_page())
         self.pages.addWidget(self._build_findings_page())
+        self.pages.addWidget(self._build_sqli_page())
         content_layout.addWidget(self.pages)
 
         root_layout.addWidget(sidebar)
@@ -197,7 +200,9 @@ class MainWindow(QMainWindow):
             button.setChecked(name == tool_name)
         self.active_tool = tool_name
         if tool_name == "SQLi":
-            self.tool_status.setText("SQLi selected. Assess candidates from Findings without restarting the crawler.")
+            self.tool_status.setText("SQL Injection workbench. Send a discovered endpoint from Findings or edit a request below.")
+            self.pages.setCurrentIndex(2)
+            self.page_title.setText("SQL Injection Assessment")
         else:
             self.tool_status.setText(f"{tool_name} selected. Dedicated assessment engine is pending.")
 
@@ -281,6 +286,123 @@ class MainWindow(QMainWindow):
         footer_layout.addWidget(self.scan_progress)
         layout.addWidget(footer)
         return page
+
+    def _build_sqli_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 8, 0, 0)
+        title = QLabel("SQL Injection Workbench")
+        title.setObjectName("sectionTitle")
+        intro = QLabel(
+            "Requests sent from Findings load here. Review and edit the request before assessment. "
+            "The workbench is separate from the general crawler."
+        )
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        layout.addWidget(title)
+        layout.addWidget(intro)
+
+        request_card = QFrame()
+        request_card.setObjectName("contentCard")
+        request_layout = QVBoxLayout(request_card)
+        request_line = QHBoxLayout()
+        self.sqli_method = QComboBox()
+        self.sqli_method.addItems(["GET", "POST"])
+        self.sqli_url = QLineEdit()
+        self.sqli_url.setPlaceholderText("Selected endpoint URL")
+        request_line.addWidget(self.sqli_method)
+        request_line.addWidget(self.sqli_url, 1)
+        request_layout.addLayout(request_line)
+
+        self.sqli_parameter = QLineEdit()
+        self.sqli_parameter.setPlaceholderText("Parameter to assess")
+        request_layout.addWidget(self.sqli_parameter)
+        self.sqli_headers = QTextEdit()
+        self.sqli_headers.setPlaceholderText("Request headers (one Header: value per line)")
+        self.sqli_headers.setMaximumHeight(90)
+        request_layout.addWidget(self.sqli_headers)
+        self.sqli_body = QTextEdit()
+        self.sqli_body.setPlaceholderText("POST request body (form or JSON)")
+        self.sqli_body.setMaximumHeight(110)
+        request_layout.addWidget(self.sqli_body)
+        self.sqli_cookie = QLineEdit()
+        self.sqli_cookie.setPlaceholderText("Optional Cookie header (not saved)")
+        request_layout.addWidget(self.sqli_cookie)
+        layout.addWidget(request_card)
+
+        actions = QHBoxLayout()
+        self.sqli_assess_button = QPushButton("Start SQLi Assessment")
+        self.sqli_assess_button.setObjectName("primaryButton")
+        self.sqli_assess_button.clicked.connect(self._run_sqli_from_workspace)
+        self.sqli_clear_button = QPushButton("Clear request")
+        self.sqli_clear_button.clicked.connect(self._clear_sqli_request)
+        actions.addWidget(self.sqli_assess_button)
+        actions.addWidget(self.sqli_clear_button)
+        actions.addStretch()
+        layout.addLayout(actions)
+
+        self.sqli_activity = QListWidget()
+        self.sqli_activity.setObjectName("scanActivity")
+        self.sqli_activity.setAlternatingRowColors(True)
+        layout.addWidget(QLabel("SQLi activity"))
+        layout.addWidget(self.sqli_activity, 1)
+        self.sqli_result = QLabel(
+            "No request loaded. Select a discovered parameter in Findings and choose Send to SQLi."
+        )
+        self.sqli_result.setObjectName("statusPanel")
+        self.sqli_result.setWordWrap(True)
+        layout.addWidget(self.sqli_result)
+        self._sqli_context: dict[str, str] | None = None
+        return page
+
+    def _load_sqli_request(self, finding: dict[str, str]) -> None:
+        self._sqli_context = dict(finding)
+        method = finding.get("method", "GET").upper()
+        self.sqli_method.setCurrentText(method if method in {"GET", "POST"} else "GET")
+        self.sqli_url.setText(finding.get("url", ""))
+        self.sqli_parameter.setText(finding.get("parameter", ""))
+        self.sqli_headers.clear()
+        self.sqli_body.clear()
+        self.sqli_cookie.clear()
+        self.sqli_activity.clear()
+        self.sqli_result.setText(
+            f"{method} request loaded. Review the endpoint and parameter. "
+            "Observed headers/body are not currently retained by the scanner inventory; "
+            "enter any required request details here."
+        )
+        self.pages.setCurrentIndex(2)
+        self.page_title.setText("SQL Injection Assessment")
+        for name, button in self.tool_buttons.items():
+            button.setChecked(name == "SQLi")
+
+    def _clear_sqli_request(self) -> None:
+        self._sqli_context = None
+        self.sqli_url.clear()
+        self.sqli_parameter.clear()
+        self.sqli_headers.clear()
+        self.sqli_body.clear()
+        self.sqli_cookie.clear()
+        self.sqli_activity.clear()
+        self.sqli_result.setText("Request cleared.")
+
+    def _run_sqli_from_workspace(self) -> None:
+        if not self._sqli_context:
+            self.sqli_result.setText("Load a discovered endpoint from Findings first.")
+            return
+        method = self.sqli_method.currentText()
+        if method != "GET":
+            self.sqli_result.setText(
+                "POST request editor is available, but active POST SQLi probing is not implemented yet. "
+                "No request has been sent."
+            )
+            return
+        candidate = dict(self._sqli_context)
+        candidate["url"] = self.sqli_url.text().strip()
+        candidate["parameter"] = self.sqli_parameter.text().strip()
+        if not candidate.get("target_id"):
+            self.sqli_result.setText("This record has no target context. Select a discovered parameter candidate.")
+            return
+        self._start_sqli_candidate_assessment(candidate)
 
     def _build_findings_page(self) -> QWidget:
         page = QWidget()
@@ -389,9 +511,12 @@ class MainWindow(QMainWindow):
     def _change_page(self, index: int) -> None:
         if 0 <= index < self.pages.count():
             self.pages.setCurrentIndex(index)
-            self.page_title.setText(["Scanner", "Findings"][index])
+            self.page_title.setText(["Scanner", "Findings", "SQL Injection Assessment"][index])
             if index == 1:
                 self._refresh_findings()
+            elif index == 2:
+                for name, button in self.tool_buttons.items():
+                    button.setChecked(name == "SQLi")
 
     def _clear_findings(self) -> None:
         """Permanently delete all findings after explicit confirmation."""
@@ -619,12 +744,10 @@ class MainWindow(QMainWindow):
         false_positive_action = menu.addAction("Mark as False Positive")
         false_positive_action.setEnabled(not candidate)
         menu.addSeparator()
-        sqli_action = menu.addAction("Assess with SQL Injection")
+        sqli_action = menu.addAction("Send to SQLi")
         xss_action = menu.addAction("Send to XSS")
         xss_action.setEnabled(not candidate)
-        if candidate and finding.get("method") != "GET":
-            sqli_action.setEnabled(False)
-            sqli_action.setText("SQL Injection assessment unavailable for POST candidates")
+        sqli_action.setEnabled(candidate or finding.get("type") == "sql_injection")
         if finding["status"] == "false_positive":
             false_positive_action.setEnabled(False)
         selected = menu.exec(self.findings_table.viewport().mapToGlobal(position))
@@ -635,10 +758,7 @@ class MainWindow(QMainWindow):
         elif selected == false_positive_action:
             self._mark_false_positive(finding["id"])
         elif selected == sqli_action:
-            if candidate:
-                self._start_sqli_candidate_assessment(finding)
-            else:
-                self._open_assessment_workspace("SQL Injection", finding)
+            self._load_sqli_request(finding)
         elif selected == xss_action:
             self._open_assessment_workspace("XSS", finding)
 
