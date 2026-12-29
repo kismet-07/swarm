@@ -141,9 +141,8 @@ class MainWindow(QMainWindow):
 
         self.navigation = QListWidget()
         self.navigation.setObjectName("navigation")
-        self.navigation.addItems(["Dashboard", "Scanner", "Findings", "Parameter Inventory"])
+        self.navigation.addItems(["Dashboard", "Scanner", "Findings"])
         self.findings_navigation_item = self.navigation.item(2)
-        self.parameter_inventory_navigation_item = self.navigation.item(3)
         self.navigation.setCurrentRow(0)
         sidebar_layout.addWidget(self.navigation)
         sidebar_layout.addStretch()
@@ -171,7 +170,6 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._build_dashboard_page())
         self.pages.addWidget(self._build_scanner_page())
         self.pages.addWidget(self._build_findings_page())
-        self.pages.addWidget(self._build_parameter_inventory_page())
         content_layout.addWidget(self.pages)
 
         root_layout.addWidget(sidebar)
@@ -360,7 +358,36 @@ class MainWindow(QMainWindow):
         self.findings_table.setAlternatingRowColors(True)
         self.findings_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.findings_table.customContextMenuRequested.connect(self._show_finding_context_menu)
-        layout.addWidget(self.findings_table)
+        layout.addWidget(self.findings_table, 3)
+
+        parameter_heading = QLabel("Discovered GET parameters")
+        parameter_heading.setObjectName("sectionTitle")
+        parameter_note = QLabel(
+            "Discovered inputs are review candidates, not confirmed vulnerabilities. "
+            "Parameter values are not stored."
+        )
+        parameter_note.setObjectName("muted")
+        parameter_note.setWordWrap(True)
+        layout.addWidget(parameter_heading)
+        layout.addWidget(parameter_note)
+        self.parameter_inventory_table = QTableWidget(0, 4)
+        self.parameter_inventory_table.setHorizontalHeaderLabels(
+            ["Method", "Endpoint", "Parameter", "Discovery source"]
+        )
+        self.parameter_inventory_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Interactive
+        )
+        self.parameter_inventory_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
+        self.parameter_inventory_table.setColumnWidth(0, 90)
+        self.parameter_inventory_table.setColumnWidth(2, 180)
+        self.parameter_inventory_table.setColumnWidth(3, 180)
+        self.parameter_inventory_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.parameter_inventory_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.parameter_inventory_table.setAlternatingRowColors(True)
+        layout.addWidget(self.parameter_inventory_table, 2)
+
         findings_actions = QHBoxLayout()
         self.findings_page_label = QLabel("Page 1")
         self.findings_previous_button = QPushButton("Previous")
@@ -380,74 +407,6 @@ class MainWindow(QMainWindow):
         findings_actions.addWidget(refresh)
         layout.addLayout(findings_actions)
         return page
-
-    def _build_parameter_inventory_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 8, 0, 0)
-        title = QLabel("Discovered GET parameters")
-        title.setObjectName("sectionTitle")
-        description = QLabel(
-            "Passive crawling inventory only. Values are not stored and no forms are submitted. "
-            "A parameter listed here is discovered input, not a vulnerability verdict."
-        )
-        description.setWordWrap(True)
-        description.setObjectName("muted")
-        layout.addWidget(title)
-        layout.addWidget(description)
-        self.parameter_inventory_table = QTableWidget(0, 4)
-        self.parameter_inventory_table.setHorizontalHeaderLabels(
-            ["Method", "Endpoint", "Parameter", "Discovery source"]
-        )
-        self.parameter_inventory_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Interactive
-        )
-        self.parameter_inventory_table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Stretch
-        )
-        self.parameter_inventory_table.setColumnWidth(0, 90)
-        self.parameter_inventory_table.setColumnWidth(2, 180)
-        self.parameter_inventory_table.setColumnWidth(3, 180)
-        self.parameter_inventory_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.parameter_inventory_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.parameter_inventory_table.setAlternatingRowColors(True)
-        layout.addWidget(self.parameter_inventory_table)
-        refresh = QPushButton("Refresh inventory")
-        refresh.clicked.connect(self._refresh_parameter_inventory)
-        layout.addWidget(refresh)
-        return page
-
-    def _refresh_parameter_inventory(self) -> None:
-        if not hasattr(self, "parameter_inventory_table"):
-            return
-        with self.database.sessions() as session:
-            target_id = self._scan_target_id or session.scalar(
-                select(Target.id).order_by(Target.created_at.desc()).limit(1)
-            )
-            rows = session.execute(
-                select(
-                    DiscoveredEndpoint.method,
-                    DiscoveredEndpoint.url,
-                    DiscoveredParameter.name,
-                    DiscoveredParameter.input_type,
-                )
-                .join(DiscoveredParameter, DiscoveredParameter.endpoint_id == DiscoveredEndpoint.id)
-                .where(DiscoveredEndpoint.target_id == target_id)
-                .order_by(DiscoveredEndpoint.url, DiscoveredParameter.name)
-            ).all() if target_id else []
-        table = self.parameter_inventory_table
-        table.setUpdatesEnabled(False)
-        try:
-            table.setRowCount(len(rows))
-            for row_index, (method, endpoint, parameter, source) in enumerate(rows):
-                values = [method, endpoint, parameter, source or "unknown"]
-                for column, value in enumerate(values):
-                    table.setItem(row_index, column, QTableWidgetItem(str(value)))
-        finally:
-            table.setUpdatesEnabled(True)
-        self.parameter_inventory_navigation_item.setText(
-            f"Parameter Inventory ({len(rows)})" if rows else "Parameter Inventory"
-        )
 
     def _apply_style(self) -> None:
         self.setStyleSheet(
@@ -487,13 +446,11 @@ class MainWindow(QMainWindow):
     def _change_page(self, index: int) -> None:
         if 0 <= index < self.pages.count():
             self.pages.setCurrentIndex(index)
-            self.page_title.setText(["Dashboard", "Scanner", "Findings", "Parameter Inventory"][index])
+            self.page_title.setText(["Dashboard", "Scanner", "Findings"][index])
             if index == 0:
                 self._refresh_dashboard()
             elif index == 2:
                 self._refresh_findings()
-            elif index == 3:
-                self._refresh_parameter_inventory()
 
     def _clear_findings(self) -> None:
         """Permanently delete all findings after explicit confirmation."""
@@ -683,6 +640,38 @@ class MainWindow(QMainWindow):
         self.findings_navigation_item.setText(
             f"Findings ({new_count})" if new_count else "Findings"
         )
+        self._refresh_parameter_inventory()
+
+    def _refresh_parameter_inventory(self) -> None:
+        """Refresh the discovered-input section embedded in the Findings page."""
+        if not hasattr(self, "parameter_inventory_table"):
+            return
+        with self.database.sessions() as session:
+            target_id = self._scan_target_id or session.scalar(
+                select(Target.id).order_by(Target.created_at.desc()).limit(1)
+            )
+            rows = session.execute(
+                select(
+                    DiscoveredEndpoint.method,
+                    DiscoveredEndpoint.url,
+                    DiscoveredParameter.name,
+                    DiscoveredParameter.input_type,
+                )
+                .join(DiscoveredParameter, DiscoveredParameter.endpoint_id == DiscoveredEndpoint.id)
+                .where(DiscoveredEndpoint.target_id == target_id)
+                .order_by(DiscoveredEndpoint.url, DiscoveredParameter.name)
+                .limit(10000)
+            ).all() if target_id else []
+        table = self.parameter_inventory_table
+        table.setUpdatesEnabled(False)
+        try:
+            table.setRowCount(len(rows))
+            for row_index, (method, endpoint, parameter, source) in enumerate(rows):
+                values = [method, endpoint, parameter, source or "unknown"]
+                for column, value in enumerate(values):
+                    table.setItem(row_index, column, QTableWidgetItem(str(value)))
+        finally:
+            table.setUpdatesEnabled(True)
 
     def _selected_finding_context(self, row: int) -> dict[str, str] | None:
         item = self.findings_table.item(row, 0)
