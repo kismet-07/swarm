@@ -100,6 +100,20 @@ def test_sqli_payload_activity_stays_in_sqli_workspace(window):
     assert window.scan_activity.count() == 0
 
 
+def test_error_based_payload_activity_is_not_discarded(window):
+    window._sqli_assessment_parameter = "category"
+    window._record_scan_payload(
+        "GET", "category", "Gifts'", "error_single_quote", 1, 500
+    )
+    window._record_scan_payload(
+        "GET", "category", 'Gifts"', "error_double_quote", 2, 500
+    )
+    assert window.sqli_activity.count() == 2
+    assert "ERROR_SINGLE_QUOTE" in window.sqli_activity.item(0).text()
+    assert "ERROR_DOUBLE_QUOTE" in window.sqli_activity.item(1).text()
+    assert window.scan_activity.count() == 0
+
+
 def test_medium_finding_loads_matching_discovered_parameter_into_sqli(window):
     with window.database.sessions.begin() as session:
         project = Project(name="SQLi handoff project")
