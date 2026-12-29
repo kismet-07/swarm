@@ -89,7 +89,7 @@ def test_top_vulnerability_navigation_contains_oswa_modules(window):
         "XXE", "SSTI", "Command Injection", "SSRF", "IDOR",
     }
     assert expected.issubset(set(window.tool_buttons))
-    assert window.pages.count() == 3
+    assert window.pages.count() == 4  # Scanner, Findings, SQLi, Coming Soon
 
 
 def test_sqli_payload_activity_stays_in_sqli_workspace(window):
