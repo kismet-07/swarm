@@ -6,7 +6,10 @@ Only bounded, body-free metadata crosses the process boundary.
 from __future__ import annotations
 
 from typing import Any
+from queue import Queue, Full
+from threading import Thread, Lock
 import json
+import re
 
 from swarm.config import Settings
 from swarm.engines.scanner import run_website_scan
@@ -80,7 +83,22 @@ def scanner_process_entry(
             cookie_header=cookie_header,
             start_url=start_url,
             payload_callback=report_payload,
+            detection_callback=publish_detection,
         )
+        detection_queue.put(stop_detection)
+        detector.join(timeout=max(10.0, settings.http_timeout_seconds * 25 + 2))
+        if detector.is_alive():
+            event_queue.put({"type": "worker_stage", "worker": "detection", "state": "timed_out"})
+        else:
+            event_queue.put({"type": "worker_stage", "worker": "detection", "state": "completed"})
+        result = result.__class__(
+            target_url=result.target_url, observations=result.observations,
+            findings=tuple((*result.findings, *detection_findings)),
+            discovered_urls=result.discovered_urls,
+            skipped_out_of_scope=result.skipped_out_of_scope,
+            get_parameters=result.get_parameters, post_parameters=result.post_parameters,
+        )
+        event_queue.put({"type": "worker_stage", "worker": "discovery", "state": "completed"})
         confirmed_boolean = any(
             finding.vulnerability_type == "sql_injection"
             and '"detection":"active_boolean_differential"' in finding.evidence_json

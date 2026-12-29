@@ -447,6 +447,7 @@ def run_website_scan(
     cookie_header: str | None = None,
     start_url: str | None = None,
     payload_callback=None,
+    detection_callback=None,
 ) -> ScannerResult:
     """Discover and crawl bounded same-scope pages, scripts, forms and sitemaps."""
     cookie_header = validate_cookie_header(cookie_header)
@@ -581,35 +582,16 @@ def run_website_scan(
         media_type = observation.content_type.split(";", 1)[0].strip().lower()
         decoded_body = observation.body.decode("utf-8", errors="replace")
 
-        # Active SQLi tests numeric and simple quoted-string values observed in
-        # actual crawled GET URLs. Form-only candidates and POST inputs are not sent.
-        if active_sqli_requests < _MAX_ACTIVE_SQLI_REQUESTS and active_sqli_parameters < _MAX_ACTIVE_SQLI_PARAMETERS:
+        # Worker 1 publishes each fetched baseline to Worker 2. Active
+        # vulnerability checks are deliberately not run in the crawler loop.
+        if detection_callback is not None:
             try:
-                observed_pairs = parse_qsl(
+                observed_pairs = tuple(parse_qsl(
                     urlsplit(url).query, keep_blank_values=True, max_num_fields=256
-                )
+                ))
             except ValueError:
-                observed_pairs = []
-            tested_names = set()
-            for parameter_name, parameter_value in observed_pairs:
-                if (active_sqli_requests >= _MAX_ACTIVE_SQLI_REQUESTS
-                        or active_sqli_parameters >= _MAX_ACTIVE_SQLI_PARAMETERS):
-                    break
-                if (parameter_name in tested_names or not parameter_value.isascii()
-                        or not parameter_value or len(parameter_value) > 128
-                        or not (parameter_value.isdigit() or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", parameter_value))
-                        or _SENSITIVE_PARAMETER.search(parameter_name)):
-                    continue
-                tested_names.add(parameter_name)
-                active_sqli_parameters += 1
-                active_sqli_requests += 4
-                active_finding = _active_get_boolean_finding(
-                    target, url, parameter_name, observation, settings, cookie_header,
-                    payload_callback=payload_callback,
-                )
-                if active_finding is not None:
-                    findings[(url, f"active-sqli:{parameter_name}")] = active_finding
-
+                observed_pairs = ()
+            detection_callback(url, observation, observed_pairs)
 
         # Passive SQL-error triage only. No SQL payloads are sent and no forms
         # are submitted. A response error is an unconfirmed signal, not proof.

@@ -623,3 +623,25 @@ def test_scanner_runs_repeatable_string_boolean_sqli_for_hyphenated_identifier(m
     assert payload_events[1][2] == original + "' AND '1'='2"
     assert original not in finding.evidence_json
     assert finding.endpoint == "http://127.0.0.1/item"
+
+
+def test_run_website_scan_publishes_observed_baselines_to_detection_worker(monkeypatch):
+    from swarm.engines.scanner.engine import run_website_scan, ScannerObservation
+    from swarm.security.scanner_scope import ScannerTarget
+    from swarm.config import Settings
+
+    observation = ScannerObservation(
+        url="http://127.0.0.1/item?id=7", status_code=200, duration_ms=1,
+        response_bytes=2, body_sha256="a" * 64, content_type="text/html",
+        headers=(("content-type", "text/html"),), body=b"ok",
+    )
+    monkeypatch.setattr("swarm.engines.scanner.engine._fetch", lambda *args, **kwargs: observation)
+    published = []
+    run_website_scan(
+        Settings(), ScannerTarget.from_url("http://127.0.0.1/"), max_pages=1,
+        detection_callback=lambda url, baseline, pairs: published.append((url, baseline, pairs)),
+    )
+    assert len(published) == 1
+    assert published[0][0] == observation.url
+    assert published[0][1] is observation
+    assert published[0][2] == (("id", "7"),)

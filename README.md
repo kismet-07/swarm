@@ -136,11 +136,11 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 
 ### Implementation roadmap
 
-**Phase A implementation note:** `swarm.core.orchestration.scheduler` provides the first scheduler foundation. It is intentionally not wired into the existing GUI scanner yet; the current process-based scanner remains unchanged until Phase B migrates discovery and initial detection behind the scheduler. Task handlers must use bounded network I/O timeouts and cooperative `TaskContext.checkpoint()` calls: Python threads cannot be safely force-killed, so scheduler deadlines do not replace transport-level timeouts.
+**Phase A implementation note:** `swarm.core.orchestration.scheduler` remains a standalone scheduler foundation and is not yet the GUI scanner's lifecycle controller. The current scan process now runs Worker 1 discovery and a separate Worker 2 detection thread concurrently. Worker 2 consumes discovered GET query inputs and performs bounded boolean-differential checks (maximum 5 parameters / 40 HTTP probes per scan). POST, JSON, header, and cookie injection checks are not part of this initial detector. The existing central scheduler is not yet wired into this process pipeline. Transport timeouts remain mandatory because Python threads cannot be force-killed.
 
 - [~] **Phase A — Scheduler foundation (partial):** typed task contracts, bounded per-kind queues, deduplication, per-target concurrency, worker isolation, cooperative cancellation/deadlines, bounded retries, serialized result persistence, progress events, and outstanding-task accounting are implemented as a standalone core scheduler. GUI/scanner integration, hard termination of blocked third-party calls, and full lifecycle integration remain incomplete.
-- [ ] **Phase B — Concurrent Worker 1 + Worker 2:** publish discovered inputs immediately; independently consume and assess them while crawling continues.
-- [ ] **Phase C — Live Findings prioritization:** separate discovered-input inventory, live candidates and confirmed findings; show status, severity potential, confidence and evidence.
+- [~] **Phase B — Concurrent Worker 1 + Worker 2:** the crawler publishes fetched GET baselines to an independent bounded detection worker; current detection is limited to repeatable boolean SQLi checks on up to five eligible GET parameters. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
+- [ ] **Phase C — Live Findings prioritization:** candidate activity is streamed into Scan Activity, but Findings persistence/refresh still occurs after the scan result is finalized. Separate live candidate and confirmed-finding lifecycle views remain outstanding.
 - [ ] **Phase D — Verification handoff:** top-menu modules load the selected candidate context, run asynchronously, and return confirmed/false-positive/inconclusive outcomes.
 - [ ] **Phase E — SQLi verification expansion:** strengthen the native SQLi engine, DBMS fingerprinting, explicit enumeration and bounded operator-initiated extraction.
 - [ ] **Phase F — Other specialized engines:** implement and test XSS, CSRF, CORS, traversal, XXE, SSTI, command injection, SSRF and IDOR verification.
@@ -162,7 +162,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 | Canonical endpoint inventory | [x] Implemented | Candidate metadata only; no authorization is implied |
 | Same-origin website crawler | [x] Implemented | Bounded GET crawling; scope/DNS/TLS safeguards |
 | HTTP security-header checks | [x] Implemented | Narrow active check set |
-| Dedicated SQLi Workbench | [x] Implemented | Selected GET query parameter assessment |
+| Dedicated SQLi Workbench | [x] Implemented | Resizable side-by-side Response Preview and SQLi Assessment panes; selected GET query parameter assessment |
 | SQLi technique coverage | [~] Partially implemented | Boolean, error, time, UNION, fingerprinting, limited metadata, initial DBMS-specific predicate variants |
 | POST/JSON/header/cookie injection locations | [ ] Not implemented | Cookie may be used as session context, not an injection point |
 | Stacked, out-of-band, second-order SQLi | [ ] Not implemented | Roadmap |

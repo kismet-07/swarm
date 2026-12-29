@@ -1288,8 +1288,8 @@ class MainWindow(QMainWindow):
         self.target_input.setEnabled(False)
         self.scan_progress.setRange(0, 250)
         self.scan_progress.setValue(0)
-        self.scan_progress.setFormat("Scanning: %p%")
-        self.scan_status.setText("Starting isolated scanner worker...")
+        self.scan_progress.setFormat("Discovery: %p%")
+        self.scan_status.setText("Starting Worker 1 discovery and Worker 2 vulnerability detection...")
         try:
             self._scan_process.start()
             credential_receiver.close()
@@ -1366,6 +1366,48 @@ class MainWindow(QMainWindow):
                     and 100 <= status <= 599
                 ):
                     self._record_scan_payload(method, parameter, payload, condition, repetition, status)
+            elif event.get("type") == "worker_stage":
+                worker, state = event.get("worker"), event.get("state")
+                if worker in {"discovery", "detection"} and state in {"running", "completed", "timed_out"}:
+                    if self.scan_activity.count() < 2000:
+                        self.scan_activity.addItem(f"WORKER {worker.upper()} · {state.upper()}")
+                        self.scan_activity.scrollToBottom()
+            elif event.get("type") == "detection_queued":
+                count = event.get("parameter_count")
+                if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 256 and self.scan_activity.count() < 2000:
+                    self.scan_activity.addItem(f"WORKER 2 · Queued {count} observed GET inputs")
+            elif event.get("type") == "detection_started":
+                parameter = event.get("parameter")
+                if isinstance(parameter, str) and 0 < len(parameter) <= 128 and self.scan_activity.count() < 2000:
+                    self.scan_activity.addItem(f"WORKER 2 · Testing GET parameter {parameter}")
+            elif event.get("type") == "detection_probe":
+                technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
+                if technique == "boolean" and isinstance(repetition, int) and not isinstance(repetition, bool) and repetition in {1, 2} and isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599 and self.scan_activity.count() < 2000:
+                    self.scan_activity.addItem(f"WORKER 2 · Boolean probe [{repetition}] · HTTP {status}")
+            elif event.get("type") == "detection_candidate":
+                title, endpoint, parameter = event.get("title"), event.get("endpoint"), event.get("parameter")
+                severity, confidence = event.get("severity"), event.get("confidence")
+                if (isinstance(title, str) and len(title) <= 200 and isinstance(endpoint, str)
+                        and len(endpoint) <= 2048 and isinstance(parameter, str) and len(parameter) <= 128
+                        and severity in {"info", "low", "medium", "high", "critical"}
+                        and isinstance(confidence, int) and not isinstance(confidence, bool) and 0 <= confidence <= 100):
+                    if self.scan_activity.count() < 2000:
+                        self.scan_activity.addItem(f"DETECTION CANDIDATE · {severity.upper()} · {title} · {endpoint} · {parameter}")
+                        self.scan_activity.scrollToBottom()
+                    self.scan_status.setText("Worker 2 found a candidate; final evidence validation and persistence are pending.")
+            elif event.get("type") == "detection_finished":
+                parameter = event.get("parameter")
+                if isinstance(parameter, str) and len(parameter) <= 128 and self.scan_activity.count() < 2000:
+                    self.scan_activity.addItem(f"WORKER 2 · Completed checks for {parameter}")
+            elif event.get("type") == "detection_skipped":
+                reason = event.get("reason")
+                if reason in {"unsupported_or_sensitive_input", "active_probe_budget_exhausted", "detection_queue_full"} and self.scan_activity.count() < 2000:
+                    self.scan_activity.addItem(f"WORKER 2 · Input skipped ({reason.replace('_', ' ')})")
+            elif event.get("type") == "detection_failed":
+                error_type = event.get("error_type")
+                safe_type = error_type if isinstance(error_type, str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}", error_type) else "DetectionError"
+                if self.scan_activity.count() < 2000:
+                    self.scan_activity.addItem(f"WORKER 2 · Check failed ({safe_type})")
             elif event.get("type") == "candidate":
                 method = event.get("method")
                 url = event.get("url")
