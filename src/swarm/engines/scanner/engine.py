@@ -1,10 +1,10 @@
-"""Bounded, GET-only website discovery scanner.
+"""Bounded same-scope website discovery and GET-only crawling.
 
-This first active scanner performs same-scope HTML crawling and passive
-security-header checks. It never submits forms, mutates state, follows redirects,
-or tests injection payloads. Same-scope redirects are manually revalidated;
-query-bearing redirect candidates are skipped. Every request is checked against
-ScannerTarget and uses a DNS-pinned socket.
+The worker discovers HTML routes, GET form actions, JavaScript endpoint
+candidates, robots.txt declarations, and sitemap locations. It displays but
+does not submit non-GET form/API candidates. Redirects and every request are
+revalidated against the exact target scope and use DNS-pinned sockets.
+Active vulnerability checks remain limited to HTTP security-header presence.
 """
 from __future__ import annotations
 
