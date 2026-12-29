@@ -5,6 +5,7 @@ import pytest
 import multiprocessing
 
 from sqlalchemy import func, select
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from swarm.config import Settings

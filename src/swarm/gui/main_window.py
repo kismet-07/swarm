@@ -359,11 +359,21 @@ class MainWindow(QMainWindow):
         replay_actions.addStretch()
         layout.addLayout(replay_actions)
 
-        layout.addWidget(QLabel("Response preview"))
+        # Keep the response and assessment workspaces side by side. The
+        # splitter can be resized by the operator and collapses to a vertical
+        # arrangement on narrow windows without hiding either workflow.
+        from PySide6.QtWidgets import QSplitter
+        self.sqli_workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.sqli_workspace_splitter.setObjectName("sqliWorkspaceSplitter")
+        self.sqli_workspace_splitter.setChildrenCollapsible(False)
+
+        response_panel = QWidget()
+        response_layout = QVBoxLayout(response_panel)
+        response_layout.setContentsMargins(0, 0, 6, 0)
+        response_layout.addWidget(QLabel("Response preview"))
         self.sqli_response_tabs = QTabWidget()
         self.sqli_response_tabs.setObjectName("sqliResponseTabs")
-        self.sqli_response_tabs.setMinimumHeight(150)
-        self.sqli_response_tabs.setMaximumHeight(210)
+        self.sqli_response_tabs.setMinimumHeight(260)
         self.sqli_response_headers = QTextEdit()
         self.sqli_response_headers.setObjectName("sqliResponseHeaders")
         self.sqli_response_headers.setReadOnly(True)
@@ -374,36 +384,45 @@ class MainWindow(QMainWindow):
         self.sqli_response_body.setPlaceholderText("Response body appears here.")
         self.sqli_response_tabs.addTab(self.sqli_response_headers, "Headers")
         self.sqli_response_tabs.addTab(self.sqli_response_body, "Body")
-        layout.addWidget(self.sqli_response_tabs)
-
+        response_layout.addWidget(self.sqli_response_tabs, 1)
+        response_layout.addWidget(QLabel("Recent request history (metadata only)"))
         self.sqli_history = QListWidget()
-        self.sqli_history.setMinimumHeight(42)
-        self.sqli_history.setMaximumHeight(64)
-        layout.addWidget(QLabel("Recent request history (metadata only)"))
-        layout.addWidget(self.sqli_history)
+        self.sqli_history.setMinimumHeight(54)
+        self.sqli_history.setMaximumHeight(100)
+        response_layout.addWidget(self.sqli_history)
 
+        assessment_panel = QWidget()
+        assessment_layout = QVBoxLayout(assessment_panel)
+        assessment_layout.setContentsMargins(6, 0, 0, 0)
         actions = QHBoxLayout()
         self.sqli_assess_button = QPushButton("Start SQLi Assessment")
         self.sqli_assess_button.setObjectName("primaryButton")
         self.sqli_assess_button.clicked.connect(self._handle_sqli_assess_button)
-        self.sqli_clear_button = QPushButton("Clear request")
+        self.sqli_clear_button = QPushButton("Clear Request")
         self.sqli_clear_button.clicked.connect(self._clear_sqli_request)
         actions.addWidget(self.sqli_assess_button)
         actions.addWidget(self.sqli_clear_button)
         actions.addStretch()
-        layout.addLayout(actions)
-
+        assessment_layout.addLayout(actions)
+        assessment_layout.addWidget(QLabel("SQLi activity"))
         self.sqli_activity = QListWidget()
         self.sqli_activity.setObjectName("scanActivity")
         self.sqli_activity.setAlternatingRowColors(True)
-        layout.addWidget(QLabel("SQLi activity"))
-        layout.addWidget(self.sqli_activity, 1)
+        self.sqli_activity.setMinimumHeight(220)
+        assessment_layout.addWidget(self.sqli_activity, 1)
         self.sqli_result = QLabel(
             "No request loaded. Select a discovered parameter in Findings and choose Send to SQLi."
         )
         self.sqli_result.setObjectName("statusPanel")
         self.sqli_result.setWordWrap(True)
-        layout.addWidget(self.sqli_result)
+        assessment_layout.addWidget(self.sqli_result)
+
+        self.sqli_workspace_splitter.addWidget(response_panel)
+        self.sqli_workspace_splitter.addWidget(assessment_panel)
+        self.sqli_workspace_splitter.setStretchFactor(0, 3)
+        self.sqli_workspace_splitter.setStretchFactor(1, 2)
+        self.sqli_workspace_splitter.setSizes([600, 420])
+        layout.addWidget(self.sqli_workspace_splitter, 1)
         self._sqli_context: dict[str, str] | None = None
         self._update_sqli_method_fields(self.sqli_method.currentText())
 
