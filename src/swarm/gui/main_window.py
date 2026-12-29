@@ -143,7 +143,7 @@ class MainWindow(QMainWindow):
 
         self.navigation = QListWidget()
         self.navigation.setObjectName("navigation")
-        self.navigation.addItems(["Scanner", "Findings", "SQLi"])
+        self.navigation.addItems(["Scanner", "Findings"])
         self.findings_navigation_item = self.navigation.item(1)
         self.navigation.setCurrentRow(0)
         sidebar_layout.addWidget(self.navigation)
@@ -858,19 +858,13 @@ class MainWindow(QMainWindow):
             name="swarm-sqli-assessment",
             daemon=True,
         )
-        self.scan_activity.clear()
+        self.sqli_activity.clear()
         self._scan_activity_rows.clear()
-        self.start_button.setText("ASSESSING SQLI")
-        self.start_button.setEnabled(False)
-        self.target_input.setEnabled(False)
-        self.scan_progress.setRange(0, 1)
-        self.scan_progress.setValue(0)
-        self.scan_progress.setFormat("SQLi assessment")
-        self.scan_status.setText(
+        self.sqli_result.setText(
             f"Assessing GET parameter '{parameter}' at {endpoint}. "
             "Maximum: four boolean probes plus baseline."
         )
-        self.navigation.setCurrentRow(1)
+        self.sqli_activity.addItem("Starting isolated SQLi assessment worker...")
         try:
             self._scan_process.start()
             credential_receiver.close()
@@ -1136,8 +1130,11 @@ class MainWindow(QMainWindow):
                     except (ValueError, TypeError):
                         self._finish_scan_error("InvalidWorkerURL")
                         return
-                    self.scan_progress.setValue(done)
-                    self.scan_status.setText(f"Scanned {done}/250 pages · HTTP {status}")
+                    if self._sqli_assessment_parameter:
+                        self.sqli_result.setText(f"SQLi assessment request completed · HTTP {status}")
+                    else:
+                        self.scan_progress.setValue(done)
+                        self.scan_status.setText(f"Scanned {done}/250 pages · HTTP {status}")
             elif event.get("type") == "completed":
                 self._persist_scanner_result(event)
                 return
@@ -1160,9 +1157,10 @@ class MainWindow(QMainWindow):
             self.scan_activity.item(row).setText(f"SCANNING  {url}")
             return
         row = self.scan_activity.count()
-        self.scan_activity.addItem(f"SCANNING  {url}")
+        activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
+        activity.addItem(f"REQUEST  {url}" if self._sqli_assessment_parameter else f"SCANNING  {url}")
         self._scan_activity_rows[url] = row
-        self.scan_activity.scrollToBottom()
+        activity.scrollToBottom()
 
     def _record_scan_payload(
         self, method: str, parameter: str, payload: str, condition: str, repetition: int, status: int
@@ -1177,10 +1175,11 @@ class MainWindow(QMainWindow):
             or repetition not in {1, 2}
         ):
             return
-        self.scan_activity.addItem(
+        activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
+        activity.addItem(
             f"SQLI PAYLOAD  GET {parameter} = {payload!r}  [{condition.upper()} #{repetition}]  HTTP {status}"
         )
-        self.scan_activity.scrollToBottom()
+        activity.scrollToBottom()
 
     def _record_scan_candidate(self, method: str, url: str, parameters: list[str]) -> None:
         """Show discovered endpoints, including methods intentionally not submitted."""
@@ -1208,8 +1207,9 @@ class MainWindow(QMainWindow):
         if row is None:
             self._record_scan_request_started(url)
             row = self._scan_activity_rows[url]
-        self.scan_activity.item(row).setText(f"HTTP {status}  {url}")
-        self.scan_activity.scrollToBottom()
+        activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
+        activity.item(row).setText(f"HTTP {status}  {url}")
+        activity.scrollToBottom()
 
     def _persist_scanner_result(self, payload: dict) -> None:
         try:
@@ -1561,7 +1561,9 @@ class MainWindow(QMainWindow):
                     f"SQLi assessment complete for '{self._sqli_assessment_parameter}': "
                     "no confirmed boolean-based SQLi evidence."
                 )
-                self.scan_status.setText(assessment_summary)
+                self.sqli_result.setText(assessment_summary)
+                self.sqli_activity.addItem(assessment_summary)
+                self.sqli_activity.scrollToBottom()
             else:
                 self.scan_status.setText(
                     f"Scan complete. {page_count} pages checked, {finding_count} findings recorded; "
