@@ -103,6 +103,8 @@ class MainWindow(QMainWindow):
         self._scan_project_id = None
         self._scan_target_id = None
         self._scan_authorization_id = None
+        self._findings_page = 0
+        self._findings_total = 0
         self._scan_timer = QTimer(self)
         self._scan_timer.setInterval(100)
         self._scan_timer.timeout.connect(self._poll_scan_worker)
@@ -349,6 +351,14 @@ class MainWindow(QMainWindow):
         self.findings_table.customContextMenuRequested.connect(self._show_finding_context_menu)
         layout.addWidget(self.findings_table)
         findings_actions = QHBoxLayout()
+        self.findings_page_label = QLabel("Page 1")
+        self.findings_previous_button = QPushButton("Previous")
+        self.findings_next_button = QPushButton("Next")
+        self.findings_previous_button.clicked.connect(self._previous_findings_page)
+        self.findings_next_button.clicked.connect(self._next_findings_page)
+        findings_actions.addWidget(self.findings_page_label)
+        findings_actions.addWidget(self.findings_previous_button)
+        findings_actions.addWidget(self.findings_next_button)
         findings_actions.addStretch()
         self.clear_findings_button = QPushButton("Clear Findings")
         self.clear_findings_button.setObjectName("dangerButton")
@@ -503,44 +513,91 @@ class MainWindow(QMainWindow):
             query = "&".join(part for part in (query, urlencode({parameter: ""})) if part)
         return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
 
+    FINDINGS_PAGE_SIZE = 40
+
+    def _previous_findings_page(self) -> None:
+        if self._findings_page > 0:
+            self._findings_page -= 1
+            self._refresh_findings()
+
+    def _next_findings_page(self) -> None:
+        if (self._findings_page + 1) * self.FINDINGS_PAGE_SIZE < self._findings_total:
+            self._findings_page += 1
+            self._refresh_findings()
+
     def _refresh_findings(self) -> None:
+        """Load one bounded page and avoid building hundreds of Qt cells at once."""
         with self.database.sessions() as session:
+            self._findings_total = session.scalar(
+                select(func.count()).select_from(SecurityFinding)
+            ) or 0
+            new_count = session.scalar(
+                select(func.count()).select_from(SecurityFinding).where(
+                    SecurityFinding.status == "new"
+                )
+            ) or 0
+            offset = self._findings_page * self.FINDINGS_PAGE_SIZE
             records = session.execute(
-                select(SecurityFinding, Target.base_url)
+                select(
+                    SecurityFinding.id,
+                    SecurityFinding.severity,
+                    SecurityFinding.title,
+                    SecurityFinding.endpoint,
+                    SecurityFinding.parameter,
+                    SecurityFinding.confidence,
+                    SecurityFinding.status,
+                    SecurityFinding.created_at,
+                    SecurityFinding.vulnerability_type,
+                    Target.base_url,
+                )
                 .join(Target, SecurityFinding.target_id == Target.id)
-                .order_by(SecurityFinding.created_at.desc())
-                .limit(500)
+                .order_by(SecurityFinding.created_at.desc(), SecurityFinding.id.desc())
+                .limit(self.FINDINGS_PAGE_SIZE)
+                .offset(offset)
             ).all()
 
-        self.findings_table.setRowCount(len(records))
-        new_count = 0
-        for row, (finding, target_url) in enumerate(records):
-            status = getattr(finding, "status", "new")
-            if status == "new":
-                new_count += 1
-            full_url = self._finding_url(target_url, finding.endpoint, finding.parameter)
-            values = [
-                finding.severity.upper(),
-                finding.title,
-                full_url,
-                finding.parameter,
-                f"{finding.confidence}%",
-                status.replace("_", " ").title(),
-                finding.created_at.strftime("%Y-%m-%d %H:%M"),
-            ]
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(str(value))
-                if column == 0:
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                if column == 2:
-                    item.setToolTip(full_url)
-                self.findings_table.setItem(row, column, item)
-            self.findings_table.item(row, 0).setData(Qt.ItemDataRole.UserRole, finding.id)
-            self.findings_table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 1, full_url)
-            self.findings_table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 2, finding.parameter)
-            self.findings_table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 3, finding.vulnerability_type)
-            self.findings_table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 4, status)
+        if self._findings_page and offset >= self._findings_total:
+            self._findings_page = max(0, (self._findings_total - 1) // self.FINDINGS_PAGE_SIZE)
+            return self._refresh_findings()
 
+        self.findings_table.setUpdatesEnabled(False)
+        self.findings_table.setSortingEnabled(False)
+        try:
+            self.findings_table.clearContents()
+            self.findings_table.setRowCount(len(records))
+            for row, record in enumerate(records):
+                (
+                    finding_id, severity, title, endpoint, parameter,
+                    confidence, status, created_at, vulnerability_type, target_url,
+                ) = record
+                status = status or "new"
+                full_url = self._finding_url(target_url, endpoint, parameter)
+                values = [
+                    severity.upper(), title, full_url, parameter,
+                    f"{confidence}%", status.replace("_", " ").title(),
+                    created_at.strftime("%Y-%m-%d %H:%M"),
+                ]
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(str(value))
+                    if column == 0:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if column == 2:
+                        item.setToolTip(full_url)
+                    self.findings_table.setItem(row, column, item)
+                first = self.findings_table.item(row, 0)
+                first.setData(Qt.ItemDataRole.UserRole, finding_id)
+                first.setData(Qt.ItemDataRole.UserRole + 1, full_url)
+                first.setData(Qt.ItemDataRole.UserRole + 2, parameter)
+                first.setData(Qt.ItemDataRole.UserRole + 3, vulnerability_type)
+                first.setData(Qt.ItemDataRole.UserRole + 4, status)
+        finally:
+            self.findings_table.setUpdatesEnabled(True)
+        total_pages = max(1, (self._findings_total + self.FINDINGS_PAGE_SIZE - 1) // self.FINDINGS_PAGE_SIZE)
+        self.findings_page_label.setText(
+            f"Page {self._findings_page + 1} of {total_pages} · {self._findings_total} findings"
+        )
+        self.findings_previous_button.setEnabled(self._findings_page > 0)
+        self.findings_next_button.setEnabled((self._findings_page + 1) < total_pages)
         self.findings_navigation_item.setText(
             f"Findings ({new_count})" if new_count else "Findings"
         )
