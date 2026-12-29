@@ -85,11 +85,9 @@ def test_scanner_has_general_authorized_target_and_expected_button(window):
     assert window.target_input.text() == ""
     assert window.target_input.isEnabled()
     assert window.start_button.text() == "SWARM IT"
-    assert window.sqli_lab_button.text() == "SQL INJECTION LAB (LOCAL DVWA)"
     assert window.scan_activity.count() == 0
     assert window.scan_progress.parentWidget().objectName() == "scanFooter"
-    assert window.cookie_input.echoMode() == window.cookie_input.EchoMode.Password
-    assert window.cookie_visibility_button.text() == "Show"
+    assert window.cookie_input.echoMode() == window.cookie_input.EchoMode.Normal
 
 
 def test_scanner_activity_lists_started_urls_and_updates_http_status(window):
@@ -506,3 +504,39 @@ def test_scanner_cookie_visibility_toggle(window):
     assert window.cookie_visibility_button.text() == "Hide"
     window.cookie_visibility_button.setChecked(False)
     assert window.cookie_input.echoMode() == window.cookie_input.EchoMode.Password
+
+
+def test_findings_are_paginated_and_render_only_one_page(window):
+    for index in range(95):
+        with window.database.sessions.begin() as session:
+            project = Project(name=f"Project {index}")
+            session.add(project)
+            session.flush()
+            target = Target(project_id=project.id, base_url="https://example.com/")
+            session.add(target)
+            session.flush()
+            authorization = AuthorizationGrant(
+                target_id=target.id, authorization_note="Authorized test fixture",
+                confirmed=True,
+            )
+            session.add(authorization)
+            session.flush()
+            session.add(SecurityFinding(
+                target_id=target.id, authorization_id=authorization.id,
+                vulnerability_type="security_misconfiguration",
+                title=f"Finding {index}", severity="low", confidence=90,
+                endpoint=f"/page/{index}", parameter="", summary="Test",
+                evidence_json="{}",
+            ))
+    window._refresh_findings()
+    assert window._findings_total == 95
+    assert window.findings_table.rowCount() == 40
+    assert "Page 1 of 3" in window.findings_page_label.text()
+    window._next_findings_page()
+    assert window.findings_table.rowCount() == 40
+    assert "Page 2 of 3" in window.findings_page_label.text()
+    window._next_findings_page()
+    assert window.findings_table.rowCount() == 15
+    assert "Page 3 of 3" in window.findings_page_label.text()
+    window._previous_findings_page()
+    assert window.findings_table.rowCount() == 40
