@@ -75,16 +75,17 @@ def _insert_finding(window):
 
 
 def test_main_window_has_scanner_findings_and_sqli_workspace_without_sidebar_duplicate(window):
-    assert window.pages.count() == 3
+    assert window.pages.count() == 4
     assert window.navigation.count() == 2
     assert window.navigation.item(0).text() == "Scanner"
     assert window.navigation.item(1).text() == "Findings"
     assert "SQLi" in window.tool_buttons
+    assert "Database Enumeration" not in window.tool_buttons
 
 
 def test_top_vulnerability_navigation_contains_oswa_modules(window):
     expected = {
-        "SQLi", "Database Enumeration", "XSS", "CSRF", "CORS", "Directory Traversal",
+        "SQLi", "XSS", "CSRF", "CORS", "Directory Traversal",
         "XXE", "SSTI", "Command Injection", "SSRF", "IDOR",
     }
     assert expected.issubset(set(window.tool_buttons))
@@ -110,8 +111,9 @@ def test_sqli_workbench_has_editable_get_post_request_context(window):
     assert window.sqli_method.currentText() == "POST"
     assert window.sqli_url.text() == "https://example.com/search?id=1"
     assert window.sqli_parameter.text() == "id"
-    assert window.sqli_body.isEnabled()
-    assert window.sqli_headers.isEnabled()
+    assert window.sqli_post_fields.isVisible()
+    window.sqli_method.setCurrentText("GET")
+    assert not window.sqli_post_fields.isVisible()
 
 
 def test_scanner_has_general_authorized_target_and_expected_button(window):
