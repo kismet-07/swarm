@@ -216,7 +216,7 @@ The repository retains the narrowly scoped DVWA boolean-SQLi adapter as a regres
 - Window title: **Security Workflow and Assessment Research Management**.
 - Sidebar branding displays **SWARM** only.
 - Replaces **SQLi Lab** with **Scanner**.
-- Removes the visible Authorization Record, explicit DVWA ownership checkbox, and DVWA cookie input.
+- Removes the visible DVWA-specific authorization form and DVWA cookie input. The general Scanner separately provides an optional session-cookie field for authenticated same-origin crawling.
 - Scanner target input is labeled **Authorized Target**, with the **SWARM IT** action placed at the right end of the same row.
 - The Scanner activity panel occupies the main workspace and displays each full in-scope request URL immediately before its GET request, then updates that row with the returned HTTP status. The progress indicator and scan status are grouped in a bottom footer.
 - The general Scanner includes an optional masked **Session Cookie** field with a Show/Hide control. A validated Cookie header is passed to the spawned worker over a one-shot local pipe, applied to same-origin in-scope GET requests, and cleared from the GUI immediately after handoff. It is not written to SQLite, worker events, findings, or logs. Cookies are never sent to a different origin because every request is restricted to the exact authorized scheme, host, port, and path prefix.
