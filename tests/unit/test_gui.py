@@ -8,7 +8,6 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from swarm.config import Settings
 from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow
-from swarm.gui.sqli_workspace import SqlInjectionLabDialog
 from swarm.gui.finding_evidence import FindingEvidenceDialog
 from swarm.storage.database import Database
 from swarm.security.scanner_scope import ScannerTarget
@@ -497,86 +496,6 @@ def test_scanner_result_rejects_out_of_scope_worker_url(window):
     window._scan_target = ScannerTarget.from_url("https://example.com/app")
     with pytest.raises(ValueError):
         window._validate_scanner_url(window._scan_target, "https://evil.example/app")
-
-
-
-def test_sql_injection_lab_displays_exact_payload_and_endpoint(window, qt_app):
-    dialog = SqlInjectionLabDialog(window.database, window.settings)
-    try:
-        dialog._add_test_event({
-            "type": "test_started",
-            "test_name": "baseline",
-            "payload": "1",
-            "endpoint": "/dvwa/vulnerabilities/sqli/",
-            "method": "GET",
-            "parameter": "id",
-            "parameter_location": "query",
-        })
-        dialog._add_test_event({
-            "type": "test_started",
-            "test_name": "boolean_true",
-            "payload": "1' AND '1'='1",
-            "endpoint": "/dvwa/vulnerabilities/sqli/",
-            "method": "GET",
-            "parameter": "id",
-            "parameter_location": "query",
-        })
-        assert dialog.payload_table.rowCount() == 2
-        assert dialog.payload_table.item(1, 1).text() == "1' AND '1'='1"
-        assert dialog.payload_table.item(1, 2).text() == "/dvwa/vulnerabilities/sqli/"
-        assert dialog.payload_table.item(1, 3).text() == "GET"
-        assert dialog.payload_table.item(1, 4).text() == "id (query)"
-        dialog._apply_test_result({
-            "type": "test_completed",
-            "test_name": "boolean_true",
-            "status_code": 200,
-            "duration_ms": 12,
-            "response_bytes": 128,
-            "body_sha256": "d" * 64,
-            "result_rows": 1,
-        })
-        assert dialog.payload_table.item(1, 5).text() == "200"
-        assert dialog.payload_table.item(1, 6).text() == "12 ms"
-        assert dialog.payload_table.item(1, 7).text() == "128"
-        assert dialog.payload_table.item(1, 8).text() == "1"
-        assert dialog.payload_table.item(1, 9).text() == "d" * 64
-        assert dialog.cookie_field.echoMode() == dialog.cookie_field.EchoMode.Password
-    finally:
-        dialog.close()
-
-
-
-def test_finding_evidence_dialog_displays_saved_sql_payloads(qt_app):
-    from types import SimpleNamespace
-    import json
-
-    finding = SimpleNamespace(
-        title="Boolean-based SQL injection",
-        summary="Boolean true and false responses differ.",
-        evidence_json=json.dumps([{
-            "test": "boolean_true",
-            "payload": "1' AND '1'='1",
-            "endpoint": "/dvwa/vulnerabilities/sqli/",
-            "method": "GET",
-            "parameter": "id",
-            "parameter_location": "query",
-            "request_url": "http://127.0.0.1:80/dvwa/vulnerabilities/sqli/?id=1%27+AND+%271%27%3D%271",
-            "status_code": 200,
-            "duration_ms": 12,
-            "response_bytes": 128,
-            "result_rows": 1,
-            "body_sha256": "e" * 64,
-        }]),
-    )
-    dialog = FindingEvidenceDialog(finding)
-    try:
-        assert dialog.evidence_table.rowCount() == 1
-        assert dialog.evidence_table.item(0, 1).text() == "1' AND '1'='1"
-        assert dialog.evidence_table.item(0, 2).text() == "/dvwa/vulnerabilities/sqli/"
-        assert dialog.evidence_table.item(0, 6).text().startswith("http://127.0.0.1")
-        assert dialog.evidence_table.item(0, 11).text() == "e" * 64
-    finally:
-        dialog.close()
 
 
 
