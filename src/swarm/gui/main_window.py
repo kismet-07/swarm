@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from html import escape as html_escape
+from html.parser import HTMLParser
 import json
 import multiprocessing
 import re
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QTabWidget,
     QTextEdit,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -48,6 +51,87 @@ from swarm.storage.models import (
     Base, AuthorizationGrant, DiscoveryEndpointSource, DiscoveredEndpoint,
     DiscoveredParameter, HttpObservation, Project, SecurityFinding, Target,
 )
+
+
+
+class _SafePreviewParser(HTMLParser):
+    """Render a passive, sanitized HTML preview without active browser features."""
+
+    _allowed = {
+        "html", "body", "main", "header", "footer", "nav", "section", "article",
+        "aside", "div", "span", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5",
+        "h6", "strong", "b", "em", "i", "u", "s", "small", "sub", "sup",
+        "ul", "ol", "li", "dl", "dt", "dd", "table", "thead", "tbody", "tfoot",
+        "tr", "td", "th", "caption", "pre", "code", "blockquote", "label",
+    }
+    _void = {"br", "hr"}
+    _drop_content = {"script", "style", "iframe", "object", "embed", "svg", "math"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.output: list[str] = []
+        self._blocked: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        tag = tag.lower()
+        if self._blocked:
+            if tag in self._drop_content:
+                self._blocked.append(tag)
+            return
+        if tag in self._drop_content:
+            self._blocked.append(tag)
+            return
+        if tag == "img":
+            values = dict(attrs)
+            alt = values.get("alt", "")
+            if alt:
+                self.output.append(f"[Image: {html_escape(alt[:300])}]")
+            return
+        if tag not in self._allowed:
+            return
+        safe_attrs = []
+        for name, value in attrs:
+            name = name.lower()
+            if name in {"class", "id", "title", "colspan", "rowspan", "width", "height", "align"}:
+                safe_attrs.append(f' {name}="{html_escape((value or "")[:300], quote=True)}"')
+            elif name == "style" and value and not re.search(
+                r"(?i)(url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding)",
+                value,
+            ):
+                safe_attrs.append(f' style="{html_escape(value[:1000], quote=True)}"')
+        self.output.append(f"<{tag}{''.join(safe_attrs)}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if self._blocked:
+            if tag == self._blocked[-1]:
+                self._blocked.pop()
+            elif tag in self._blocked:
+                self._blocked = self._blocked[:len(self._blocked) - 1 - self._blocked[::-1].index(tag)]
+            return
+        if tag in self._allowed and tag not in self._void:
+            self.output.append(f"</{tag}>")
+
+    def handle_data(self, data: str) -> None:
+        if not self._blocked:
+            self.output.append(html_escape(data))
+
+    def render(self, source: str) -> str:
+        self.feed(source[:2_000_000])
+        self.close()
+        return "".join(self.output)
+
+
+def _safe_preview_html(body: str, content_type: str) -> str:
+    """Prepare response content for QTextBrowser; scripts, forms and remote assets are inert."""
+    if "html" not in (content_type or "").lower():
+        return f"<html><body><pre>{html_escape((body or '')[:2_000_000])}</pre></body></html>"
+    parser = _SafePreviewParser()
+    try:
+        safe = parser.render(body or "")
+    except Exception:
+        safe = f"<pre>{html_escape((body or '')[:2_000_000])}</pre>"
+    return f"<html><body>{safe}</body></html>"
 
 
 class AssessmentWorkspaceDialog(QDialog):
@@ -208,6 +292,7 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(content, 1)
         self.setCentralWidget(root)
         self.navigation.currentRowChanged.connect(self._change_page)
+        self.navigation.itemClicked.connect(self._navigation_item_clicked)
 
     def _select_vulnerability_tool(self, tool_name: str) -> None:
         for name, button in self.tool_buttons.items():
@@ -383,8 +468,15 @@ class MainWindow(QMainWindow):
         self.sqli_response_body.setObjectName("sqliResponseBody")
         self.sqli_response_body.setReadOnly(True)
         self.sqli_response_body.setPlaceholderText("Response body appears here.")
+        self.sqli_response_preview = QTextBrowser()
+        self.sqli_response_preview.setObjectName("sqliResponsePreview")
+        self.sqli_response_preview.setReadOnly(True)
+        self.sqli_response_preview.setOpenLinks(False)
+        self.sqli_response_preview.setOpenExternalLinks(False)
+        self.sqli_response_preview.setPlaceholderText("A safe visual rendering of the last HTML response appears here.")
         self.sqli_response_tabs.addTab(self.sqli_response_headers, "Headers")
         self.sqli_response_tabs.addTab(self.sqli_response_body, "Body")
+        self.sqli_response_tabs.addTab(self.sqli_response_preview, "Preview")
         response_layout.addWidget(self.sqli_response_tabs, 1)
         response_layout.addWidget(QLabel("Recent request history (metadata only)"))
         self.sqli_history = QListWidget()
@@ -465,6 +557,9 @@ class MainWindow(QMainWindow):
         method = finding.get("method", "GET").upper()
         request_url = finding.get("url", "")
         parameter = finding.get("parameter", "")
+        if method == "POST" and request_url:
+            parts = urlsplit(request_url)
+            request_url = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
         # Security-header findings often have no SQLi parameter of their own.
         # Reuse a real, previously discovered parameter on the same endpoint;
         # never manufacture a parameter name or value.
@@ -504,6 +599,7 @@ class MainWindow(QMainWindow):
         self.sqli_cookie.clear()
         self.sqli_response_headers.clear()
         self.sqli_response_body.clear()
+        self.sqli_response_preview.clear()
         self.sqli_history.clear()
         self._request_history.clear()
         self.sqli_activity.clear()
@@ -594,7 +690,8 @@ class MainWindow(QMainWindow):
         )
         suffix = "\n\n[Response body truncated at configured size limit.]" if result["truncated"] else ""
         self.sqli_response_body.setPlainText(f"{result['body']}{suffix}")
-        self.sqli_response_tabs.setCurrentIndex(1)
+        self.sqli_response_preview.setHtml(_safe_preview_html(result.get("body", ""), result.get("content_type", "")))
+        self.sqli_response_tabs.setCurrentIndex(2 if "html" in result.get("content_type", "").lower() else 1)
         label = f"{result['method']} · HTTP {status} · {result['url']}"
         self._request_history = (self._request_history + [label])[-20:]
         self.sqli_history.clear()
@@ -607,6 +704,7 @@ class MainWindow(QMainWindow):
         safe_type = error_type if re.fullmatch(r"[A-Za-z0-9_]{1,80}", error_type) else "RequestError"
         self.sqli_response_headers.setPlainText(f"Request failed ({safe_type}). No response was saved.")
         self.sqli_response_body.clear()
+        self.sqli_response_preview.clear()
         self.sqli_response_tabs.setCurrentIndex(0)
         self.sqli_result.setText(f"Manual request failed ({safe_type}).")
 
@@ -618,16 +716,14 @@ class MainWindow(QMainWindow):
         if not self._sqli_context:
             self.sqli_result.setText("Load a discovered endpoint from Findings first.")
             return
-        method = self.sqli_method.currentText()
-        if method != "GET":
-            self.sqli_result.setText(
-                "POST request editing is available, but active POST SQLi probing is not implemented yet. "
-                "No request has been sent."
-            )
+        method = self.sqli_method.currentText().upper()
+        if method not in {"GET", "POST"}:
+            self.sqli_result.setText("Select a supported GET or POST request.")
             return
         candidate = dict(self._sqli_context)
         candidate["url"] = self.sqli_url.text().strip()
         candidate["parameter"] = self.sqli_parameter.text().strip()
+        candidate["method"] = method
         if not candidate.get("target_id"):
             self.sqli_result.setText("This record has no target context. Select a discovered parameter candidate.")
             return
@@ -735,10 +831,17 @@ class MainWindow(QMainWindow):
             """
         )
 
+    def _navigation_item_clicked(self, item) -> None:
+        """Route sidebar clicks explicitly, including when a tool page is active."""
+        row = self.navigation.row(item)
+        if row >= 0:
+            self._change_page(row)
+
     def _change_page(self, index: int) -> None:
+        page_titles = ["Scanner", "Findings", "SQL Injection Assessment", "Assessment"]
         if 0 <= index < self.pages.count():
             self.pages.setCurrentIndex(index)
-            self.page_title.setText(["Scanner", "Findings", "SQL Injection Assessment"][index])
+            self.page_title.setText(page_titles[index])
             if index == 1:
                 self._refresh_findings()
             elif index == 2:
@@ -903,10 +1006,17 @@ class MainWindow(QMainWindow):
                 "method": str(item.data(Qt.ItemDataRole.UserRole + 6) or ""),
             }
         target_id = ""
+        method = "GET"
         with self.database.sessions() as session:
             record = session.get(SecurityFinding, finding_id)
             if record is not None:
                 target_id = str(record.target_id)
+                try:
+                    evidence = json.loads(record.evidence_json or "{}")
+                    if isinstance(evidence, dict) and evidence.get("method") in {"GET", "POST"}:
+                        method = evidence["method"]
+                except (TypeError, ValueError):
+                    pass
         return {
             "id": str(finding_id),
             "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
@@ -914,7 +1024,7 @@ class MainWindow(QMainWindow):
             "type": str(item.data(Qt.ItemDataRole.UserRole + 3) or ""),
             "status": str(item.data(Qt.ItemDataRole.UserRole + 4) or "new"),
             "target_id": target_id,
-            "method": "GET",
+            "method": method,
         }
 
     def _show_finding_context_menu(self, position) -> None:
@@ -954,15 +1064,16 @@ class MainWindow(QMainWindow):
 
 
     def _start_sqli_candidate_assessment(self, candidate: dict[str, str]) -> None:
-        """Re-assess a discovered GET parameter using its last observed in-scope URL."""
+        """Re-assess an observed GET parameter or a discovered POST form field."""
         if self._scan_process is not None:
             QMessageBox.warning(self, "Scanner busy", "Wait for the current scan to finish.")
             return
         target_id = candidate.get("target_id", "")
         parameter = candidate.get("parameter", "")
         endpoint = candidate.get("url", "")
-        if not target_id or not parameter or not endpoint:
-            QMessageBox.warning(self, "Candidate unavailable", "The selected candidate is incomplete.")
+        method = candidate.get("method", "GET").upper()
+        if not target_id or not parameter or not endpoint or method not in {"GET", "POST"}:
+            QMessageBox.warning(self, "Candidate unavailable", "The selected candidate is incomplete or unsupported.")
             return
         try:
             cookie_header = validate_cookie_header(self.cookie_input.text().strip())
@@ -970,8 +1081,6 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Invalid session cookie", str(exc))
             return
 
-        # Recover an actual observed query URL. Candidate inventory intentionally
-        # stores names only; never synthesize a parameter value for active testing.
         observed_url = None
         try:
             with self.database.sessions() as session:
@@ -982,33 +1091,47 @@ class MainWindow(QMainWindow):
                         AuthorizationGrant.confirmed.is_(True),
                     ).order_by(AuthorizationGrant.created_at.desc())
                 )
+                if target_record is None or authorization is None:
+                    raise ValueError("No confirmed authorization record exists for this target.")
+                target_url = target_record.base_url
+                target = ScannerTarget.from_url(target_url)
+                parts = urlsplit(endpoint)
+                endpoint_identity = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
+                self._validate_scanner_url(target, endpoint_identity)
+
                 observations = session.scalars(
                     select(HttpObservation.requested_url).where(
                         HttpObservation.target_id == target_id,
                         HttpObservation.method == "GET",
                     ).order_by(HttpObservation.created_at.desc()).limit(500)
                 ).all()
-                if target_record is None or authorization is None:
-                    raise ValueError("No confirmed authorization record exists for this target.")
-                for url in observations:
-                    parts = urlsplit(url)
-                    if urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")) != endpoint:
-                        continue
-                    try:
-                        pairs = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=256)
-                    except ValueError:
-                        continue
-                    value = next((value for name, value in pairs if name == parameter), None)
-                    if value is not None and value.isascii() and 0 < len(value) <= 128 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value):
-                        observed_url = url
-                        break
-                if observed_url is None:
-                    raise ValueError(
-                        "No previously observed supported GET value is available. "
-                        "Run the Scanner on a URL containing this parameter first."
-                    )
-                target_url = target_record.base_url
-                self._scan_target = ScannerTarget.from_url(target_url)
+                if method == "GET":
+                    for url in observations:
+                        observed_parts = urlsplit(url)
+                        if urlunsplit((observed_parts.scheme, observed_parts.netloc, observed_parts.path, "", "")) != endpoint_identity:
+                            continue
+                        try:
+                            pairs = parse_qsl(observed_parts.query, keep_blank_values=True, max_num_fields=256)
+                        except ValueError:
+                            continue
+                        value = next((value for name, value in pairs if name == parameter), None)
+                        if value is not None and value.isascii() and 0 < len(value) <= 128 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value):
+                            observed_url = url
+                            break
+                    if observed_url is None:
+                        raise ValueError(
+                            "No previously observed supported GET value is available for this parameter. "
+                            "Run the Scanner on a URL containing it first."
+                        )
+                else:
+                    # POST assessment re-fetches the authorized page and rebuilds
+                    # the form using safe synthetic values and ephemeral CSRF defaults.
+                    # It never reuses or persists the original submitted field values.
+                    observed_url = next((
+                        url for url in observations
+                        if urlsplit(url).path == parts.path
+                    ), endpoint_identity)
+                self._scan_target = target
                 self._scan_target_id = target_id
                 self._scan_project_id = target_record.project_id
                 self._scan_authorization_id = authorization.id
@@ -1016,18 +1139,22 @@ class MainWindow(QMainWindow):
         except (ValueError, ScopeViolation) as exc:
             QMessageBox.warning(self, "SQL Injection assessment unavailable", str(exc))
             return
+        prompt = (
+            f"Run the bounded {method} SQL injection assessment for parameter '{parameter}'? "
+            + ("The worker will re-fetch the form, use synthetic values, preserve only safe ephemeral form defaults, "
+               "and omit challenge/answer controls." if method == "POST"
+               else "This sends one baseline GET and the bounded GET verification probes.")
+            + " Only the selected in-scope endpoint is assessed."
+        )
         answer = QMessageBox.question(
-            self,
-            "Start SQL Injection assessment?",
-            f"Run the bounded GET boolean assessment for parameter '{parameter}'? "
-            "This sends one baseline GET plus four boolean test requests. "
-            "Only the selected in-scope endpoint is assessed.",
+            self, "Start SQL Injection assessment?", prompt,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             self._scan_target = None
             self._scan_target_id = self._scan_project_id = self._scan_authorization_id = None
+            self._sqli_assessment_parameter = None
             return
 
         from swarm.gui.scanner_worker import sqli_assessment_process_entry
@@ -1044,6 +1171,7 @@ class MainWindow(QMainWindow):
                 credential_receiver,
                 observed_url,
                 parameter,
+                method,
             ),
             name="swarm-sqli-assessment",
             daemon=True,
@@ -1051,8 +1179,9 @@ class MainWindow(QMainWindow):
         self.sqli_activity.clear()
         self._scan_activity_rows.clear()
         self.sqli_result.setText(
-            f"Assessing GET parameter '{parameter}' at {endpoint}. "
-            "Maximum: four boolean probes plus baseline."
+            f"Assessing {method} parameter '{parameter}' at {endpoint}. "
+            + ("The POST form will be fetched again; only the selected field is fuzzed with synthetic values."
+               if method == "POST" else "Maximum: bounded GET verification probes.")
         )
         self.sqli_activity.addItem("Starting isolated SQLi assessment worker...")
         self.sqli_assess_button.setText("CANCEL ASSESSMENT")

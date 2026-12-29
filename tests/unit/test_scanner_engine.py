@@ -126,21 +126,24 @@ def test_boolean_response_normalization_ignores_rotating_hidden_tokens():
     false_echo = _response("http://127.0.0.1/lookup", b"<p>swarmprobe+OR+1%3D2</p>")
     assert _normalized_response_digest(true_echo, ("swarmprobe OR 1=1",)) == _normalized_response_digest(false_echo, ("swarmprobe OR 1=2",))
 
-def test_scanner_deduplicates_security_header_findings_by_origin(monkeypatch):
+def test_scanner_deduplicates_security_header_findings_within_authorized_path(monkeypatch):
     from swarm.engines.scanner import engine
 
     def fake_fetch(target, url, settings, cookie_header=""):
-        if url == "http://127.0.0.1/":
-            body = b'<a href="/one">one</a><a href="/two">two</a>'
+        if url == "http://127.0.0.1/mutillidae":
+            body = b'<a href="/mutillidae/one">one</a><a href="/mutillidae/two">two</a>'
         else:
             body = b"<html>page</html>"
         return _response(url, body)
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    result = run_website_scan(Settings(), ScannerTarget.from_url("http://127.0.0.1/"), max_pages=5)
+    target = ScannerTarget.from_url("http://127.0.0.1/mutillidae/")
+    result = run_website_scan(Settings(), target, max_pages=5)
     header_findings = [item for item in result.findings if item.vulnerability_type == "security_misconfiguration"]
     assert len(header_findings) == 4
-    assert {item.endpoint for item in header_findings} == {"http://127.0.0.1/"}
+    assert {item.endpoint for item in header_findings} == {"http://127.0.0.1/mutillidae"}
+
+
 
 def test_scanner_rejects_page_limit_above_hard_cap():
     import pytest

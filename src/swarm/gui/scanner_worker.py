@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 from threading import Thread
+from urllib.parse import urlsplit
 import json
 import re
 
@@ -347,12 +348,54 @@ def scanner_process_entry(
 
 
 
+def _safe_post_form_context(parameters, selected_parameter: str):
+    """Build a synthetic POST body from a freshly parsed form, never user values."""
+    from urllib.parse import urlsplit
+
+    pairs: list[tuple[str, str]] = []
+    selected_type = ""
+    for item in parameters:
+        name = item.name
+        input_type = item.input_type.lower()
+        lowered = name.lower()
+        if (not name or len(name) > 128 or item.location != "body"
+                or any(ord(char) < 0x20 or ord(char) == 0x7f for char in name)
+                or lowered == "answer" or "challenge" in lowered or input_type == "file"):
+            continue
+        if re.search(r"(?i)(pass(?:word)?|token|secret|session|auth|csrf|key|cookie|credential|email)", name):
+            if input_type == "hidden" and re.search(r"(?i)(csrf|_token$)", name):
+                pairs.append((name, item.default_value))
+            elif input_type == "password":
+                pairs.append((name, ""))
+            elif input_type == "email":
+                pairs.append((name, "swarm@example.invalid"))
+            continue
+        if input_type in {"radio", "checkbox"} and not item.selected:
+            continue
+        if input_type in {"hidden", "select", "submit", "radio", "checkbox"}:
+            value = item.default_value or ("submit" if input_type == "submit" else "")
+            pairs.append((name, value))
+        elif input_type in {"text", "search", "number", "textarea"}:
+            pairs.append((name, ""))
+            if name == selected_parameter:
+                selected_type = input_type
+    if not selected_type:
+        return (), ""
+    original = "1" if selected_type == "number" or selected_parameter.lower() == "id" or selected_parameter.lower().endswith("_id") else "swarmprobe"
+    selected = False
+    for index, (name, _value) in enumerate(pairs):
+        if name == selected_parameter and not selected:
+            pairs[index] = (name, original)
+            selected = True
+    return (tuple(pairs), original) if selected else ((), "")
+
+
 def sqli_assessment_process_entry(
     event_queue: Any, settings_data: dict[str, Any], target_url: str,
     max_pages: int = 1, credential_receiver: Any = None,
-    start_url: str | None = None, parameter: str = "",
+    start_url: str | None = None, parameter: str = "", method: str = "GET",
 ) -> None:
-    """Run the independent SQLi engine against one discovered GET parameter."""
+    """Run the independent SQLi engine against one observed GET or POST input."""
     cookie_header = ""
     try:
         if credential_receiver is not None:
@@ -360,12 +403,14 @@ def sqli_assessment_process_entry(
                 cookie_header = credential_receiver.recv()
             finally:
                 credential_receiver.close()
-        if not start_url or not parameter:
-            raise ValueError("Missing selected SQLi endpoint or parameter.")
+        method = method.upper() if isinstance(method, str) else ""
+        if not start_url or not parameter or method not in {"GET", "POST"}:
+            raise ValueError("Missing or unsupported selected SQLi request context.")
         settings = Settings(**settings_data)
         target = ScannerTarget.from_url(target_url)
-        from swarm.engines.scanner.engine import fetch_scanner_observation
-        from swarm.engines.sql.engine import assess_get_parameter
+        from swarm.engines.scanner.engine import (
+            _active_post_findings, fetch_scanner_observation,
+        )
         from swarm.engines.sql.signals import analyze_sql_error_signals
         from swarm.engines.sql.dbms import fingerprint_from_signals
 
@@ -375,41 +420,67 @@ def sqli_assessment_process_entry(
         )
         event_queue.put({"type": "sqli_dbms", "name": fingerprint.display_name,
                          "confidence": fingerprint.confidence})
-        def request(url: str):
-            return fetch_scanner_observation(target, url, settings, cookie_header)
-        def report(technique: str, payload: str, repetition: int, status: int):
+
+        def report(probe_method: str, name: str, payload: str, condition: str,
+                   repetition: int, status: int) -> None:
+            technique = "error" if condition.startswith("error_") else "boolean"
             event_queue.put({"type": "sqli_probe", "technique": technique,
                              "repetition": repetition, "status": status})
-        result = assess_get_parameter(start_url, parameter, baseline, request,
-                                      dbms=fingerprint.key, payload_callback=report)
-        event_queue.put({"type": "sqli_dbms", "name": result.fingerprint if result.fingerprint != "Not identified" else fingerprint.display_name,
-                         "confidence": result.fingerprint_confidence if result.fingerprint_confidence != "unknown" else fingerprint.confidence})
-        detection_by_technique = {
-            "boolean": ("active_boolean_differential",),
-            "error": ("active_error_signal",),
-            "time": ("active_time_delay",),
-            "union": ("active_union_marker",),
-            "enumeration": ("dbms_version_metadata", "dbms_database_metadata"),
-        }
-        for item in result.payload_events:
-            detections = detection_by_technique[item["technique"]]
-            if any(any(detection in finding.evidence_json for detection in detections) for finding in result.findings):
-                event_queue.put({"type": "sqli_payload_evidence", "method": "GET",
-                    "parameter": parameter, "payload": item["payload"],
-                    "condition": item["technique"], "repetition": item["repetition"],
-                    "status": item["status"]})
+
+        if method == "GET":
+            from swarm.engines.sql.engine import assess_get_parameter
+
+            def request(url: str):
+                return fetch_scanner_observation(target, url, settings, cookie_header)
+
+            result = assess_get_parameter(
+                start_url, parameter, baseline, request,
+                dbms=fingerprint.key, payload_callback=lambda technique, payload, repetition, status:
+                    event_queue.put({"type": "sqli_probe", "technique": technique,
+                                     "repetition": repetition, "status": status}),
+            )
+            findings = result.findings
+            result_fingerprint = result.fingerprint
+            result_confidence = result.fingerprint_confidence
+        else:
+            from swarm.engines.discovery import parse_html_document
+            page = baseline.body.decode("utf-8", errors="replace")
+            discovery = parse_html_document(page, start_url)
+            start_path = urlsplit(start_url).path
+            matching_form = next((
+                form for form in discovery.forms
+                if form.method == "POST"
+                and urlsplit(form.url).path == start_path
+                and any(item.name == parameter for item in form.parameters)
+            ), None)
+            if matching_form is None:
+                raise ValueError("The authorized page no longer exposes the selected POST form field.")
+            form_pairs, original = _safe_post_form_context(matching_form.parameters, parameter)
+            if not form_pairs or not original:
+                raise ValueError("The selected POST field has no supported safe synthetic form context.")
+            findings = _active_post_findings(
+                target, matching_form.url, parameter, form_pairs, original,
+                settings, cookie_header, payload_callback=report,
+            )
+            result_fingerprint = fingerprint.display_name
+            result_confidence = fingerprint.confidence
+
+        event_queue.put({"type": "sqli_dbms",
+                         "name": result_fingerprint if result_fingerprint != "Not identified" else fingerprint.display_name,
+                         "confidence": result_confidence if result_confidence != "unknown" else fingerprint.confidence})
         event_queue.put({
             "type": "completed", "target_url": target.target_url, "skipped_out_of_scope": 0,
             "observations": [{"url": baseline.url, "status_code": baseline.status_code,
                 "duration_ms": baseline.duration_ms, "response_bytes": baseline.response_bytes,
                 "body_sha256": baseline.body_sha256}],
             "get_parameters": [], "post_parameters": [],
-            "findings": [{"vulnerability_type": f.vulnerability_type, "title": f.title,
-                "severity": f.severity, "confidence": f.confidence, "endpoint": f.endpoint,
-                "parameter": f.parameter, "summary": f.summary, "evidence_json": f.evidence_json}
-                for f in result.findings],
+            "findings": [{"vulnerability_type": item.vulnerability_type, "title": item.title,
+                "severity": item.severity, "confidence": item.confidence, "endpoint": item.endpoint,
+                "parameter": item.parameter, "summary": item.summary, "evidence_json": item.evidence_json}
+                for item in findings],
         })
     except Exception as exc:
-        event_queue.put({"type": "error", "error_type": type(exc).__name__})
+        event_queue.put({"type": "error", "error_type": type(exc).__name__,
+                         "reason": str(exc)[:240] if isinstance(exc, ValueError) else ""})
     finally:
         cookie_header = ""

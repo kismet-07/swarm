@@ -721,7 +721,10 @@ def run_website_scan(
             if header == "strict-transport-security" and target.scheme != "https":
                 continue
             if header not in response_headers:
-                origin = f"{target.scheme}://{urlsplit(url).netloc}/"
+                # Findings must remain inside the operator-authorized path prefix.
+                # The missing header is origin-wide, but its stored representative
+                # endpoint must not escape a target such as /mutillidae/.
+                origin = target.target_url
                 findings[(origin, header)] = ScannerFinding(
                     vulnerability_type="security_misconfiguration",
                     title=title,

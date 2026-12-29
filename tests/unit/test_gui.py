@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from swarm.config import Settings
-from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow
+from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow, _safe_preview_html
 from swarm.gui.finding_evidence import FindingEvidenceDialog
 from swarm.storage.database import Database
 from swarm.security.scanner_scope import ScannerTarget
@@ -933,13 +933,96 @@ def test_active_boolean_sql_evidence_rejects_nonrepeatable_worker_payload(window
 
 
 
-def test_sqli_response_preview_has_separate_headers_and_body_tabs(window):
-    assert window.sqli_response_tabs.count() == 2
-    assert window.sqli_response_tabs.tabText(0) == "Headers"
-    assert window.sqli_response_tabs.tabText(1) == "Body"
+def test_sqli_response_preview_has_headers_body_and_visual_preview_tabs(window):
+    assert window.sqli_response_tabs.count() == 3
+    assert [window.sqli_response_tabs.tabText(i) for i in range(3)] == ["Headers", "Body", "Preview"]
     assert window.sqli_response_headers.isReadOnly()
     assert window.sqli_response_body.isReadOnly()
+    assert window.sqli_response_preview.isReadOnly()
 
+
+def test_safe_html_preview_removes_active_content_and_remote_resources():
+    rendered = _safe_preview_html(
+        '<h1>Mutillidae</h1><script>alert(1)</script>'
+        '<img src="https://attacker.invalid/pixel" onerror="alert(2)" alt="logo">'
+        '<form action="https://attacker.invalid"><input value="secret"></form>'
+        '<p style="background:url(https://attacker.invalid/x)">Welcome</p>',
+        "text/html",
+    )
+    assert "Mutillidae" in rendered and "Welcome" in rendered
+    assert "alert(" not in rendered
+    assert "attacker.invalid" not in rendered
+    assert "secret" not in rendered
+    assert "onerror" not in rendered
+
+
+def test_findings_sidebar_navigation_works_from_sqli_page(window):
+    window._select_vulnerability_tool("SQLi")
+    assert window.pages.currentIndex() == 2
+    window._navigation_item_clicked(window.navigation.item(1))
+    assert window.pages.currentIndex() == 1
+    assert window.page_title.text() == "Findings"
+
+
+def test_persisted_post_sqli_finding_preserves_method_in_workbench(window):
+    finding_id = _insert_finding(window)
+    with window.database.sessions.begin() as session:
+        record = session.get(SecurityFinding, finding_id)
+        record.evidence_json = json.dumps({"method": "POST", "detection": "active_error_signal"})
+    window._refresh_findings()
+    context = window._selected_finding_context(0)
+    assert context is not None
+    assert context["method"] == "POST"
+    window._load_sqli_request(context)
+    assert window.sqli_method.currentText() == "POST"
+    assert "?" not in window.sqli_url.text()
+
+
+
+def test_path_scoped_scan_result_persists_origin_header_findings(window):
+    with window.database.sessions.begin() as session:
+        project = Project(name="Path scope result test")
+        session.add(project)
+        session.flush()
+        target_record = Target(project_id=project.id, base_url="http://127.0.0.1/mutillidae/")
+        session.add(target_record)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target_record.id,
+            authorization_note="Authorized local Mutillidae test",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        target_id = target_record.id
+        authorization_id = authorization.id
+
+    target = ScannerTarget.from_url("http://127.0.0.1/mutillidae/")
+    window._scan_target = target
+    window._scan_target_id = target_id
+    window._scan_project_id = None
+    window._scan_authorization_id = authorization_id
+    window._persist_scanner_result({
+        "target_url": target.target_url,
+        "observations": [{
+            "url": "http://127.0.0.1/mutillidae/index.php",
+            "status_code": 200, "duration_ms": 10, "response_bytes": 20,
+            "body_sha256": "a" * 64,
+        }],
+        "get_parameters": [], "post_parameters": [],
+        "findings": [{
+            "vulnerability_type": "security_misconfiguration",
+            "title": "Missing Content-Security-Policy header",
+            "severity": "medium", "confidence": 95,
+            "endpoint": target.target_url, "parameter": "",
+            "summary": "The authorized application origin did not include the header.",
+            "evidence_json": "{}",
+        }],
+        "skipped_out_of_scope": 0,
+    })
+    with window.database.sessions() as session:
+        finding = session.query(SecurityFinding).one()
+        assert finding.endpoint == target.target_url
 
 def test_worker_two_candidate_is_persisted_before_scan_completion(window):
     with window.database.sessions.begin() as session:

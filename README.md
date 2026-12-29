@@ -175,9 +175,9 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 | Canonical endpoint inventory | [x] Implemented | Candidate metadata only; no authorization is implied |
 | Same-origin website crawler | [x] Implemented | Bounded GET crawling; scope/DNS/TLS safeguards |
 | HTTP security-header checks | [x] Implemented | Narrow active check set |
-| Dedicated SQLi Workbench | [x] Implemented | Resizable side-by-side Response Preview and SQLi Assessment panes; selected GET query parameter assessment |
+| Dedicated SQLi Workbench | [x] Implemented | Resizable side-by-side Response and SQLi Assessment panes; Headers, Body, and sanitized visual Preview tabs; GET and POST form assessment handoff |
 | SQLi technique coverage | [~] Partially implemented | Boolean, error, time, UNION, fingerprinting, limited metadata, initial DBMS-specific predicate variants |
-| General-scan POST form injection | [~] Partially implemented | Bounded read-oriented search/lookup forms only; Workbench remains GET-only |
+| General-scan and Workbench POST form injection | [~] Partially implemented | Bounded read-oriented search/lookup forms only; Workbench re-fetches forms and uses synthetic values plus ephemeral safe CSRF defaults |
 | JSON/header/cookie injection locations | [ ] Not implemented | Cookie may be used as session context, not an injection point |
 | Stacked, out-of-band, second-order SQLi | [ ] Not implemented | Roadmap |
 | Schema/table/column enumeration | [ ] Not implemented | Current metadata checks do not enumerate schema objects |
@@ -315,6 +315,14 @@ The checklist below is the implementation plan. Items remain unchecked until cod
 - [ ] Verify cancellation, request-budget exhaustion, timeouts, and worker failure behavior in the GUI.
 - [ ] Record a tagged baseline release after user acceptance.
 
+### Scanner result and SQLi handoff hardening
+
+- [x] Keep origin-wide security-header findings represented by an endpoint inside the authorized path prefix (for example, `/mutillidae/`), so result validation cannot reject an otherwise successful scan for an out-of-prefix root URL.
+- [x] Preserve the HTTP method from SQLi finding evidence when opening the workbench; POST findings no longer get misclassified as GET.
+- [x] POST SQLi assessment re-fetches the authorized form page, reconstructs only safe synthetic form fields, retains ephemeral CSRF defaults, and omits challenge/answer controls.
+- [x] Sidebar navigation explicitly handles item clicks while a vulnerability workbench is active.
+- [x] Response tabs include a passive visual Preview. Scripts, forms/controls, embedded content, remote links, and remote assets are not executed or loaded.
+
 ### Milestone B — Request Editor and multi-step session workflow
 
 This is the foundation for POST/JSON/header/cookie testing and second-order SQLi.
@@ -322,7 +330,7 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 - [x] Request Editor controls are integrated into the SQLi Workbench and load selected finding context.
 - [x] Editable method, URL, headers, and body fields.
 - [x] Manual send/replay in a background Qt thread; no GUI-thread network I/O.
-- [x] Response status, bounded headers, and bounded text body preview.
+- [x] Response status, bounded headers, bounded text body, and sanitized visual HTML preview.
 - [x] In-memory recent request history (metadata only; no body/cookie persistence).
 - [x] Session-cookie context is handed to the request thread and cleared from the GUI after handoff.
 - [~] Manual replay currently supports GET, POST, HEAD, and OPTIONS; GET/HEAD bodies are rejected.
