@@ -1023,6 +1023,34 @@ class MainWindow(QMainWindow):
                 if key not in seen_get_parameters:
                     seen_get_parameters.add(key)
                     checked_get_parameters.append((endpoint, parameter, source))
+            post_parameters = payload.get("post_parameters", [])
+            if not isinstance(post_parameters, list) or len(post_parameters) > 10000:
+                raise ValueError("Invalid POST parameter inventory.")
+            checked_post_parameters = []
+            seen_post_parameters = set()
+            for candidate in post_parameters:
+                if not isinstance(candidate, dict):
+                    raise ValueError("Invalid POST parameter candidate.")
+                endpoint = candidate.get("endpoint")
+                parameter = candidate.get("parameter")
+                source = candidate.get("source")
+                location = candidate.get("location")
+                input_type = candidate.get("input_type", "field")
+                self._validate_scanner_url(target, endpoint)
+                if (
+                    urlsplit(endpoint).query
+                    or not isinstance(parameter, str) or not parameter
+                    or len(parameter) > 256
+                    or any(ord(c) < 0x20 or ord(c) == 0x7f for c in parameter)
+                    or source != "form" or location != "body"
+                    or not isinstance(input_type, str) or len(input_type) > 32
+                    or any(ord(c) < 0x20 or ord(c) == 0x7f for c in input_type)
+                ):
+                    raise ValueError("Invalid or unredacted POST parameter candidate.")
+                key = (endpoint, parameter)
+                if key not in seen_post_parameters:
+                    seen_post_parameters.add(key)
+                    checked_post_parameters.append((endpoint, parameter, input_type))
             if not isinstance(observations, list) or len(observations) > 250:
                 raise ValueError("Invalid observation count.")
             if not isinstance(findings, list) or len(findings) > 1500:
@@ -1186,6 +1214,58 @@ class MainWindow(QMainWindow):
                         ))
                         source_keys_by_endpoint[endpoint_id].add(normalized_source)
 
+                for endpoint_url, parameter_name, input_type in checked_post_parameters:
+                    endpoint_record = session.scalar(
+                        select(DiscoveredEndpoint).where(
+                            DiscoveredEndpoint.target_id == self._scan_target_id,
+                            DiscoveredEndpoint.method == "POST",
+                            DiscoveredEndpoint.url_kind == "absolute",
+                            DiscoveredEndpoint.identity_url == endpoint_url,
+                        )
+                    )
+                    if endpoint_record is None:
+                        endpoint_record = DiscoveredEndpoint(
+                            target_id=self._scan_target_id,
+                            method="POST",
+                            url=endpoint_url,
+                            url_kind="absolute",
+                            identity_url=endpoint_url,
+                        )
+                        session.add(endpoint_record)
+                        session.flush()
+
+                    endpoint_id = endpoint_record.id
+                    if endpoint_id not in parameter_keys_by_endpoint:
+                        parameter_keys_by_endpoint[endpoint_id] = set(
+                            session.execute(
+                                select(DiscoveredParameter.location, DiscoveredParameter.name)
+                                .where(DiscoveredParameter.endpoint_id == endpoint_id)
+                            ).all()
+                        )
+                    parameter_key = ("body", parameter_name)
+                    if parameter_key not in parameter_keys_by_endpoint[endpoint_id]:
+                        session.add(DiscoveredParameter(
+                            endpoint_id=endpoint_id,
+                            location="body",
+                            name=parameter_name,
+                            input_type=input_type,
+                        ))
+                        parameter_keys_by_endpoint[endpoint_id].add(parameter_key)
+
+                    if endpoint_id not in source_keys_by_endpoint:
+                        source_keys_by_endpoint[endpoint_id] = set(
+                            session.scalars(
+                                select(DiscoveryEndpointSource.source)
+                                .where(DiscoveryEndpointSource.endpoint_id == endpoint_id)
+                            ).all()
+                        )
+                    if "form" not in source_keys_by_endpoint[endpoint_id]:
+                        session.add(DiscoveryEndpointSource(
+                            endpoint_id=endpoint_id,
+                            source="form",
+                        ))
+                        source_keys_by_endpoint[endpoint_id].add("form")
+
             page_count, finding_count = len(checked_observations), len(checked_findings)
             self.scan_status.setText(
                 f"Parameter inventory captured: {len(checked_get_parameters)} GET and "
@@ -1207,8 +1287,9 @@ class MainWindow(QMainWindow):
             self.scan_progress.setValue(100)
             self.scan_progress.setFormat("Scan complete")
             self.scan_status.setText(
-                f"Scan complete. {page_count} pages checked, {finding_count} findings recorded, "
-                f"{skipped} out-of-scope links skipped."
+                f"Scan complete. {page_count} pages checked, {finding_count} findings recorded; "
+                f"{len(checked_get_parameters)} GET and {len(checked_post_parameters)} POST parameters "
+                f"discovered; {skipped} out-of-scope links skipped."
             )
             self._refresh_findings()
             self._refresh_dashboard()
