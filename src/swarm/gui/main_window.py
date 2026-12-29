@@ -1444,7 +1444,7 @@ class MainWindow(QMainWindow):
                         status = "awaiting_verification"
                     elif evidence.get("detection") == "active_error_signal":
                         signals = evidence.get("dbms_signals")
-                        valid_vendors = {"mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2"}
+                        valid_vendors = {"mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2", "firebird", "sap_maxdb", "sybase_ase", "microsoft_access", "hsqldb", "h2", "apache_derby", "informix", "monetdb", "vertica", "cockroachdb", "tidb", "presto", "trino", "clickhouse", "redshift", "snowflake", "sap_hana", "cubrid", "altibase", "mimer", "crate", "interbase", "frontbase", "ingres", "teradata", "exasol"}
                         if (
                             evidence.get("technique") != "repeatable_quote_error_probe"
                             or evidence.get("repeatable") is not True
