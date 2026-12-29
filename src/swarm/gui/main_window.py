@@ -37,6 +37,7 @@ from swarm import __version__
 from swarm.config import Settings
 from swarm.security.scope import ScopeViolation
 from swarm.security.scanner_scope import ScannerTarget
+from swarm.engines.scanner.engine import validate_cookie_header
 from swarm.storage.database import Database
 from swarm.storage.models import Base, AuthorizationGrant, HttpObservation, Project, SecurityFinding, Target
 
@@ -268,6 +269,27 @@ class MainWindow(QMainWindow):
         self.start_button.clicked.connect(self._handle_scan_button)
         target_row.addWidget(self.start_button)
         form.addRow("Authorized Target", target_row)
+
+        self.cookie_input = QLineEdit()
+        self.cookie_input.setObjectName("cookieInput")
+        self.cookie_input.setPlaceholderText("Optional: sessionid=...; other_cookie=...")
+        self.cookie_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.cookie_visibility_button = QPushButton("Show")
+        self.cookie_visibility_button.setCheckable(True)
+        self.cookie_visibility_button.toggled.connect(self._toggle_cookie_visibility)
+        cookie_row = QHBoxLayout()
+        cookie_row.setContentsMargins(0, 0, 0, 0)
+        cookie_row.addWidget(self.cookie_input, 1)
+        cookie_row.addWidget(self.cookie_visibility_button)
+        form.addRow("Session Cookie (optional)", cookie_row)
+        cookie_note = QLabel(
+            "Used only for this scan. The cookie is sent to the exact authorized origin, "
+            "passed to the worker through a one-shot local pipe, and not saved."
+        )
+        cookie_note.setWordWrap(True)
+        cookie_note.setObjectName("muted")
+        form.addRow("", cookie_note)
+
         self.sqli_lab_button = QPushButton("SQL INJECTION LAB (LOCAL DVWA)")
         self.sqli_lab_button.clicked.connect(self._open_sqli_lab)
         form.addRow("Specialized engine", self.sqli_lab_button)
@@ -383,6 +405,12 @@ class MainWindow(QMainWindow):
             QProgressBar::chunk { background: #2879b8; border-radius: 4px; }
             """
         )
+
+    def _toggle_cookie_visibility(self, visible: bool) -> None:
+        self.cookie_input.setEchoMode(
+            QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+        )
+        self.cookie_visibility_button.setText("Hide" if visible else "Show")
 
     def _change_page(self, index: int) -> None:
         if 0 <= index < self.pages.count():
@@ -697,8 +725,9 @@ class MainWindow(QMainWindow):
             return
         try:
             target = ScannerTarget.from_url(self.target_input.text().strip())
+            cookie_header = validate_cookie_header(self.cookie_input.text().strip())
         except (ScopeViolation, ValueError) as exc:
-            QMessageBox.warning(self, "Invalid target", str(exc))
+            QMessageBox.warning(self, "Invalid target or session cookie", str(exc))
             return
 
         # The Authorized Target field plus explicit start action is the user's
@@ -728,9 +757,16 @@ class MainWindow(QMainWindow):
         from swarm.gui.scanner_worker import scanner_process_entry
         context = multiprocessing.get_context("spawn")
         self._scan_queue = context.Queue(maxsize=64)
+        credential_receiver, credential_sender = context.Pipe(duplex=False)
         self._scan_process = context.Process(
             target=scanner_process_entry,
-            args=(self._scan_queue, self.settings.model_dump(mode="python"), target.target_url, 25),
+            args=(
+                self._scan_queue,
+                self.settings.model_dump(mode="python"),
+                target.target_url,
+                25,
+                credential_receiver,
+            ),
             name="swarm-website-scanner",
             daemon=True,
         )
@@ -746,7 +782,16 @@ class MainWindow(QMainWindow):
         self.scan_status.setText("Starting isolated scanner worker...")
         try:
             self._scan_process.start()
+            credential_receiver.close()
+            credential_sender.send(cookie_header)
+            credential_sender.close()
+            self.cookie_input.clear()
         except Exception as exc:
+            try:
+                credential_receiver.close()
+                credential_sender.close()
+            except Exception:
+                pass
             self._finish_scan_error(type(exc).__name__)
             return
         self._scan_timer.start()
