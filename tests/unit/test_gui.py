@@ -83,7 +83,7 @@ def test_main_window_has_scanner_and_findings_pages(window):
 
 def test_top_vulnerability_navigation_contains_oswa_modules(window):
     expected = {
-        "SQLi", "XSS", "CSRF", "CORS", "Directory Traversal",
+        "SQLi", "Database Enumeration", "XSS", "CSRF", "CORS", "Directory Traversal",
         "XXE", "SSTI", "Command Injection", "SSRF", "IDOR",
     }
     assert expected.issubset(set(window.tool_buttons))

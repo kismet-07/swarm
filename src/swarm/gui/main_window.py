@@ -89,7 +89,7 @@ class AssessmentWorkspaceDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    """Dashboard, general Scanner entry point, and centralized findings manager."""
+    """Scanner, vulnerability workspaces, and centralized findings manager."""
 
     def __init__(
         self,
@@ -169,7 +169,7 @@ class MainWindow(QMainWindow):
         self.tool_navigation = QHBoxLayout()
         self.tool_navigation.setSpacing(5)
         self.tool_buttons = {}
-        for tool_name in ("SQLi", "XSS", "CSRF", "CORS", "Directory Traversal", "XXE", "SSTI", "Command Injection", "SSRF", "IDOR"):
+        for tool_name in ("SQLi", "Database Enumeration", "XSS", "CSRF", "CORS", "Directory Traversal", "XXE", "SSTI", "Command Injection", "SSRF", "IDOR"):
             button = QPushButton(tool_name)
             button.setObjectName("toolTab")
             button.setCheckable(True)
