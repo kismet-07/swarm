@@ -811,3 +811,8 @@ def run_website_scan(
         get_parameters=tuple(get_parameter_inventory.values()),
         post_parameters=tuple(post_parameter_inventory.values()),
     )
+
+
+def fetch_scanner_observation(target: ScannerTarget, url: str, settings: Settings, cookie_header: str = "") -> ScannerObservation:
+    """Public scoped transport entry point for specialized assessment engines."""
+    return _fetch(target, url, settings, cookie_header)

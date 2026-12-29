@@ -135,16 +135,13 @@ def scanner_process_entry(
         cookie_header = ""
 
 
+
 def sqli_assessment_process_entry(
-    event_queue: Any,
-    settings_data: dict[str, Any],
-    target_url: str,
-    max_pages: int = 1,
-    credential_receiver: Any = None,
-    start_url: str | None = None,
-    parameter: str = "",
+    event_queue: Any, settings_data: dict[str, Any], target_url: str,
+    max_pages: int = 1, credential_receiver: Any = None,
+    start_url: str | None = None, parameter: str = "",
 ) -> None:
-    """Assess one observed GET parameter without invoking the site crawler."""
+    """Run the independent SQLi engine against one discovered GET parameter."""
     cookie_header = ""
     try:
         if credential_receiver is not None:
@@ -156,87 +153,50 @@ def sqli_assessment_process_entry(
             raise ValueError("Missing selected SQLi endpoint or parameter.")
         settings = Settings(**settings_data)
         target = ScannerTarget.from_url(target_url)
-        from swarm.engines.scanner.engine import (
-            _active_get_boolean_finding,
-            _active_get_error_finding,
-            _fetch,
-        )
-
-        from swarm.engines.sql.dbms import fingerprint_from_signals, DBMS_PROFILES
+        from swarm.engines.scanner.engine import fetch_scanner_observation
+        from swarm.engines.sql.engine import assess_get_parameter
         from swarm.engines.sql.signals import analyze_sql_error_signals
-        used_payloads = []
+        from swarm.engines.sql.dbms import fingerprint_from_signals
 
-        def report_payload(method, name, payload, condition, repetition, status_code):
-            used_payloads.append({
-                "method": method, "parameter": name, "payload": payload,
-                "condition": condition, "repetition": repetition, "status": status_code,
-            })
-            event_queue.put({
-                "type": "sqli_probe",
-                "technique": "boolean" if condition in {"true", "false"} else "error",
-                "repetition": repetition, "status": status_code,
-            })
-
-        event_queue.put({"type": "request_started", "url": start_url[:2048]})
-        baseline = _fetch(target, start_url, settings, cookie_header)
-        event_queue.put({
-            "type": "progress", "done": 1, "maximum": 1,
-            "url": start_url[:2048], "status": baseline.status_code,
-        })
-        baseline_signals = analyze_sql_error_signals(baseline.body.decode("utf-8", errors="replace")).signals
-        fingerprint = fingerprint_from_signals(baseline_signals)
-        event_queue.put({"type": "sqli_dbms", "name": fingerprint.display_name, "confidence": fingerprint.confidence})
-        event_queue.put({"type": "sqli_stage", "message": "Running boolean-based compatibility checks"})
-        findings = []
-        boolean_finding = _active_get_boolean_finding(
-            target, start_url, parameter, baseline, settings,
-            cookie_header, payload_callback=report_payload,
+        baseline = fetch_scanner_observation(target, start_url, settings, cookie_header)
+        fingerprint = fingerprint_from_signals(
+            analyze_sql_error_signals(baseline.body.decode("utf-8", errors="replace")).signals
         )
-        if boolean_finding is not None:
-            findings.append(boolean_finding)
-        event_queue.put({"type": "sqli_stage", "message": "Checking database-specific error signatures"})
-        error_finding = _active_get_error_finding(
-            target, start_url, parameter, baseline, settings,
-            cookie_header, payload_callback=report_payload,
-        )
-        if error_finding is not None:
-            findings.append(error_finding)
-            try:
-                evidence = json.loads(error_finding.evidence_json)
-                vendors = {x.get("vendor") for x in evidence.get("dbms_signals", [])}
-                if len(vendors) == 1:
-                    profile = DBMS_PROFILES.get(next(iter(vendors)))
-                    if profile:
-                        event_queue.put({"type": "sqli_dbms", "name": profile.display_name, "confidence": "probable"})
-            except (TypeError, ValueError, KeyError):
-                pass
-        if boolean_finding is not None:
-            for item in used_payloads:
-                if item["condition"] in {"true", "false"}:
-                    event_queue.put({"type": "sqli_payload_evidence", **item})
+        event_queue.put({"type": "sqli_dbms", "name": fingerprint.display_name,
+                         "confidence": fingerprint.confidence})
+        def request(url: str):
+            return fetch_scanner_observation(target, url, settings, cookie_header)
+        def report(technique: str, payload: str, repetition: int, status: int):
+            event_queue.put({"type": "sqli_probe", "technique": technique,
+                             "repetition": repetition, "status": status})
+        result = assess_get_parameter(start_url, parameter, baseline, request,
+                                      dbms=fingerprint.key, payload_callback=report)
+        event_queue.put({"type": "sqli_dbms", "name": result.fingerprint if result.fingerprint != "Not identified" else fingerprint.display_name,
+                         "confidence": result.fingerprint_confidence if result.fingerprint_confidence != "unknown" else fingerprint.confidence})
+        detection_by_technique = {
+            "boolean": ("active_boolean_differential",),
+            "error": ("active_error_signal",),
+            "time": ("active_time_delay",),
+            "union": ("active_union_marker",),
+            "enumeration": ("dbms_version_metadata", "dbms_database_metadata"),
+        }
+        for item in result.payload_events:
+            detections = detection_by_technique[item["technique"]]
+            if any(any(detection in finding.evidence_json for detection in detections) for finding in result.findings):
+                event_queue.put({"type": "sqli_payload_evidence", "method": "GET",
+                    "parameter": parameter, "payload": item["payload"],
+                    "condition": item["technique"], "repetition": item["repetition"],
+                    "status": item["status"]})
         event_queue.put({
-            "type": "completed",
-            "target_url": target.target_url,
-            "skipped_out_of_scope": 0,
-            "observations": [{
-                "url": baseline.url,
-                "status_code": baseline.status_code,
-                "duration_ms": baseline.duration_ms,
-                "response_bytes": baseline.response_bytes,
-                "body_sha256": baseline.body_sha256,
-            }],
-            "get_parameters": [],
-            "post_parameters": [],
-            "findings": [{
-                "vulnerability_type": finding.vulnerability_type,
-                "title": finding.title,
-                "severity": finding.severity,
-                "confidence": finding.confidence,
-                "endpoint": finding.endpoint,
-                "parameter": finding.parameter,
-                "summary": finding.summary,
-                "evidence_json": finding.evidence_json,
-            } for finding in findings],
+            "type": "completed", "target_url": target.target_url, "skipped_out_of_scope": 0,
+            "observations": [{"url": baseline.url, "status_code": baseline.status_code,
+                "duration_ms": baseline.duration_ms, "response_bytes": baseline.response_bytes,
+                "body_sha256": baseline.body_sha256}],
+            "get_parameters": [], "post_parameters": [],
+            "findings": [{"vulnerability_type": f.vulnerability_type, "title": f.title,
+                "severity": f.severity, "confidence": f.confidence, "endpoint": f.endpoint,
+                "parameter": f.parameter, "summary": f.summary, "evidence_json": f.evidence_json}
+                for f in result.findings],
         })
     except Exception as exc:
         event_queue.put({"type": "error", "error_type": type(exc).__name__})

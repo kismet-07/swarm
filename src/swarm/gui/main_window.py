@@ -1186,15 +1186,15 @@ class MainWindow(QMainWindow):
                     self.sqli_activity.scrollToBottom()
             elif event.get("type") == "sqli_probe":
                 technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
-                if technique in {"boolean", "error"} and isinstance(repetition, int) and not isinstance(repetition, bool) and repetition in {1, 2} and isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
-                    self.sqli_activity.addItem(f"Testing {technique}-based technique [{repetition}/2] · HTTP {status}")
+                if technique in {"boolean", "error", "time", "union", "enumeration"} and isinstance(repetition, int) and not isinstance(repetition, bool) and repetition in {1, 2, 3, 4, 5} and isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
+                    self.sqli_activity.addItem(f"Testing {technique}-based technique [{repetition}] · HTTP {status}")
                     self.sqli_activity.scrollToBottom()
             elif event.get("type") == "sqli_payload_evidence":
                 method, parameter = event.get("method"), event.get("parameter")
                 payload, condition = event.get("payload"), event.get("condition")
-                if method == "GET" and isinstance(parameter, str) and 0 < len(parameter) <= 128 and isinstance(payload, str) and 0 < len(payload) <= 256 and condition in {"true", "false"}:
+                if method == "GET" and isinstance(parameter, str) and 0 < len(parameter) <= 128 and isinstance(payload, str) and 0 < len(payload) <= 256 and condition in {"true", "false", "boolean", "error", "time", "union", "enumeration"}:
                     activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
-                    activity.addItem(f"CONFIRMED PAYLOAD · GET {parameter}={payload!r} [{condition.upper()}]")
+                    activity.addItem(f"PAYLOAD EVIDENCE · GET {parameter}={payload!r} [{condition.upper()}]")
                     activity.scrollToBottom()
             elif event.get("type") == "sqli_payload":
                 method = event.get("method")
@@ -1467,10 +1467,10 @@ class MainWindow(QMainWindow):
                         technique = evidence.get("technique")
                         context = evidence.get("context")
                         valid_context = (
-                            (technique == "numeric_boolean_pair" and context in (None, "numeric"))
+                            (technique == "numeric_boolean_pair" and context == "numeric")
                             or (
-                                technique == "single_quoted_string_boolean_pair"
-                                and context == "single_quoted_string"
+                                technique in {"single_quoted_string_boolean_pair", "double_quoted_string_boolean_pair", "unquoted_token_boolean_pair", "other_boolean_pair"}
+                                and context in {"single_quoted_string", "double_quoted_string", "unquoted_token", "other"}
                             )
                         )
                         values_not_stored = (
@@ -1507,6 +1507,46 @@ class MainWindow(QMainWindow):
                             or evidence["false_normalized_sha256"][0] == evidence["baseline_normalized_sha256"]
                         ):
                             raise ValueError("Invalid active SQL injection evidence.")
+                        status = "confirmed"
+                    elif evidence.get("detection") == "active_time_delay":
+                        vendor = evidence.get("dbms")
+                        controls, probes = evidence.get("baseline_durations_ms"), evidence.get("probe_durations_ms")
+                        if (vendor not in {"mysql", "postgresql", "microsoft_sql_server", "oracle"}
+                            or evidence.get("technique") != "time_based_blind"
+                            or evidence.get("repeatable") is not True
+                            or evidence.get("payload_values_stored") is not False
+                            or evidence.get("threshold_ms") != 1500
+                            or not isinstance(controls, list) or len(controls) != 2
+                            or not isinstance(probes, list) or len(probes) != 2
+                            or any(isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 120000 for x in controls + probes)
+                            or isinstance(evidence.get("delta_ms"), bool) or not isinstance(evidence.get("delta_ms"), int)
+                            or evidence["delta_ms"] < 1500):
+                            raise ValueError("Invalid time-based SQLi evidence.")
+                        status = "confirmed"
+                    elif evidence.get("detection") == "active_union_marker":
+                        if (evidence.get("technique") != "union_column_probe"
+                            or evidence.get("marker_reflected") is not True
+                            or evidence.get("payload_values_stored") is not False
+                            or isinstance(evidence.get("column_count"), bool)
+                            or not isinstance(evidence.get("column_count"), int)
+                            or not 1 <= evidence["column_count"] <= 5):
+                            raise ValueError("Invalid UNION SQLi evidence.")
+                        status = "confirmed"
+                    elif evidence.get("detection") == "dbms_version_metadata":
+                        if (evidence.get("technique") != "version_banner"
+                            or evidence.get("dbms") not in {"mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2"}
+                            or not isinstance(evidence.get("version_banner"), str)
+                            or not 1 <= len(evidence["version_banner"]) <= 160
+                            or evidence.get("payload_values_stored") is not False):
+                            raise ValueError("Invalid DBMS metadata evidence.")
+                        status = "confirmed"
+                    elif evidence.get("detection") == "dbms_database_metadata":
+                        if (evidence.get("technique") != "current_database"
+                            or evidence.get("dbms") not in {"mysql", "postgresql", "microsoft_sql_server", "oracle", "ibm_db2"}
+                            or not isinstance(evidence.get("database_name"), str)
+                            or not 1 <= len(evidence["database_name"]) <= 128
+                            or evidence.get("payload_values_stored") is not False):
+                            raise ValueError("Invalid current-database metadata evidence.")
                         status = "confirmed"
                     else:
                         raise ValueError("Unsupported SQL injection evidence type.")

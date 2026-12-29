@@ -13,12 +13,12 @@ class DbmsProfile:
     support_level: str
 
 _PROFILES = (
-    DbmsProfile("mysql", "MySQL / MariaDB", ("MySQL", "MariaDB", "Percona"), ("boolean", "error"), "active"),
-    DbmsProfile("postgresql", "PostgreSQL", ("PostgreSQL", "EnterpriseDB", "Greenplum"), ("boolean", "error"), "active"),
-    DbmsProfile("microsoft_sql_server", "Microsoft SQL Server", ("SQL Server", "Azure SQL"), ("boolean", "error"), "active"),
-    DbmsProfile("oracle", "Oracle Database", ("Oracle",), ("boolean", "error"), "active"),
-    DbmsProfile("sqlite", "SQLite", ("SQLite3",), ("boolean", "error"), "active"),
-    DbmsProfile("ibm_db2", "IBM Db2", ("DB2",), ("boolean", "error"), "active"),
+    DbmsProfile("mysql", "MySQL / MariaDB", ("MySQL", "MariaDB", "Percona"), ("boolean", "error", "time", "union", "enumeration"), "active"),
+    DbmsProfile("postgresql", "PostgreSQL", ("PostgreSQL", "EnterpriseDB", "Greenplum"), ("boolean", "error", "time", "union", "enumeration"), "active"),
+    DbmsProfile("microsoft_sql_server", "Microsoft SQL Server", ("SQL Server", "Azure SQL"), ("boolean", "error", "time", "union", "enumeration"), "active"),
+    DbmsProfile("oracle", "Oracle Database", ("Oracle",), ("boolean", "error", "time", "union", "enumeration"), "active"),
+    DbmsProfile("sqlite", "SQLite", ("SQLite3",), ("boolean", "error", "union", "enumeration"), "active"),
+    DbmsProfile("ibm_db2", "IBM Db2", ("DB2",), ("boolean", "error", "union", "enumeration"), "active"),
     DbmsProfile("firebird", "Firebird", (), (), "fingerprint_only"),
     DbmsProfile("sap_maxdb", "SAP MaxDB", (), (), "fingerprint_only"),
     DbmsProfile("sybase_ase", "SAP / Sybase ASE", (), (), "fingerprint_only"),

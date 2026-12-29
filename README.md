@@ -322,14 +322,24 @@ Use SWARM only against systems for which explicit authorization has been obtaine
 
 ## Native SQLi engine: current implementation
 
-SWARM's SQL injection assessment is an independently implemented, modular scanner feature. It uses public detection concepts (parameter context classification, boolean differential testing, repeatability checks, and sanitized evidence) without importing SQLmap source code or GPL payload definitions.
+The dedicated SQL Injection assessment worker now uses SWARM's independent SQLi engine and the shared scope-validated HTTP transport. It does not invoke the site crawler during a selected-parameter assessment.
 
-Current active coverage:
-- Numeric GET parameters: repeatable true/false boolean differential.
-- Simple single-quoted string GET parameters, including hyphenated identifiers: repeatable true/false boolean differential.
-- Exact payloads are emitted to Scan Activity with condition, repetition, and HTTP status.
-- Parameter values and raw payloads are not persisted in finding evidence.
-- Existing passive database-error recognition remains an unconfirmed triage signal.
-- Active tests are limited to observed GET query values and remain subject to exact target-scope validation.
+Implemented in this milestone:
+- Parameter-context classification for numeric, single-quoted, double-quoted, unquoted-token, and other printable GET values.
+- Boolean differential variants with DBMS comment syntax for MySQL, PostgreSQL, SQL Server, Oracle, SQLite, and Db2 where applicable.
+- DBMS-specific error recognition correlated against baseline responses; errors remain candidates unless independently confirmed.
+- Time-based blind probes for MySQL, PostgreSQL, SQL Server, and Oracle. Two control timings and two delay timings are compared; a 1.5-second minimum differential is required.
+- UNION column-count probing is bounded to five columns and uses a unique SWARM canary. It does not select application tables or records.
+- DBMS fingerprinting from recognized response signatures and metadata-only version-banner checks for supported DBMS profiles.
+- Technique progress and payload evidence are routed to the SQLi activity view. Raw payloads are not persisted in findings.
+- Findings evidence is validated by the GUI before persistence. Cookies and original parameter values are not included in evidence.
 
-Not yet implemented: DBMS fingerprinting, DBMS-specific error-based active verification, UNION-based tests, time-based tests, stacked-query assessment, inline-query assessment, POST body testing, and advanced response normalization. The current active request budget is 40 requests per scan and five eligible parameters.
+Important implementation limits:
+- Active assessment currently supports observed GET query parameters only. POST bodies, JSON bodies, headers, and cookies are inventoried or handled as session context, not injection locations.
+- Timing support depends on a DBMS-specific delay primitive and a recognized DBMS fingerprint. Unknown DBMS targets do not receive time-delay probes.
+- UNION testing confirms only when the unique canary is reflected; it does not enumerate tables, columns, users, or application records.
+- Version enumeration is limited to a version/banner expression for the six active DBMS profiles. Unsupported or fingerprint-only DBMS profiles are not advertised as having active technique support.
+- Stacked queries, out-of-band SQLi, second-order SQLi, and automated data extraction are not implemented.
+- The current dedicated assessment is bounded per selected parameter. General crawler-wide SQLi triage remains narrower than the dedicated SQLi assessment.
+
+Do not treat a planned feature as supported until implementation and tests verify it.
