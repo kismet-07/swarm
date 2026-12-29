@@ -22,8 +22,8 @@ SWARM runs its general scan in **two strictly sequential phases**. Worker 1 comp
                          │ Central Scan Scheduler  │
                          │ bounded queues, dedupe, │
                          │ limits, cancellation    │
-                         └──────┬───────────┬──────┘
-                                │           │
+                         └────────────┬─────────────┘
+                                      │
                  ┌──────────────────┐
                  │ Worker 1         │
                  │ Discovery/Crawler│

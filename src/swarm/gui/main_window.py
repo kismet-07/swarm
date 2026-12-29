@@ -1376,7 +1376,7 @@ class MainWindow(QMainWindow):
                     self.scan_activity.addItem(f"WORKER 2 · Completed checks for {parameter}")
             elif event.get("type") == "detection_skipped":
                 reason = event.get("reason")
-                if reason in {"unsupported_or_sensitive_input", "active_probe_budget_exhausted", "detection_queue_full"} and self.scan_activity.count() < 2000:
+                if reason in {"unsupported_or_sensitive_input", "active_probe_budget_exhausted", "detection_queue_full", "discovery_input_limit"} and self.scan_activity.count() < 2000:
                     self.scan_activity.addItem(f"WORKER 2 · Input skipped ({reason.replace('_', ' ')})")
             elif event.get("type") == "detection_failed":
                 error_type = event.get("error_type")

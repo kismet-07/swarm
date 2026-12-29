@@ -979,5 +979,9 @@ def test_worker_two_candidate_is_persisted_before_scan_completion(window):
     assert window._persist_live_detection_candidate(event)  # idempotent
     with window.database.sessions() as session:
         finding = session.query(SecurityFinding).one()
-        assert finding.status == "confirmed"
+        assert finding.status == "awaiting_verification"
         assert finding.parameter == "id"
+    assert window.findings_table.rowCount() == 1
+    assert window.findings_table.item(0, 0).text() == "HIGH"
+    assert window.findings_table.item(0, 5).text() == "Awaiting Verification"
+    assert window.findings_table.item(0, 0).background().color().name() == "#dc2626"
