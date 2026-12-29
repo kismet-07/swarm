@@ -145,3 +145,24 @@ def test_cooperative_deadline_marks_slow_handler_timed_out():
     assert scheduler.wait_for_idle(2)
     scheduler.shutdown()
     assert outcomes[0].state == TaskState.TIMED_OUT
+
+
+def test_graceful_shutdown_drains_accepted_work():
+    outcomes = []
+    scheduler = ScanScheduler(
+        _handlers(lambda task, context: task.task_id),
+        outcomes.append,
+    )
+    scheduler.start()
+    scheduler.submit(ScanTask("first", TaskKind.DISCOVERY, "t", "first"))
+    scheduler.submit(ScanTask("second", TaskKind.DISCOVERY, "t", "second"))
+    scheduler.shutdown(cancel_pending=False, timeout=2)
+    assert {item.state for item in outcomes} == {TaskState.SUCCEEDED}
+    assert scheduler.snapshot()["outstanding"] == 0
+
+
+def test_task_rejects_unknown_kind_and_non_finite_timeout():
+    with pytest.raises(ValueError):
+        ScanTask("bad-kind", "discovery", "t", "bad")
+    with pytest.raises(ValueError):
+        ScanTask("bad-timeout", TaskKind.DISCOVERY, "t", "bad", timeout_seconds=float("nan"))

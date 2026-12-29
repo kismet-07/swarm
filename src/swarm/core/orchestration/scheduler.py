@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+import math
 import queue
 import threading
 import time
@@ -58,10 +59,12 @@ class ScanTask:
     max_retries: int = 0
 
     def __post_init__(self) -> None:
+        if not isinstance(self.kind, TaskKind):
+            raise ValueError("kind must be a TaskKind")
         if not self.task_id or not self.target_id or not self.dedupe_key:
             raise ValueError("task_id, target_id, and dedupe_key are required")
-        if self.timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive")
+        if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be finite and positive")
         if self.max_retries < 0:
             raise ValueError("max_retries cannot be negative")
         object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
@@ -334,9 +337,25 @@ class ScanScheduler:
                     finally:
                         work_queue.task_done()
         if first_call and not cancel_pending:
-            # Drain all accepted work before placing sentinels behind it.
-            for work_queue in self._queues.values():
-                work_queue.join()
+            # Prefer a graceful drain, but escalate to cancellation at the
+            # deadline rather than waiting forever on a blocked handler.
+            if not self.wait_for_idle(timeout):
+                self._cancel_event.set()
+                for work_queue in self._queues.values():
+                    while True:
+                        try:
+                            item = work_queue.get_nowait()
+                        except queue.Empty:
+                            break
+                        try:
+                            if item is not _STOP:
+                                queued: _QueuedTask = item
+                                self._results.put(TaskOutcome(
+                                    queued.task, TaskState.CANCELLED,
+                                    error_type="TaskCancelledError", attempts=queued.attempts,
+                                ))
+                        finally:
+                            work_queue.task_done()
         if first_call:
             for kind, count in self._workers_per_kind.items():
                 for _ in range(count):
