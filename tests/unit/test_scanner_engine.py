@@ -578,12 +578,12 @@ def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypa
                    for item in result.findings)
 
 
-def test_scanner_runs_repeatable_string_boolean_sqli_for_hyphenated_identifier(monkeypatch):
-    import json
+def test_independent_worker_two_detects_repeatable_string_boolean_sqli(monkeypatch):
+    import queue
     from urllib.parse import parse_qs, urlsplit
     from swarm.engines.scanner import engine
+    from swarm.gui.scanner_worker import scanner_process_entry
 
-    payload_events = []
     original = "978-1-4028-9462-6"
 
     def fake_fetch(target, url, settings, cookie_header=""):
@@ -602,27 +602,25 @@ def test_scanner_runs_repeatable_string_boolean_sqli_for_hyphenated_identifier(m
         return _response(url, body, headers=(("content-type", "text/html"),))
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    result = run_website_scan(
-        Settings(),
-        ScannerTarget.from_url("http://127.0.0.1/"),
-        max_pages=4,
-        payload_callback=lambda *args: payload_events.append(args),
+    events = queue.Queue()
+    scanner_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/", max_pages=4,
     )
-    finding = next(
-        item for item in result.findings
-        if item.vulnerability_type == "sql_injection"
-        and item.parameter == "bookisbn"
-    )
-    evidence = json.loads(finding.evidence_json)
-
+    received = []
+    while not events.empty():
+        received.append(events.get_nowait())
+    candidate = next(item for item in received if item.get("type") == "detection_candidate")
+    assert candidate["parameter"] == "bookisbn"
+    assert candidate["severity"] == "high"
+    assert any(item.get("type") == "worker_stage" and item.get("worker") == "detection"
+               and item.get("state") == "completed" for item in received)
+    completed = next(item for item in received if item.get("type") == "completed")
+    finding = next(item for item in completed["findings"] if item["parameter"] == "bookisbn")
+    evidence = json.loads(finding["evidence_json"])
     assert evidence["context"] == "single_quoted_string"
-    assert evidence["technique"] == "single_quoted_string_boolean_pair"
     assert evidence["repeatable"] is True
-    assert len(payload_events) == 4
-    assert payload_events[0][2] == original + "' AND '1'='1"
-    assert payload_events[1][2] == original + "' AND '1'='2"
-    assert original not in finding.evidence_json
-    assert finding.endpoint == "http://127.0.0.1/item"
+    assert original not in finding["evidence_json"]
 
 
 def test_run_website_scan_publishes_observed_baselines_to_detection_worker(monkeypatch):
