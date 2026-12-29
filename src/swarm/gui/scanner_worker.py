@@ -44,7 +44,7 @@ def scanner_process_entry(
                 "parameters": [name[:256] for name in parameters[:256]],
             })
 
-        def report_payload(method: str, parameter: str, payload: str, condition: str, repetition: int) -> None:
+        def report_payload(method: str, parameter: str, payload: str, condition: str, repetition: int, status_code: int) -> None:
             event_queue.put({
                 "type": "sqli_payload",
                 "method": method[:10],
@@ -52,6 +52,7 @@ def scanner_process_entry(
                 "payload": payload[:256],
                 "condition": condition[:10],
                 "repetition": repetition,
+                "status": status_code,
             })
 
         def report_progress(done: int, maximum: int, url: str, status: int) -> None:

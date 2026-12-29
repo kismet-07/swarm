@@ -1067,6 +1067,7 @@ class MainWindow(QMainWindow):
                 payload = event.get("payload")
                 condition = event.get("condition")
                 repetition = event.get("repetition")
+                status = event.get("status")
                 if (
                     method == "GET"
                     and isinstance(parameter, str) and 0 < len(parameter) <= 128
@@ -1074,8 +1075,10 @@ class MainWindow(QMainWindow):
                     and condition in {"true", "false"}
                     and isinstance(repetition, int) and not isinstance(repetition, bool)
                     and repetition in {1, 2}
+                    and isinstance(status, int) and not isinstance(status, bool)
+                    and 100 <= status <= 599
                 ):
-                    self._record_scan_payload(method, parameter, payload, condition, repetition)
+                    self._record_scan_payload(method, parameter, payload, condition, repetition, status)
             elif event.get("type") == "candidate":
                 method = event.get("method")
                 url = event.get("url")
@@ -1133,7 +1136,7 @@ class MainWindow(QMainWindow):
         self.scan_activity.scrollToBottom()
 
     def _record_scan_payload(
-        self, method: str, parameter: str, payload: str, condition: str, repetition: int
+        self, method: str, parameter: str, payload: str, condition: str, repetition: int, status: int
     ) -> None:
         """Display the exact SQLi parameter payload immediately before its request."""
         if (
@@ -1146,7 +1149,7 @@ class MainWindow(QMainWindow):
         ):
             return
         self.scan_activity.addItem(
-            f"SQLI PAYLOAD  GET {parameter} = {payload!r}  [{condition.upper()} #{repetition}]"
+            f"SQLI PAYLOAD  GET {parameter} = {payload!r}  [{condition.upper()} #{repetition}]  HTTP {status}"
         )
         self.scan_activity.scrollToBottom()
 
