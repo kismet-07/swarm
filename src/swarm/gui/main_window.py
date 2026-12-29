@@ -1418,6 +1418,26 @@ class MainWindow(QMainWindow):
                         ):
                             raise ValueError("Invalid passive SQL error evidence.")
                         status = "awaiting_verification"
+                    elif evidence.get("detection") == "active_error_signal":
+                        signals = evidence.get("dbms_signals")
+                        valid_vendors = {"mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2"}
+                        if (
+                            evidence.get("technique") != "repeatable_quote_error_probe"
+                            or evidence.get("repeatable") is not True
+                            or evidence.get("payload_values_stored") is not False
+                            or not isinstance(signals, list) or not signals or len(signals) > 7
+                            or any(not isinstance(signal, dict)
+                                   or signal.get("vendor") not in valid_vendors
+                                   or not isinstance(signal.get("signature"), str)
+                                   or not re.fullmatch(r"[a-z0-9_]{1,64}", signal["signature"])
+                                   for signal in signals)
+                            or not isinstance(evidence.get("probe_statuses"), list)
+                            or len(evidence["probe_statuses"]) != 4
+                            or any(isinstance(code, bool) or not isinstance(code, int) or not 100 <= code <= 599
+                                   for code in evidence["probe_statuses"])
+                        ):
+                            raise ValueError("Invalid active SQL error evidence.")
+                        status = "awaiting_verification"
                     elif evidence.get("detection") == "active_boolean_differential":
                         digest = r"[a-f0-9]{64}"
                         technique = evidence.get("technique")

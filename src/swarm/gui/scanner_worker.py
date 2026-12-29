@@ -142,7 +142,11 @@ def sqli_assessment_process_entry(
             raise ValueError("Missing selected SQLi endpoint or parameter.")
         settings = Settings(**settings_data)
         target = ScannerTarget.from_url(target_url)
-        from swarm.engines.scanner.engine import _active_get_boolean_finding, _fetch
+        from swarm.engines.scanner.engine import (
+            _active_get_boolean_finding,
+            _active_get_error_finding,
+            _fetch,
+        )
 
         def report_payload(method, name, payload, condition, repetition, status):
             event_queue.put({
@@ -161,10 +165,19 @@ def sqli_assessment_process_entry(
             "type": "progress", "done": 1, "maximum": 1,
             "url": start_url[:2048], "status": baseline.status_code,
         })
-        finding = _active_get_boolean_finding(
+        findings = []
+        boolean_finding = _active_get_boolean_finding(
             target, start_url, parameter, baseline, settings,
             cookie_header, payload_callback=report_payload,
         )
+        if boolean_finding is not None:
+            findings.append(boolean_finding)
+        error_finding = _active_get_error_finding(
+            target, start_url, parameter, baseline, settings,
+            cookie_header, payload_callback=report_payload,
+        )
+        if error_finding is not None:
+            findings.append(error_finding)
         event_queue.put({
             "type": "completed",
             "target_url": target.target_url,
@@ -178,7 +191,7 @@ def sqli_assessment_process_entry(
             }],
             "get_parameters": [],
             "post_parameters": [],
-            "findings": ([{
+            "findings": [{
                 "vulnerability_type": finding.vulnerability_type,
                 "title": finding.title,
                 "severity": finding.severity,
@@ -187,7 +200,7 @@ def sqli_assessment_process_entry(
                 "parameter": finding.parameter,
                 "summary": finding.summary,
                 "evidence_json": finding.evidence_json,
-            }] if finding is not None else []),
+            } for finding in findings],
         })
     except Exception as exc:
         event_queue.put({"type": "error", "error_type": type(exc).__name__})

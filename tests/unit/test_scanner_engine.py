@@ -54,6 +54,43 @@ def test_scanner_crawls_same_scope_routes_and_query_endpoints(monkeypatch):
     assert "http://127.0.0.1/app/search?q=secret" in result.discovered_urls
 
 
+
+def test_active_get_error_probe_detects_new_repeatable_mysql_error(monkeypatch):
+    from swarm.engines.scanner import engine
+    calls, events = [], []
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        return _response(url, b"You have an error in your SQL syntax" if "%27" in url.lower() or "%22" in url.lower() else b"normal result")
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
+    baseline = _response("http://127.0.0.1/app?id=1", b"normal result")
+    finding = engine._active_get_error_finding(
+        target, "http://127.0.0.1/app?id=1", "id", baseline, Settings(), "",
+        payload_callback=lambda *args: events.append(args),
+    )
+    assert finding is not None
+    assert finding.confidence == 65
+    assert "Possible error-based" in finding.title
+    assert len(calls) == 4 and len(events) == 4
+    assert '"detection":"active_error_signal"' in finding.evidence_json
+    assert '"payload_values_stored":false' in finding.evidence_json
+
+
+def test_active_get_error_probe_ignores_preexisting_database_error(monkeypatch):
+    from swarm.engines.scanner import engine
+    monkeypatch.setattr(engine, "_fetch", lambda target, url, settings, cookie_header="": _response(url, b"You have an error in your SQL syntax"))
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
+    baseline = _response("http://127.0.0.1/app?id=1", b"You have an error in your SQL syntax")
+    assert engine._active_get_error_finding(target, "http://127.0.0.1/app?id=1", "id", baseline, Settings(), "") is None
+
+
+def test_active_get_error_probe_skips_sensitive_parameters():
+    from swarm.engines.scanner import engine
+    target = ScannerTarget.from_url("http://127.0.0.1/app")
+    baseline = _response("http://127.0.0.1/app?token=abc", b"normal")
+    assert engine._active_get_error_finding(target, "http://127.0.0.1/app?token=abc", "token", baseline, Settings(), "") is None
+
+
 def test_scanner_reports_missing_security_headers(monkeypatch):
     from swarm.engines.scanner import engine
 

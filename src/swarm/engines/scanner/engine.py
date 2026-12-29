@@ -356,6 +356,86 @@ def _active_get_boolean_finding(
         evidence_json=json.dumps(evidence, separators=(",", ":")),
     )
 
+
+def _active_get_error_finding(
+    target: ScannerTarget,
+    url: str,
+    parameter: str,
+    baseline: ScannerObservation,
+    settings: Settings,
+    cookie_header: str,
+    payload_callback=None,
+) -> ScannerFinding | None:
+    """Identify repeatable DBMS error signals newly introduced by quote probes."""
+    try:
+        parts = urlsplit(url)
+        pairs = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=256)
+    except ValueError:
+        return None
+    if not parameter or _SENSITIVE_PARAMETER.search(parameter):
+        return None
+    selected = next(
+        ((index, value) for index, (name, value) in enumerate(pairs) if name == parameter),
+        None,
+    )
+    if selected is None:
+        return None
+    index, original = selected
+    if not original or len(original) > 128 or not original.isascii():
+        return None
+    baseline_signals = analyze_sql_error_signals(
+        baseline.body.decode("utf-8", errors="replace")
+    ).signals
+    baseline_keys = {(item.vendor, item.signature) for item in baseline_signals}
+    detected = {}
+    statuses = []
+    for suffix, condition in (("'", "single_quote"), ('"', "double_quote")):
+        changed = list(pairs)
+        changed[index] = (parameter, original + suffix)
+        candidate = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", urlencode(changed), ""))
+        try:
+            _request_url(target, candidate)
+            observations = []
+            for repetition in (1, 2):
+                observation = _fetch(target, candidate, settings, cookie_header)
+                observations.append(observation)
+                statuses.append(observation.status_code)
+                if payload_callback is not None:
+                    payload_callback("GET", parameter, original + suffix, f"error_{condition}", repetition, observation.status_code)
+        except (RuntimeError, ScopeViolation, ValueError):
+            return None
+        first = {(x.vendor, x.signature): x for x in analyze_sql_error_signals(observations[0].body.decode("utf-8", errors="replace")).signals}
+        second = {(x.vendor, x.signature): x for x in analyze_sql_error_signals(observations[1].body.decode("utf-8", errors="replace")).signals}
+        for key in first.keys() & second.keys():
+            if key not in baseline_keys:
+                detected[key] = first[key]
+    if not detected:
+        return None
+    vendors = sorted({signal.vendor for signal in detected.values()})
+    endpoint = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
+    evidence = {
+        "method": "GET",
+        "detection": "active_error_signal",
+        "technique": "repeatable_quote_error_probe",
+        "dbms_signals": [{"vendor": x.vendor, "signature": x.signature} for x in detected.values()],
+        "baseline_dbms_signals": [{"vendor": x.vendor, "signature": x.signature} for x in baseline_signals],
+        "probe_statuses": statuses,
+        "repeatable": True,
+        "payload_values_stored": False,
+        "confirmation": "candidate_requires_independent_verification",
+    }
+    return ScannerFinding(
+        vulnerability_type="sql_injection",
+        title=f"Possible error-based SQL injection ({', '.join(vendors)})",
+        severity="medium",
+        confidence=65,
+        endpoint=endpoint,
+        parameter=parameter,
+        summary="A DBMS-specific error signature appeared after a quote probe, was absent from baseline, and repeated. This is a candidate requiring independent verification.",
+        evidence_json=json.dumps(evidence, separators=(",", ":")),
+    )
+
+
 def run_website_scan(
     settings: Settings,
     target: ScannerTarget,
