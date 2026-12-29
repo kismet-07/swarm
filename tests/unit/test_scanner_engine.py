@@ -463,3 +463,59 @@ def test_scanner_inventories_post_form_body_parameters_without_submitting(monkey
     assert "https://example.com/account/login" not in calls
     assert all("alice" not in repr(item) and "secret" not in repr(item)
                and "private-token" not in repr(item) for item in result.post_parameters)
+
+
+
+def test_scanner_confirms_repeatable_boolean_get_sqli_without_persisting_values(monkeypatch):
+    import json
+    from urllib.parse import parse_qs, urlsplit
+    from swarm.engines.scanner import engine
+
+    calls = []
+    baseline = b"<html>record 7</html>"
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        query = parse_qs(urlsplit(url).query)
+        value = query.get("id", ["7"])[0]
+        if "AND 1=1" in value:
+            body = baseline
+        elif "AND 1=2" in value:
+            body = b"<html>no records</html>"
+        else:
+            body = baseline
+        return _response(url, body, headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    result = run_website_scan(
+        Settings(), ScannerTarget.from_url("http://127.0.0.1/item?id=7"), max_pages=1
+    )
+    finding = next(item for item in result.findings if item.vulnerability_type == "sql_injection")
+    evidence = json.loads(finding.evidence_json)
+
+    assert finding.parameter == "id"
+    assert finding.severity == "high"
+    assert evidence["detection"] == "active_boolean_differential"
+    assert evidence["repeatable"] is True
+    assert len(calls) == 5  # one crawl baseline plus four bounded probes
+    assert all("7" not in value for value in evidence.values() if isinstance(value, str))
+    assert "AND" not in finding.endpoint
+    assert finding.endpoint == "http://127.0.0.1/item"
+
+
+def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        return _response(url, b"<html>stable</html>", headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/item?id=abc&session_id=123&page=2")
+    result = run_website_scan(Settings(), target, max_pages=1)
+    active_calls = [url for url in calls if "AND+1%3D" in url]
+    assert active_calls == []
+    assert not any(item.vulnerability_type == "sql_injection"
+                   and '"detection":"active_boolean_differential"' in item.evidence_json
+                   for item in result.findings)

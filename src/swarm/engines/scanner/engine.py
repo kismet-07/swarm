@@ -1,4 +1,4 @@
-"""Bounded same-scope discovery, GET crawling, and passive response triage.
+"""Bounded same-scope discovery, GET crawling, and SQL injection assessment.
 
 The worker discovers HTML routes, GET form actions, JavaScript endpoint
 candidates, robots.txt declarations, and sitemap locations. It displays but
@@ -19,7 +19,7 @@ import ssl
 import time
 from collections import deque
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from swarm.engines.sql.signals import analyze_sql_error_signals
 
@@ -39,6 +39,9 @@ _MAX_LINKS_PER_PAGE = 1000
 _MAX_QUEUED_URLS = 5000
 _MAX_SCRIPT_FETCHES = 100
 _MAX_URL_LENGTH = 2048
+_MAX_ACTIVE_SQLI_REQUESTS = 20
+_MAX_ACTIVE_SQLI_PARAMETERS = 5
+_SENSITIVE_PARAMETER = re.compile(r"(?:pass(?:word)?|secret|token|csrf|session|auth|cookie|api[_-]?key|credential)", re.I)
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _SECURITY_HEADERS = {
     "strict-transport-security": ("Missing HTTP Strict-Transport-Security header", "medium"),
@@ -226,6 +229,112 @@ def _fetch(
             raw_socket.close()
 
 
+
+def _active_get_boolean_finding(
+    target: ScannerTarget,
+    url: str,
+    parameter: str,
+    baseline: ScannerObservation,
+    settings: Settings,
+    cookie_header: str,
+) -> ScannerFinding | None:
+    """Run a low-impact, repeatable boolean differential against one numeric GET value."""
+    try:
+        parts = urlsplit(url)
+        pairs = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=256)
+    except ValueError:
+        return None
+    if not parameter or _SENSITIVE_PARAMETER.search(parameter):
+        return None
+    selected = next(
+        ((index, value) for index, (name, value) in enumerate(pairs) if name == parameter),
+        None,
+    )
+    if selected is None:
+        return None
+    index, original = selected
+    # Only test simple numeric identifiers in this first active milestone.
+    # Do not synthesize values for form-only candidates or arbitrary strings.
+    if not original.isascii() or not original.isdigit() or len(original) > 12:
+        return None
+
+    def variant_url(suffix: str) -> str:
+        changed = list(pairs)
+        changed[index] = (parameter, original + suffix)
+        candidate = urlunsplit((
+            parts.scheme, parts.netloc, parts.path or "/", urlencode(changed), ""
+        ))
+        _request_url(target, candidate)
+        return candidate
+
+    true_url = variant_url(" AND 1=1")
+    false_url = variant_url(" AND 1=2")
+    try:
+        true_first = _fetch(target, true_url, settings, cookie_header)
+        false_first = _fetch(target, false_url, settings, cookie_header)
+        true_second = _fetch(target, true_url, settings, cookie_header)
+        false_second = _fetch(target, false_url, settings, cookie_header)
+    except (RuntimeError, ScopeViolation, ValueError):
+        return None
+
+    def normalized_digest(observation: ScannerObservation, tested_value: str) -> str:
+        body = observation.body.decode("utf-8", errors="replace")
+        for value in (tested_value, original):
+            if value:
+                body = body.replace(value, "<SWARM-TEST-VALUE>")
+        return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+    baseline_digest = normalized_digest(baseline, original)
+    true_digests = (
+        normalized_digest(true_first, original + " AND 1=1"),
+        normalized_digest(true_second, original + " AND 1=1"),
+    )
+    false_digests = (
+        normalized_digest(false_first, original + " AND 1=2"),
+        normalized_digest(false_second, original + " AND 1=2"),
+    )
+    stable_status = (
+        true_first.status_code == true_second.status_code == baseline.status_code
+        and false_first.status_code == false_second.status_code == baseline.status_code
+    )
+    repeatable = true_digests[0] == true_digests[1] and false_digests[0] == false_digests[1]
+    differential = (
+        true_digests[0] == baseline_digest
+        and false_digests[0] != baseline_digest
+        and true_digests[0] != false_digests[0]
+    )
+    if not (stable_status and repeatable and differential):
+        return None
+
+    endpoint = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
+    evidence = {
+        "method": "GET",
+        "detection": "active_boolean_differential",
+        "technique": "numeric_boolean_pair",
+        "baseline_status": baseline.status_code,
+        "true_statuses": [true_first.status_code, true_second.status_code],
+        "false_statuses": [false_first.status_code, false_second.status_code],
+        "baseline_normalized_sha256": baseline_digest,
+        "true_normalized_sha256": list(true_digests),
+        "false_normalized_sha256": list(false_digests),
+        "repeatable": True,
+        "unmodified_parameter_values_stored": False,
+    }
+    return ScannerFinding(
+        vulnerability_type="sql_injection",
+        title="Boolean-based SQL injection (GET)",
+        severity="high",
+        confidence=90,
+        endpoint=endpoint,
+        parameter=parameter,
+        summary=(
+            "A numeric GET parameter produced a repeatable true/false response "
+            "difference: the true condition matched the baseline and the false "
+            "condition differed across two runs. Review the sanitized evidence."
+        ),
+        evidence_json=json.dumps(evidence, separators=(",", ":")),
+    )
+
 def run_website_scan(
     settings: Settings,
     target: ScannerTarget,
@@ -253,6 +362,8 @@ def run_website_scan(
     sql_findings_added = 0
     _MAX_SQL_TRIAGE_FINDINGS = 250
     _MAX_GET_PARAMETER_CANDIDATES = 10000
+    active_sqli_requests = 0
+    active_sqli_parameters = 0
 
     # Standard discovery files are queued after the root page so the entry
     # point is always assessed first. Robots rules are metadata, not permission.
@@ -364,6 +475,33 @@ def run_website_scan(
 
         media_type = observation.content_type.split(";", 1)[0].strip().lower()
         decoded_body = observation.body.decode("utf-8", errors="replace")
+
+        # Active SQLi is deliberately limited to numeric values observed in
+        # actual crawled GET URLs. Form-only candidates and POST inputs are not sent.
+        if active_sqli_requests < _MAX_ACTIVE_SQLI_REQUESTS and active_sqli_parameters < _MAX_ACTIVE_SQLI_PARAMETERS:
+            try:
+                observed_pairs = parse_qsl(
+                    urlsplit(url).query, keep_blank_values=True, max_num_fields=256
+                )
+            except ValueError:
+                observed_pairs = []
+            tested_names = set()
+            for parameter_name, parameter_value in observed_pairs:
+                if (active_sqli_requests >= _MAX_ACTIVE_SQLI_REQUESTS
+                        or active_sqli_parameters >= _MAX_ACTIVE_SQLI_PARAMETERS):
+                    break
+                if (parameter_name in tested_names or not parameter_value.isascii()
+                        or not parameter_value.isdigit() or _SENSITIVE_PARAMETER.search(parameter_name)):
+                    continue
+                tested_names.add(parameter_name)
+                active_sqli_parameters += 1
+                active_sqli_requests += 4
+                active_finding = _active_get_boolean_finding(
+                    target, url, parameter_name, observation, settings, cookie_header
+                )
+                if active_finding is not None:
+                    findings[(url, f"active-sqli:{parameter_name}")] = active_finding
+
 
         # Passive SQL-error triage only. No SQL payloads are sent and no forms
         # are submitted. A response error is an unconfirmed signal, not proof.

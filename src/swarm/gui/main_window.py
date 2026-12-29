@@ -1101,22 +1101,57 @@ class MainWindow(QMainWindow):
                 if not isinstance(evidence, dict):
                     raise ValueError("Invalid finding evidence.")
                 if vulnerability_type == "sql_injection":
-                    if (
-                        not parameter
-                        or evidence.get("detection") != "passive_database_error_signal"
-                        or evidence.get("method") != "GET"
-                        or evidence.get("vendor") not in {
-                            "mysql", "postgresql", "microsoft_sql_server",
-                            "oracle", "sqlite", "ibm_db2",
-                        }
-                        or not isinstance(evidence.get("signature"), str)
-                        or not re.fullmatch(r"[a-z0-9_]{1,64}", evidence["signature"])
-                        or not isinstance(evidence.get("response_body_sha256"), str)
-                        or not re.fullmatch(r"[a-f0-9]{64}", evidence["response_body_sha256"])
-                    ):
-                        raise ValueError("Invalid passive SQL error evidence.")
+                    if not parameter or evidence.get("method") != "GET":
+                        raise ValueError("Invalid SQL injection evidence.")
+                    if evidence.get("detection") == "passive_database_error_signal":
+                        if (
+                            evidence.get("vendor") not in {
+                                "mysql", "postgresql", "microsoft_sql_server",
+                                "oracle", "sqlite", "ibm_db2",
+                            }
+                            or not isinstance(evidence.get("signature"), str)
+                            or not re.fullmatch(r"[a-z0-9_]{1,64}", evidence["signature"])
+                            or not isinstance(evidence.get("response_body_sha256"), str)
+                            or not re.fullmatch(r"[a-f0-9]{64}", evidence["response_body_sha256"])
+                        ):
+                            raise ValueError("Invalid passive SQL error evidence.")
+                        status = "awaiting_verification"
+                    elif evidence.get("detection") == "active_boolean_differential":
+                        digest = r"[a-f0-9]{64}"
+                        if (
+                            evidence.get("technique") != "numeric_boolean_pair"
+                            or evidence.get("repeatable") is not True
+                            or evidence.get("unmodified_parameter_values_stored") is not False
+                            or not isinstance(evidence.get("baseline_status"), int)
+                            or not 100 <= evidence["baseline_status"] <= 599
+                            or not isinstance(evidence.get("true_statuses"), list)
+                            or len(evidence["true_statuses"]) != 2
+                            or not isinstance(evidence.get("false_statuses"), list)
+                            or len(evidence["false_statuses"]) != 2
+                            or any(isinstance(code, bool) or not isinstance(code, int)
+                                   or not 100 <= code <= 599
+                                   for code in evidence["true_statuses"] + evidence["false_statuses"])
+                            or any(code != evidence["baseline_status"]
+                                   for code in evidence["true_statuses"] + evidence["false_statuses"])
+                            or not isinstance(evidence.get("baseline_normalized_sha256"), str)
+                            or not re.fullmatch(digest, evidence["baseline_normalized_sha256"])
+                            or not isinstance(evidence.get("true_normalized_sha256"), list)
+                            or len(evidence["true_normalized_sha256"]) != 2
+                            or not isinstance(evidence.get("false_normalized_sha256"), list)
+                            or len(evidence["false_normalized_sha256"]) != 2
+                            or any(not isinstance(value, str) or not re.fullmatch(digest, value)
+                                   for value in evidence["true_normalized_sha256"] + evidence["false_normalized_sha256"])
+                            or evidence["true_normalized_sha256"][0] != evidence["true_normalized_sha256"][1]
+                            or evidence["false_normalized_sha256"][0] != evidence["false_normalized_sha256"][1]
+                            or evidence["true_normalized_sha256"][0] != evidence["baseline_normalized_sha256"]
+                            or evidence["false_normalized_sha256"][0] == evidence["baseline_normalized_sha256"]
+                        ):
+                            raise ValueError("Invalid active SQL injection evidence.")
+                        status = "confirmed"
+                    else:
+                        raise ValueError("Unsupported SQL injection evidence type.")
                     item = dict(item)
-                    item["_status"] = "awaiting_verification"
+                    item["_status"] = status
                     item["_evidence_json"] = evidence_json
                 else:
                     item = dict(item)
