@@ -24,7 +24,7 @@ def test_scanner_crawls_only_same_path_prefix_and_does_not_replay_queries(monkey
 
     calls = []
 
-    def fake_fetch(target, url, settings):
+    def fake_fetch(target, url, settings, cookie_header=""):
         calls.append(url)
         if url.endswith("/dvwa"):
             body = (
@@ -48,7 +48,7 @@ def test_scanner_crawls_only_same_path_prefix_and_does_not_replay_queries(monkey
 def test_scanner_reports_missing_security_headers(monkeypatch):
     from swarm.engines.scanner import engine
 
-    def fake_fetch(target, url, settings):
+    def fake_fetch(target, url, settings, cookie_header=""):
         return _response(url, b"not html", content_type="text/plain", headers=())
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
@@ -76,7 +76,7 @@ def test_scanner_follows_only_in_scope_redirects(monkeypatch):
 
     calls = []
 
-    def fake_fetch(target, url, settings):
+    def fake_fetch(target, url, settings, cookie_header=""):
         calls.append(url)
         if url.endswith("/dvwa"):
             return _response(
@@ -108,7 +108,7 @@ def test_scanner_skips_query_bearing_redirect_without_path_only_request(monkeypa
 
     calls = []
 
-    def fake_fetch(target, url, settings):
+    def fake_fetch(target, url, settings, cookie_header=""):
         calls.append(url)
         if url.endswith("/dvwa"):
             return _response(
@@ -128,7 +128,7 @@ def test_scanner_emits_request_start_before_fetch(monkeypatch):
 
     events = []
 
-    def fake_fetch(target, url, settings):
+    def fake_fetch(target, url, settings, cookie_header=""):
         events.append(("fetch", url))
         return _response(url, b"done", content_type="text/plain")
 
@@ -146,3 +146,41 @@ def test_scanner_emits_request_start_before_fetch(monkeypatch):
         ("fetch", "http://127.0.0.1/dvwa"),
     ]
     assert len(result.observations) == 1
+
+
+
+def test_scanner_validates_and_passes_cookie_to_every_same_scope_request(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append((url, cookie_header))
+        if url.endswith("/"):
+            body = b'<html><a href="/private">private</a></html>'
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"done", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    run_website_scan(
+        Settings(), target, max_pages=2,
+        cookie_header="sessionid=abc123; csrftoken=xyz",
+    )
+    assert calls == [
+        ("https://example.com/", "sessionid=abc123; csrftoken=xyz"),
+        ("https://example.com/private", "sessionid=abc123; csrftoken=xyz"),
+    ]
+
+
+def test_scanner_rejects_cookie_header_injection_and_malformed_pairs():
+    import pytest
+    from swarm.engines.scanner.engine import validate_cookie_header
+
+    assert validate_cookie_header("") == ""
+    assert validate_cookie_header("sessionid=abc123; csrftoken=xyz") == (
+        "sessionid=abc123; csrftoken=xyz"
+    )
+    for invalid in ("sessionid=abc\\r\\nHost: evil", "missing_equals", "a=1; broken", "a=1\\nb=2"):
+        with pytest.raises(ValueError):
+            validate_cookie_header(invalid)
