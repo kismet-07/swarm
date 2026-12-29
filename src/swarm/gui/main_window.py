@@ -404,8 +404,12 @@ class MainWindow(QMainWindow):
         self.sqli_activity.clear()
         self.sqli_result.setText(
             f"{method} request loaded. Review the endpoint and parameter. "
-            "Observed headers/body are not currently retained by the scanner inventory; "
-            "enter any required request details here."
+            + (
+                "This finding has no discovered parameter. Enter a parameter only if you have a corresponding observed request value; "
+                "security-header severity alone does not establish SQL injection."
+                if not finding.get("parameter") else
+                "Observed headers/body are not currently retained by the scanner inventory; enter any required request details here."
+            )
         )
         self.pages.setCurrentIndex(2)
         self.page_title.setText("SQL Injection Assessment")
@@ -758,12 +762,19 @@ class MainWindow(QMainWindow):
                 "target_id": str(item.data(Qt.ItemDataRole.UserRole + 5) or ""),
                 "method": str(item.data(Qt.ItemDataRole.UserRole + 6) or ""),
             }
+        target_id = ""
+        with self.database.sessions() as session:
+            record = session.get(SecurityFinding, finding_id)
+            if record is not None:
+                target_id = str(record.target_id)
         return {
             "id": str(finding_id),
             "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
             "parameter": str(item.data(Qt.ItemDataRole.UserRole + 2) or ""),
             "type": str(item.data(Qt.ItemDataRole.UserRole + 3) or ""),
             "status": str(item.data(Qt.ItemDataRole.UserRole + 4) or "new"),
+            "target_id": target_id,
+            "method": "GET",
         }
 
     def _show_finding_context_menu(self, position) -> None:
@@ -786,7 +797,7 @@ class MainWindow(QMainWindow):
         sqli_action = menu.addAction("Send to SQLi")
         xss_action = menu.addAction("Send to XSS")
         xss_action.setEnabled(not candidate)
-        sqli_action.setEnabled(candidate or finding.get("type") == "sql_injection")
+        sqli_action.setEnabled(bool(finding.get("url")))
         if finding["status"] == "false_positive":
             false_positive_action.setEnabled(False)
         selected = menu.exec(self.findings_table.viewport().mapToGlobal(position))
