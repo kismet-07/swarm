@@ -106,6 +106,7 @@ class MainWindow(QMainWindow):
         self._scan_project_id = None
         self._scan_target_id = None
         self._scan_authorization_id = None
+        self._sqli_assessment_parameter = None
         self._findings_page = 0
         self._findings_total = 0
         self._scan_timer = QTimer(self)
@@ -791,6 +792,7 @@ class MainWindow(QMainWindow):
                 self._scan_target_id = target_id
                 self._scan_project_id = target_record.project_id
                 self._scan_authorization_id = authorization.id
+                self._sqli_assessment_parameter = parameter
         except (ValueError, ScopeViolation) as exc:
             QMessageBox.warning(self, "SQL Injection assessment unavailable", str(exc))
             return
@@ -1468,11 +1470,26 @@ class MainWindow(QMainWindow):
             self.scan_progress.setRange(0, 100)
             self.scan_progress.setValue(100)
             self.scan_progress.setFormat("Scan complete")
-            self.scan_status.setText(
-                f"Scan complete. {page_count} pages checked, {finding_count} findings recorded; "
-                f"{len(checked_get_parameters)} GET and {len(checked_post_parameters)} POST parameters "
-                f"discovered; {skipped} out-of-scope links skipped."
-            )
+            if self._sqli_assessment_parameter:
+                sqli_results = [
+                    item for item in checked_findings
+                    if item.get("vulnerability_type") == "sql_injection"
+                    and item.get("parameter") == self._sqli_assessment_parameter
+                ]
+                assessment_summary = (
+                    f"SQLi assessment complete for '{self._sqli_assessment_parameter}': "
+                    f"{len(sqli_results)} confirmed finding(s)."
+                    if sqli_results else
+                    f"SQLi assessment complete for '{self._sqli_assessment_parameter}': "
+                    "no confirmed boolean-based SQLi evidence."
+                )
+                self.scan_status.setText(assessment_summary)
+            else:
+                self.scan_status.setText(
+                    f"Scan complete. {page_count} pages checked, {finding_count} findings recorded; "
+                    f"{len(checked_get_parameters)} GET and {len(checked_post_parameters)} POST parameters "
+                    f"discovered; {skipped} out-of-scope links skipped."
+                )
             self._refresh_findings()
             self._refresh_dashboard()
             self._cleanup_scan_worker()
@@ -1517,6 +1534,7 @@ class MainWindow(QMainWindow):
         self._scan_project_id = None
         self._scan_target_id = None
         self._scan_authorization_id = None
+        self._sqli_assessment_parameter = None
         self.start_button.setText("SWARM IT")
         self.start_button.setEnabled(True)
         self.target_input.setEnabled(True)
