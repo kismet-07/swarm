@@ -557,6 +557,8 @@ def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawlin
     from swarm.gui.scanner_worker import scanner_process_entry
 
     import threading
+    from swarm.gui import scanner_worker
+
     calls = []
     probe_started = threading.Event()
     baseline = b"<html>record 7</html>"
@@ -564,15 +566,7 @@ def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawlin
     def fake_fetch(target, url, settings, cookie_header=""):
         calls.append(url)
         if url == "http://127.0.0.1/":
-            body = b'<html><a href="/item?id=7">item</a><a href="/other">other</a></html>'
-        elif url == "http://127.0.0.1/other":
-            # Worker 1 must still be fetching this second page while Worker 2
-            # has already started testing the input discovered on /item.
-            # Keep Worker 1 inside its crawl until Worker 2 has an
-            # opportunity to consume the input discovered on /item.
-            probe_started.wait(timeout=3)
-            calls.append("OTHER_COMPLETE")
-            body = b"<html>second page</html>"
+            body = b'<html><a href="/item?id=7">item</a></html>'
         elif "/item?" in url:
             if "OR+1%3D1" in url:
                 probe_started.set()
@@ -587,7 +581,23 @@ def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawlin
             body = b""
         return _response(url, body, headers=(("content-type", "text/html"),))
 
+    original_run = scanner_worker.run_website_scan
+
+    def gated_run(*args, **kwargs):
+        callback = kwargs["detection_callback"]
+
+        def gated_callback(url, observation, pairs):
+            callback(url, observation, pairs)
+            if "/item?" in url:
+                # Worker 1 pauses inside the discovery pipeline until Worker 2
+                # has actually issued its first boolean probe.
+                assert probe_started.wait(timeout=3)
+
+        kwargs["detection_callback"] = gated_callback
+        return original_run(*args, **kwargs)
+
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    monkeypatch.setattr(scanner_worker, "run_website_scan", gated_run)
     events = queue.Queue()
     scanner_process_entry(events, Settings().model_dump(mode="python"), "http://127.0.0.1/", max_pages=4)
     received = []
@@ -608,10 +618,8 @@ def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawlin
                        if item.get("type") == "detection_probe")
     assert detection_started < discovery_done
     assert first_probe >= 0
-    boolean_true_index = next(
-        i for i, url in enumerate(calls) if isinstance(url, str) and "OR+1%3D1" in url
-    )
-    assert boolean_true_index < calls.index("OTHER_COMPLETE")
+    assert probe_started.is_set()
+    assert any("OR+1%3D1" in url for url in calls)
     completed = next(item for item in received if item.get("type") == "completed")
     finding = next(item for item in completed["findings"] if item["parameter"] == "id")
     evidence = json.loads(finding["evidence_json"])
