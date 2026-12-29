@@ -339,11 +339,17 @@ class MainWindow(QMainWindow):
             ["Severity", "Finding", "Full URL", "Parameter", "Confidence", "Status", "Created"]
         )
         self.findings_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.ResizeToContents
+            QHeaderView.ResizeMode.Interactive
         )
         self.findings_table.horizontalHeader().setSectionResizeMode(
             1, QHeaderView.ResizeMode.Stretch
         )
+        self.findings_table.setColumnWidth(0, 90)
+        self.findings_table.setColumnWidth(2, 360)
+        self.findings_table.setColumnWidth(3, 120)
+        self.findings_table.setColumnWidth(4, 100)
+        self.findings_table.setColumnWidth(5, 120)
+        self.findings_table.setColumnWidth(6, 150)
         self.findings_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.findings_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.findings_table.setAlternatingRowColors(True)
