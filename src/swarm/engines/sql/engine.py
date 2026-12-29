@@ -88,14 +88,24 @@ def _boolean_pairs(context: SqlParameterContext, dbms: str | None):
         ]
     else:
         pairs = [("other_boolean_pair", " AND 1=1", " AND 1=2")]
+    # Add a small, DBMS-aware predicate family. Keep the number of probes
+    # bounded; these are syntax alternatives, not a blind payload wordlist.
+    dialect_predicates = {
+        "mysql": ("mysql_integer_predicate", " AND CAST(1 AS SIGNED)=1", " AND CAST(1 AS SIGNED)=2"),
+        "postgresql": ("postgres_integer_predicate", " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2"),
+        "microsoft_sql_server": ("mssql_integer_predicate", " AND CONVERT(INT,1)=1", " AND CONVERT(INT,1)=2"),
+        "oracle": ("oracle_integer_predicate", " AND TO_NUMBER('1')=1", " AND TO_NUMBER('1')=2"),
+        "sqlite": ("sqlite_integer_predicate", " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2"),
+        "ibm_db2": ("db2_integer_predicate", " AND INTEGER(1)=1", " AND INTEGER(1)=2"),
+    }
+    if dbms in dialect_predicates:
+        pairs.append(dialect_predicates[dbms])
     if dbms == "mysql":
         pairs.append(("mysql_hash_comment", " AND 1=1 #", " AND 1=2 #"))
-    elif dbms == "postgresql":
-        pairs.append(("postgres_line_comment", " AND 1=1-- ", " AND 1=2-- "))
+    elif dbms in {"postgresql", "oracle", "sqlite", "ibm_db2"}:
+        pairs.append(("ansi_line_comment", " AND 1=1-- ", " AND 1=2-- "))
     elif dbms == "microsoft_sql_server":
         pairs.append(("mssql_line_comment", " AND 1=1--", " AND 1=2--"))
-    elif dbms in {"sqlite", "oracle", "ibm_db2"}:
-        pairs.append(("ansi_line_comment", " AND 1=1-- ", " AND 1=2-- "))
     return tuple(pairs)
 
 

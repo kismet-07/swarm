@@ -86,3 +86,22 @@ def test_current_database_metadata_is_limited_to_dbms_name():
     result = assess_get_parameter(url, "id", response(url), request, dbms="mysql")
     assert any('"detection":"dbms_database_metadata"' in x.evidence_json for x in result.findings)
     assert "bugbounty_lab" in next(x.evidence_json for x in result.findings if '"detection":"dbms_database_metadata"' in x.evidence_json)
+
+
+
+@pytest.mark.parametrize(("dbms", "technique"), [
+    ("mysql", "mysql_integer_predicate"),
+    ("postgresql", "postgres_integer_predicate"),
+    ("microsoft_sql_server", "mssql_integer_predicate"),
+    ("oracle", "oracle_integer_predicate"),
+    ("sqlite", "sqlite_integer_predicate"),
+    ("ibm_db2", "db2_integer_predicate"),
+])
+def test_dbms_specific_boolean_predicate_variants(dbms, technique):
+    from swarm.engines.sql.engine import _boolean_pairs
+    context = classify_parameter_context("id", "7")
+    pairs = _boolean_pairs(context, dbms)
+    assert any(name == technique for name, _true, _false in pairs)
+    selected = next(pair for pair in pairs if pair[0] == technique)
+    assert selected[1] != selected[2]
+    assert "1" in selected[1] and "2" in selected[2]

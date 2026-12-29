@@ -21,7 +21,7 @@ SWARM (Security Workflow and Assessment Research Management) is an independent m
 | Same-origin website crawler | [x] Implemented | Bounded GET crawling; scope/DNS/TLS safeguards |
 | HTTP security-header checks | [x] Implemented | Narrow active check set |
 | Dedicated SQLi Workbench | [x] Implemented | Selected GET query parameter assessment |
-| SQLi technique coverage | [~] Partially implemented | Boolean, error, time, UNION, fingerprinting, limited metadata |
+| SQLi technique coverage | [~] Partially implemented | Boolean, error, time, UNION, fingerprinting, limited metadata, initial DBMS-specific predicate variants |
 | POST/JSON/header/cookie injection locations | [ ] Not implemented | Cookie may be used as session context, not an injection point |
 | Stacked, out-of-band, second-order SQLi | [ ] Not implemented | Roadmap |
 | Schema/table/column enumeration | [ ] Not implemented | Current metadata checks do not enumerate schema objects |
@@ -95,7 +95,7 @@ The SQLi Workbench is a separate selected-request assessment workflow. It does n
 - [x] Workbench request context: method, URL, selected parameter, and optional session-cookie header.
 - [x] Active assessment of observed GET query parameters.
 - [x] Parameter-context classification for numeric, single-quoted, double-quoted, unquoted-token, and other printable GET values.
-- [x] Boolean-based differential testing with repeated true/false comparisons and DBMS-specific comment syntax where applicable.
+- [x] Boolean-based differential testing with repeated true/false comparisons, DBMS-specific comment syntax, and an initial DBMS-specific integer-predicate family.
 - [x] Error-signal checks correlated against the baseline response. Error signals are candidates and are not automatically treated as confirmed vulnerabilities.
 - [x] Time-based blind checks for MySQL, PostgreSQL, Microsoft SQL Server, and Oracle when a supported DBMS fingerprint is available. Repeated controls and delay observations are used to reduce timing-noise false positives.
 - [x] UNION-based column-count probing bounded to five columns, using a unique SWARM marker and requiring repeatable marker reflection.
@@ -116,6 +116,30 @@ The SQLi Workbench is a separate selected-request assessment workflow. It does n
 - Stacked queries, out-of-band SQLi, and second-order SQLi are not implemented.
 - Automated application-record extraction is not implemented.
 - The general crawler's SQLi triage remains narrower than the dedicated Workbench.
+
+## Development phases
+
+The following three phases consolidate the detailed milestones below. They are the active delivery sequence; a phase is complete only when its code, automated tests, and Kali GUI validation are complete.
+
+| Phase | Scope | Status |
+|---|---|---|
+| **Phase 1 — Injection coverage and DBMS syntax** | URL-encoded POST, JSON, selected custom headers and cookie parameters; context-aware encoding; broader DBMS syntax/payload families; evidence validation | [~] In progress — GET query coverage exists; first DBMS-specific predicate variants added; non-GET injection locations remain open |
+| **Phase 2 — Advanced SQLi techniques** | Stacked-query, second-order, and out-of-band assessment; stronger timing and blind inference | [ ] Not started |
+| **Phase 3 — Database enumeration and controlled extraction** | Schema/database, table, column and key metadata; explicit bounded application-record extraction | [ ] Not started |
+
+### Phase 1 delivery checklist
+
+- [x] Keep existing GET query parameter testing as the regression baseline.
+- [x] Add a bounded DBMS-specific boolean predicate family for MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2.
+- [ ] URL-encoded POST form parameter injection.
+- [ ] JSON scalar property injection, including bounded nested paths.
+- [ ] Selected custom header injection with transport/framing headers excluded.
+- [ ] Cookie parameter injection, distinct from the session cookie used for authentication.
+- [ ] Preserve duplicate parameter names, ordering, encodings, and content type.
+- [ ] Apply location-specific context classification and sensitive-name exclusions.
+- [ ] Add per-location request budgets and repeatable true/false evidence.
+- [ ] Add positive/negative regression fixtures for every supported request location and DBMS dialect.
+- [ ] Add SQLi evidence viewer with baseline/true/false/error observations.
 
 ## End-to-end roadmap: from current state to completion
 
