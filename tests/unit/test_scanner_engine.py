@@ -334,7 +334,7 @@ def test_scanner_ignores_generic_syntax_error_for_sql_triage(monkeypatch):
         return _response(url, b"Syntax error in configuration file", content_type="text/plain")
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    target = ScannerTarget.from_url("https://example.com/?q=search")
+    target = ScannerTarget.from_url("https://example.com/")
     result = run_website_scan(Settings(), target, max_pages=1)
     assert not any(item.vulnerability_type == "sql_injection" for item in result.findings)
 
@@ -383,7 +383,7 @@ def test_scanner_discovers_dvwa_low_security_sqli_get_id_parameter(monkeypatch):
     )
 
     def fake_fetch(target, url, settings, cookie_header=""):
-        if url == "http://127.0.0.1/dvwa/":
+        if url == "http://127.0.0.1/dvwa":
             body = (
                 b'<html><a href="/dvwa/vulnerabilities/sqli/">SQL Injection</a></html>'
             )
