@@ -357,7 +357,7 @@ def run_website_scan(
         # Fetch same-scope script resources, then parse their static endpoint
         # references. Dynamic JavaScript is intentionally not executed.
         script_refs = re.findall(
-            r"""<script\b[^>]*\bsrc\s*=\s*['"]([^'"]{1,2048})['"]""",
+            r"""<script\b(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script\s*>""",
             decoded_body,
             flags=re.IGNORECASE,
         )
@@ -400,7 +400,7 @@ def run_website_scan(
                     queue.append((candidate.url, depth + 1))
 
         # GET forms are discoverable and can be crawled. POST/PUT/etc forms
-        # are inventoried later but never submitted by this discovery worker.
+        # are displayed as candidates but never submitted by this discovery worker.
         for form in document.forms:
             try:
                 _request_url(target, form.url)
