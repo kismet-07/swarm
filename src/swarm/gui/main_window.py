@@ -944,9 +944,9 @@ class MainWindow(QMainWindow):
                 raise ValueError("Worker target mismatch.")
             observations = payload.get("observations")
             findings = payload.get("findings")
-            if not isinstance(observations, list) or len(observations) > 25:
+            if not isinstance(observations, list) or len(observations) > 250:
                 raise ValueError("Invalid observation count.")
-            if not isinstance(findings, list) or len(findings) > 200:
+            if not isinstance(findings, list) or len(findings) > 1250:
                 raise ValueError("Invalid finding count.")
 
             checked_observations = []
