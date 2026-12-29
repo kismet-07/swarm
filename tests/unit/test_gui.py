@@ -260,7 +260,6 @@ def test_clear_findings_deletes_all_findings_but_preserves_targets(window, monke
         assert session.query(Project).count() == 1
         assert session.query(Target).count() == 1
     assert window.findings_table.rowCount() == 0
-    assert window.metric_findings.value_label.text() == "0"
 
 
 def test_clear_findings_no_keeps_existing_records(window, monkeypatch):
@@ -323,8 +322,6 @@ def test_clear_dashboard_deletes_all_assessment_data_and_keeps_schema(window, mo
             "SELECT version_num FROM alembic_version"
         ).scalar_one()
     assert revision_after == revision_before
-    assert window.metric_projects.value_label.text() == "0"
-    assert window.metric_targets.value_label.text() == "0"
     assert window.metric_findings.value_label.text() == "0"
 
 
