@@ -476,19 +476,24 @@ def test_scanner_confirms_repeatable_boolean_get_sqli_without_persisting_values(
 
     def fake_fetch(target, url, settings, cookie_header=""):
         calls.append(url)
-        query = parse_qs(urlsplit(url).query)
-        value = query.get("id", ["7"])[0]
-        if "AND 1=1" in value:
-            body = baseline
-        elif "AND 1=2" in value:
-            body = b"<html>no records</html>"
+        if url == "http://127.0.0.1/":
+            body = b'<html><a href="/item?id=7">item</a></html>'
+        elif "/item?" in url:
+            query = parse_qs(urlsplit(url).query)
+            value = query.get("id", ["7"])[0]
+            if "AND 1=1" in value:
+                body = baseline
+            elif "AND 1=2" in value:
+                body = b"<html>no records</html>"
+            else:
+                body = baseline
         else:
-            body = baseline
+            body = b""
         return _response(url, body, headers=(("content-type", "text/html"),))
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
     result = run_website_scan(
-        Settings(), ScannerTarget.from_url("http://127.0.0.1/item?id=7"), max_pages=1
+        Settings(), ScannerTarget.from_url("http://127.0.0.1/"), max_pages=4
     )
     finding = next(item for item in result.findings if item.vulnerability_type == "sql_injection")
     evidence = json.loads(finding.evidence_json)
@@ -497,10 +502,9 @@ def test_scanner_confirms_repeatable_boolean_get_sqli_without_persisting_values(
     assert finding.severity == "high"
     assert evidence["detection"] == "active_boolean_differential"
     assert evidence["repeatable"] is True
-    assert len(calls) == 5  # one crawl baseline plus four bounded probes
+    assert len([url for url in calls if "AND+1%3D" in url]) == 4
     assert "id=7" not in finding.evidence_json
     assert "AND 1=" not in finding.evidence_json
-    assert "AND" not in finding.endpoint
     assert finding.endpoint == "http://127.0.0.1/item"
 
 
@@ -510,11 +514,17 @@ def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypa
     calls = []
     def fake_fetch(target, url, settings, cookie_header=""):
         calls.append(url)
-        return _response(url, b"<html>stable</html>", headers=(("content-type", "text/html"),))
+        if url == "http://127.0.0.1/":
+            body = (
+                b'<html><a href="/item?id=abc&session_id=123&page=next">item</a></html>'
+            )
+        else:
+            body = b"<html>stable</html>"
+        return _response(url, body, headers=(("content-type", "text/html"),))
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    target = ScannerTarget.from_url("http://127.0.0.1/item?id=abc&session_id=123&page=next")
-    result = run_website_scan(Settings(), target, max_pages=1)
+    target = ScannerTarget.from_url("http://127.0.0.1/")
+    result = run_website_scan(Settings(), target, max_pages=4)
     active_calls = [url for url in calls if "AND+1%3D" in url]
     assert active_calls == []
     assert not any(item.vulnerability_type == "sql_injection"
