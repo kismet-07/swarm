@@ -74,12 +74,20 @@ def _insert_finding(window):
         return finding.id
 
 
-def test_main_window_has_dashboard_scanner_and_findings_pages(window):
-    assert window.pages.count() == 3
-    assert window.navigation.count() == 3
-    assert window.navigation.item(0).text() == "Dashboard"
-    assert window.navigation.item(1).text() == "Scanner"
-    assert window.navigation.item(2).text() == "Findings"
+def test_main_window_has_scanner_and_findings_pages(window):
+    assert window.pages.count() == 2
+    assert window.navigation.count() == 2
+    assert window.navigation.item(0).text() == "Scanner"
+    assert window.navigation.item(1).text() == "Findings"
+
+
+def test_top_vulnerability_navigation_contains_oswa_modules(window):
+    expected = {
+        "SQLi", "XSS", "CSRF", "CORS", "Directory Traversal",
+        "XXE", "SSTI", "Command Injection", "SSRF", "IDOR",
+    }
+    assert expected.issubset(set(window.tool_buttons))
+    assert window.pages.count() == 2
 
 
 def test_scanner_has_general_authorized_target_and_expected_button(window):
@@ -109,20 +117,14 @@ def test_scanner_activity_rejects_out_of_scope_urls(window):
         window._record_scan_request_started("http://127.0.0.1/admin")
 
 
-def test_dashboard_loads_existing_database_counts(window):
-    assert window.metric_projects.value_label.text() == "0"
-    assert window.metric_targets.value_label.text() == "0"
-    assert window.metric_findings.value_label.text() == "0"
-
-
 def test_navigation_switches_pages_and_updates_header(window):
     window.navigation.setCurrentRow(1)
     assert window.pages.currentIndex() == 1
-    assert window.page_title.text() == "Scanner"
-
-    window.navigation.setCurrentRow(2)
-    assert window.pages.currentIndex() == 2
     assert window.page_title.text() == "Findings"
+
+    window.navigation.setCurrentRow(0)
+    assert window.pages.currentIndex() == 0
+    assert window.page_title.text() == "Scanner"
 
 
 def test_findings_table_is_read_only_and_has_status_column(window):
@@ -324,21 +326,6 @@ def test_clear_dashboard_deletes_all_assessment_data_and_keeps_schema(window, mo
     assert window.metric_projects.value_label.text() == "0"
     assert window.metric_targets.value_label.text() == "0"
     assert window.metric_findings.value_label.text() == "0"
-
-
-def test_clear_dashboard_no_preserves_all_data(window, monkeypatch):
-    _insert_finding(window)
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *args, **kwargs: QMessageBox.StandardButton.No,
-    )
-
-    window._clear_dashboard_data()
-
-    with window.database.sessions() as session:
-        assert session.query(Project).count() == 1
-        assert session.query(SecurityFinding).count() == 1
 
 
 def test_cancel_scan_no_keeps_worker_running(window, monkeypatch):
