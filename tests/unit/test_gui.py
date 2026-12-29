@@ -475,6 +475,13 @@ def test_scanner_result_is_validated_and_persisted(window):
             "parameter": "",
             "summary": "The response did not include content-security-policy.",
         }],
+        # Multiple parameters share an endpoint and discovery source. This used
+        # to queue duplicate child rows because the session has autoflush=False.
+        "get_parameters": [
+            {"endpoint": "https://example.com/search", "parameter": "q", "source": "visited_url"},
+            {"endpoint": "https://example.com/search", "parameter": "page", "source": "visited_url"},
+            {"endpoint": "https://example.com/search", "parameter": "sort", "source": "link"},
+        ],
     }
     window._persist_scanner_result(payload)
 
@@ -486,6 +493,15 @@ def test_scanner_result_is_validated_and_persisted(window):
         assert len(findings) == 1
         assert findings[0].endpoint == "https://example.com/"
         assert findings[0].status == "new"
+        from swarm.storage.models import DiscoveredEndpoint, DiscoveredParameter, DiscoveryEndpointSource
+        endpoint = session.query(DiscoveredEndpoint).filter_by(
+            target_id=window._scan_target_id, url="https://example.com/search"
+        ).one()
+        parameters = session.query(DiscoveredParameter).filter_by(endpoint_id=endpoint.id).all()
+        sources = session.query(DiscoveryEndpointSource).filter_by(endpoint_id=endpoint.id).all()
+        assert {item.name for item in parameters} == {"q", "page", "sort"}
+        assert {item.source for item in sources} == {"link"}
+    assert window.parameter_inventory_table.rowCount() == 3
     assert window.scan_progress.value() == 100
     assert "1 findings recorded" in window.scan_status.text()
 
