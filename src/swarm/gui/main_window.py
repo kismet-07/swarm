@@ -1302,10 +1302,23 @@ class MainWindow(QMainWindow):
                         status = "awaiting_verification"
                     elif evidence.get("detection") == "active_boolean_differential":
                         digest = r"[a-f0-9]{64}"
+                        technique = evidence.get("technique")
+                        context = evidence.get("context")
+                        valid_context = (
+                            (technique == "numeric_boolean_pair" and context in (None, "numeric"))
+                            or (
+                                technique == "single_quoted_string_boolean_pair"
+                                and context == "single_quoted_string"
+                            )
+                        )
+                        values_not_stored = (
+                            evidence.get("payload_values_stored") is False
+                            or evidence.get("unmodified_parameter_values_stored") is False
+                        )
                         if (
-                            evidence.get("technique") != "numeric_boolean_pair"
+                            not valid_context
                             or evidence.get("repeatable") is not True
-                            or evidence.get("unmodified_parameter_values_stored") is not False
+                            or not values_not_stored
                             or isinstance(evidence.get("baseline_status"), bool)
                             or not isinstance(evidence.get("baseline_status"), int)
                             or not 100 <= evidence["baseline_status"] <= 599
