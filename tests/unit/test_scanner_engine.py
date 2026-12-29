@@ -218,3 +218,58 @@ def test_scanner_sends_cookie_header_on_actual_http_request():
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+
+def test_scanner_discovers_get_forms_and_static_javascript_endpoints(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        if url.endswith("/"):
+            body = (
+                b'<html><form method="get" action="/search"><input name="q"></form>'
+                b'<form method="post" action="/submit"><input name="email"></form>'
+                b'<script src="/assets/app.js"></script></html>'
+            )
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        if url.endswith("/assets/app.js"):
+            body = b"fetch('/api/profile'); axios.post('/api/update', data);"
+            return _response(url, body, content_type="application/javascript")
+        return _response(url, b"done", content_type="text/plain")
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=10)
+
+    assert "https://example.com/assets/app.js" in calls
+    assert "https://example.com/search" in calls
+    assert "https://example.com/api/profile" in calls
+    assert "https://example.com/submit" not in calls
+    assert "https://example.com/api/update" not in calls
+    assert len(result.observations) == len(calls)
+
+
+def test_scanner_discovers_sitemap_locations(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        if url.endswith("/sitemap.xml"):
+            body = (
+                b'<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                b'<url><loc>https://example.com/hidden-route</loc></url></urlset>'
+            )
+            return _response(url, body, content_type="application/xml")
+        return _response(url, b"<html></html>", headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    run_website_scan(Settings(), target, max_pages=10)
+
+    assert "https://example.com/sitemap.xml" in calls
+    assert "https://example.com/hidden-route" in calls
