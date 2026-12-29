@@ -2,7 +2,7 @@
 
 SWARM (Security Workflow and Assessment Research Management) is an independent modular desktop platform for authorized web application, API, and database security assessments. The current development target is Linux/Kali Linux.
 
-> **Repository status:** The desktop GUI, Findings workflow, same-origin crawler, concurrent initial detection worker, and dedicated native SQL Injection Workbench are implemented. The SQLi engine performs bounded GET query and supported POST form checks during general scans, plus operator-triggered GET/POST workbench assessment using boolean-differential and repeatable error-signal techniques. Other advanced SQLi capabilities remain partial or planned. The broader advanced SQLi capabilities listed in the roadmap are **not implemented** until their checkboxes are completed and verified. Do not infer support from a planned item.
+> **Repository status:** The desktop GUI, Findings workflow, same-origin crawler, two-phase Worker 1/Worker 2 scan lifecycle, and dedicated native SQL Injection Workbench are implemented. Worker 1 completes the authorized crawl and input inventory before Worker 2 begins bounded GET query and supported POST form checks. The SQLi workbench remains operator-controlled. Other advanced SQLi capabilities remain partial or planned. The broader advanced SQLi capabilities listed in the roadmap are **not implemented** until their checkboxes are completed and verified. Do not infer support from a planned item.
 
 ## Target Architecture — Product Baseline
 
@@ -10,7 +10,7 @@ This section is the product and engineering baseline for SWARM. Future implement
 
 ### Core operating model
 
-SWARM runs Worker 1 and Worker 2 **concurrently**. Worker 1 continuously crawls the authorized scope and publishes each newly discovered input to a bounded discovery queue. Worker 2 consumes those inputs immediately while the crawl continues. Bounded backpressure prevents unbounded queue growth; scan completion waits for both workers to finish.
+SWARM runs a strict two-phase scan. Worker 1 first crawls the complete authorized scope and inventories reachable pages, endpoints, GET parameters, and POST form inputs. Discovered inputs are buffered in a bounded in-memory queue; Worker 2 performs no active vulnerability probes during this phase. Only after Worker 1 completes does Worker 2 start, prioritize the buffered inputs, and run bounded initial detection. The progress bar resets between phases. Findings appear as Worker 2 validates candidates, and scan completion waits for Worker 2 to finish.
 
 ```text
                          ┌─────────────────────────┐
@@ -547,8 +547,9 @@ git pull --ff-only origin feature/gui-sqli-payload-evidence
 ## Current baseline
 
 - Development branch: `feature/gui-sqli-payload-evidence`
-- Baseline commit before this README update: `37f3f0492064ff4bbe394f8d39b9660a0faceb7e`
-- Latest recorded CI result for that baseline: 253 tests passed.
+- Latest implementation commit: `9aa67bf678b8fea41c98941c5d2d29f4cc649660`
+- Strict two-phase lifecycle is the current scan contract; older concurrent Worker 1/Worker 2 descriptions are superseded.
+- Latest user-provided Kali test run: 234 passed before interruption; two stale assertions failed and are being corrected. Do not treat that interrupted run as a passing full suite.
 - Kali VM validation of that latest SQLi build: pending user confirmation.
 
 Update this section whenever the branch baseline or verified test status changes.

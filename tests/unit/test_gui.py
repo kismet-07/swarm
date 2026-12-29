@@ -212,7 +212,7 @@ def test_scanner_activity_lists_started_urls_and_updates_http_status(window):
     url = "http://127.0.0.1/app/search/"
     window._record_scan_request_started(url)
     assert window.scan_activity.count() == 1
-    assert window.scan_activity.item(0).text() == f"SCANNING  {url}"
+    assert window.scan_activity.item(0).text() == f"WORKER 1 · CRAWLING  {url}"
 
     window._record_scan_request_completed(url, 200)
     assert window.scan_activity.count() == 1

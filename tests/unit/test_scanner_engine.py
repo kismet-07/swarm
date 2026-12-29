@@ -549,18 +549,14 @@ def test_scanner_inventories_post_form_body_parameters_without_submitting(monkey
 
 
 
-def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawling(monkeypatch):
+def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
     import json
     import queue
     from urllib.parse import parse_qs, urlsplit
     from swarm.engines.scanner import engine
     from swarm.gui.scanner_worker import scanner_process_entry
 
-    import threading
-    from swarm.gui import scanner_worker
-
     calls = []
-    probe_started = threading.Event()
     baseline = b"<html>record 7</html>"
 
     def fake_fetch(target, url, settings, cookie_header=""):
@@ -568,8 +564,6 @@ def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawlin
         if url == "http://127.0.0.1/":
             body = b'<html><a href="/item?id=7">item</a></html>'
         elif "/item?" in url:
-            if "OR+1%3D1" in url:
-                probe_started.set()
             value = parse_qs(urlsplit(url).query).get("id", ["7"])[0]
             if "OR 1=1" in value:
                 body = baseline
@@ -581,53 +575,42 @@ def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawlin
             body = b""
         return _response(url, body, headers=(("content-type", "text/html"),))
 
-    original_run = scanner_worker.run_website_scan
-
-    def gated_run(*args, **kwargs):
-        callback = kwargs["detection_callback"]
-
-        def gated_callback(url, observation, pairs):
-            callback(url, observation, pairs)
-            if "/item?" in url:
-                # Worker 1 pauses inside the discovery pipeline until Worker 2
-                # has actually issued its first boolean probe.
-                assert probe_started.wait(timeout=3)
-
-        kwargs["detection_callback"] = gated_callback
-        return original_run(*args, **kwargs)
-
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    monkeypatch.setattr(scanner_worker, "run_website_scan", gated_run)
     events = queue.Queue()
-    scanner_process_entry(events, Settings().model_dump(mode="python"), "http://127.0.0.1/", max_pages=4)
+    scanner_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/", max_pages=4,
+    )
     received = []
     while True:
         try:
             received.append(events.get_nowait())
         except queue.Empty:
             break
-    discovery_done = next(i for i, item in enumerate(received)
-                         if item.get("type") == "worker_stage"
-                         and item.get("worker") == "discovery"
-                         and item.get("state") == "completed")
-    detection_started = next(i for i, item in enumerate(received)
-                              if item.get("type") == "worker_stage"
-                              and item.get("worker") == "detection"
-                              and item.get("state") == "running")
+
+    discovery_done = next(
+        i for i, item in enumerate(received)
+        if item.get("type") == "worker_stage"
+        and item.get("worker") == "discovery"
+        and item.get("state") == "completed"
+    )
+    detection_started = next(
+        i for i, item in enumerate(received)
+        if item.get("type") == "worker_stage"
+        and item.get("worker") == "detection"
+        and item.get("state") == "running"
+    )
     first_probe = next(i for i, item in enumerate(received)
                        if item.get("type") == "detection_probe")
-    assert detection_started < discovery_done
-    assert first_probe >= 0
-    assert probe_started.is_set()
+    assert discovery_done < detection_started < first_probe
     assert any("OR+1%3D1" in url for url in calls)
+
     completed = next(item for item in received if item.get("type") == "completed")
     finding = next(item for item in completed["findings"] if item["parameter"] == "id")
     evidence = json.loads(finding["evidence_json"])
     assert evidence["detection"] == "active_boolean_differential"
     assert evidence["repeatable"] is True
     assert len([url for url in calls if "OR+1%3D" in url]) == 4
-    # The evidence stores response digests and status metadata, not the
-    # response body, original query value, or generated injection payloads.
     assert "record 7" not in finding["evidence_json"]
     assert not any(item.get("type") == "sqli_probe" for item in received), (
         "Worker 2 must not publish activity events to the operator SQLi workbench."
@@ -638,11 +621,8 @@ def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawlin
     assert all("record 7" not in item["payload"] for item in payload_evidence)
     assert evidence["payload_values_stored"] is False
     assert set(evidence).isdisjoint({"payload", "payloads", "original_value", "response_body"})
-    assert all(
-        isinstance(value, str) and len(value) == 64
-        for key in ("baseline_normalized_sha256",)
-        for value in (evidence[key],)
-    )
+    assert isinstance(evidence["baseline_normalized_sha256"], str)
+    assert len(evidence["baseline_normalized_sha256"]) == 64
 
 
 def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypatch):
