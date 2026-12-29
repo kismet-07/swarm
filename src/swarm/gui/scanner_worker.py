@@ -16,7 +16,7 @@ def scanner_process_entry(
     event_queue: Any,
     settings_data: dict[str, Any],
     target_url: str,
-    max_pages: int = 25,
+    max_pages: int = 250,
     credential_receiver: Any = None,
 ) -> None:
     cookie_header = ""
