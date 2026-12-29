@@ -661,7 +661,17 @@ def test_scanner_activity_displays_discovered_non_get_endpoint(window):
 
 
 
-def test_sql_signal_is_persisted_as_awaiting_verification(window):
+@pytest.mark.parametrize(
+    ("vendor", "signature"),
+    [
+        ("mysql", "mysql_syntax"),
+        ("firebird", "firebird_error"),
+        ("h2", "h2_error"),
+        ("snowflake", "snowflake_error"),
+        ("exasol", "exasol_error"),
+    ],
+)
+def test_sql_signal_is_persisted_as_awaiting_verification(window, vendor, signature):
     with window.database.sessions.begin() as session:
         project = Project(name="SQL signal persistence test")
         session.add(project)
@@ -684,7 +694,7 @@ def test_sql_signal_is_persisted_as_awaiting_verification(window):
     digest = "b" * 64
     evidence = (
         '{"method":"GET","detection":"passive_database_error_signal",'
-        '"vendor":"mysql","signature":"mysql_syntax",'
+        f'"vendor":"{vendor}","signature":"{signature}",'
         f'"response_body_sha256":"{digest}"' + "}"
     )
     payload = {
@@ -700,7 +710,7 @@ def test_sql_signal_is_persisted_as_awaiting_verification(window):
         }],
         "findings": [{
             "vulnerability_type": "sql_injection",
-            "title": "Database error signal (mysql)",
+            "title": f"Database error signal ({vendor})",
             "severity": "low",
             "confidence": 55,
             "endpoint": "https://example.com/search",
