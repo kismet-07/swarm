@@ -103,7 +103,7 @@ def test_scanner_rejects_encoded_path_traversal(monkeypatch):
 
 
 
-def test_scanner_skips_query_bearing_redirect_without_path_only_request(monkeypatch):
+def test_scanner_follows_same_scope_query_redirect(monkeypatch):
     from swarm.engines.scanner import engine
 
     calls = []
@@ -120,8 +120,11 @@ def test_scanner_skips_query_bearing_redirect_without_path_only_request(monkeypa
     target = ScannerTarget.from_url("http://127.0.0.1/app")
     result = run_website_scan(Settings(), target, max_pages=5)
 
-    assert calls == ["http://127.0.0.1/app"]
-    assert result.skipped_out_of_scope == 1
+    assert calls == [
+        "http://127.0.0.1/app",
+        "http://127.0.0.1/app/login?next=%2Fadmin",
+    ]
+    assert result.skipped_out_of_scope == 0
 
 def test_scanner_emits_request_start_before_fetch(monkeypatch):
     from swarm.engines.scanner import engine
@@ -156,20 +159,20 @@ def test_scanner_validates_and_passes_cookie_to_every_same_scope_request(monkeyp
 
     def fake_fetch(target, url, settings, cookie_header=""):
         calls.append((url, cookie_header))
-        if url.endswith("/"):
-            body = b'<html><a href="/private">private</a></html>'
+        if url.endswith("/private"):
+            body = b'<html><a href="/private/child">private</a></html>'
             return _response(url, body, headers=(("content-type", "text/html"),))
         return _response(url, b"done", content_type="text/plain")
 
     monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    target = ScannerTarget.from_url("https://example.com/")
+    target = ScannerTarget.from_url("https://example.com/private")
     run_website_scan(
         Settings(), target, max_pages=2,
         cookie_header="sessionid=abc123; csrftoken=xyz",
     )
     assert calls == [
-        ("https://example.com/", "sessionid=abc123; csrftoken=xyz"),
         ("https://example.com/private", "sessionid=abc123; csrftoken=xyz"),
+        ("https://example.com/private/child", "sessionid=abc123; csrftoken=xyz"),
     ]
 
 
