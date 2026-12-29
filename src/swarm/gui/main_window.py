@@ -1572,8 +1572,13 @@ class MainWindow(QMainWindow):
                     if evidence.get("detection") == "passive_database_error_signal":
                         if (
                             evidence.get("vendor") not in {
-                                "mysql", "postgresql", "microsoft_sql_server",
-                                "oracle", "sqlite", "ibm_db2",
+                                "mysql", "postgresql", "microsoft_sql_server", "oracle",
+                                "sqlite", "ibm_db2", "firebird", "sap_maxdb", "sybase_ase",
+                                "microsoft_access", "hsqldb", "h2", "apache_derby",
+                                "informix", "monetdb", "vertica", "cockroachdb", "tidb",
+                                "presto", "trino", "clickhouse", "redshift", "snowflake",
+                                "sap_hana", "cubrid", "altibase", "mimer", "crate",
+                                "interbase", "frontbase", "ingres", "teradata", "exasol",
                             }
                             or not isinstance(evidence.get("signature"), str)
                             or not re.fullmatch(r"[a-z0-9_]{1,64}", evidence["signature"])
