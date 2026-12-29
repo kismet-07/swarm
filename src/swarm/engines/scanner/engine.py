@@ -133,7 +133,23 @@ def _request_url(target: ScannerTarget, url: str) -> tuple[str, str]:
     return request_target, path
 
 
-def _fetch(target: ScannerTarget, url: str, settings: Settings) -> ScannerObservation:
+def validate_cookie_header(value: str | None) -> str:
+    """Validate a user-supplied Cookie header without persisting or logging it."""
+    if value is None or value == "":
+        return ""
+    if not isinstance(value, str) or len(value) > 4096:
+        raise ValueError("Cookie header is invalid or exceeds 4096 characters.")
+    if not value.isascii() or any(ord(char) < 0x20 or ord(char) == 0x7f for char in value):
+        raise ValueError("Cookie header contains invalid control or non-ASCII characters.")
+    pair = r"[A-Za-z0-9!#$%&'*+.^_|~-]+=[^\\s;,\\x00-\\x1f\\x7f]+"
+    if not re.fullmatch(pair + r"(?:;\\s*" + pair + r")*", value):
+        raise ValueError("Enter cookies as name=value pairs separated by semicolons.")
+    return value
+
+
+def _fetch(
+    target: ScannerTarget, url: str, settings: Settings, cookie_header: str = ""
+) -> ScannerObservation:
     request_target, _path = _request_url(target, url)
     pinned_ip = _resolve_pinned_ip(target)
     started = time.monotonic()
@@ -157,7 +173,8 @@ def _fetch(target: ScannerTarget, url: str, settings: Settings) -> ScannerObserv
             "User-Agent: SWARM-WebsiteScanner/0.1\r\n"
             "Accept: text/html,application/xhtml+xml,application/json;q=0.8,*/*;q=0.5\r\n"
             "Accept-Encoding: identity\r\n"
-            "Connection: close\r\n\r\n"
+            + (f"Cookie: {cookie_header}\r\n" if cookie_header else "")
+            + "Connection: close\r\n\r\n"
         ).encode("ascii")
         connection_socket.sendall(request)
         response = http.client.HTTPResponse(connection_socket)
@@ -191,8 +208,10 @@ def run_website_scan(
     max_pages: int = _MAX_PAGES,
     progress_callback=None,
     request_callback=None,
+    cookie_header: str | None = None,
 ) -> ScannerResult:
     """Crawl same-scope HTML pages with bounded GET-only requests."""
+    cookie_header = validate_cookie_header(cookie_header)
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or not 1 <= max_pages <= _MAX_PAGES:
         raise ValueError(f"max_pages must be between 1 and {_MAX_PAGES}")
     queue: deque[tuple[str, int]] = deque([(target.target_url, 0)])
@@ -209,7 +228,7 @@ def run_website_scan(
         visited.add(url)
         if request_callback is not None:
             request_callback(url)
-        observation = _fetch(target, url, settings)
+        observation = _fetch(target, url, settings, cookie_header)
         observations.append(observation)
         if progress_callback is not None:
             progress_callback(len(observations), max_pages, url, observation.status_code)
