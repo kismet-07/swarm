@@ -919,6 +919,10 @@ class MainWindow(QMainWindow):
         self._validate_scanner_url(self._scan_target, url)
         if url in self._scan_activity_rows:
             return
+        # Keep the live widget bounded even when a large site exposes thousands
+        # of form/API candidates. The scanner still processes its bounded queue.
+        if self.scan_activity.count() >= 1000:
+            return
         row = self.scan_activity.count()
         names = ", ".join(parameters[:12])
         suffix = f" · params: {names}" if names else ""
