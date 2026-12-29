@@ -652,6 +652,8 @@ def test_worker_two_detects_repeatable_boolean_sqli_in_post_search_form(monkeypa
                     b'<input type="hidden" name="page" value="lookup.php">'
                     b'<input type="hidden" name="csrf_token" value="csrf-value">'
                     b'<input type="text" name="username">'
+                    b'<input type="radio" name="answer" value="1">'
+                    b'<input type="submit" name="client_side_control_challenge_php_submit_button" value="Submit">'
                     b'<input type="submit" name="submit" value="Search">'
                     b'</form></html>')
         else:
@@ -661,6 +663,8 @@ def test_worker_two_detects_repeatable_boolean_sqli_in_post_search_form(monkeypa
     def fake_post(target, url, settings, method="GET", headers=(), body="", cookie_header=""):
         fields = parse_qs(body)
         assert fields.get("csrf_token") == ["csrf-value"]
+        assert "answer" not in fields
+        assert "client_side_control_challenge_php_submit_button" not in fields
         value = fields.get("username", [""])[0]
         if value.endswith("' OR '1'='1"):
             response = b"<html>matching user</html>"

@@ -154,13 +154,13 @@ def scanner_process_entry(
             if not (parameter_names & {'id', 'user_id', 'userid', 'username', 'search', 'q', 'query', 'lookup', 'product_id', 'item_id', 'isbn', 'bookisbn'}
                     or any(item.input_type == 'search' for item in parameters)):
                 continue
-            if (parameter_names & {'delete', 'delete_account', 'purchase', 'checkout', 'transfer', 'confirm_purchase', 'answer'}
-                    or any('challenge' in name for name in parameter_names)):
+            if parameter_names & {'delete', 'delete_account', 'purchase', 'checkout', 'transfer', 'confirm_purchase'}:
                 continue
             for item in parameters:
                 name = item.name
                 input_type = item.input_type.lower()
-                if (not name or len(name) > 128 or any(ord(char) < 0x20 or ord(char) == 0x7f for char in name) or item.location != 'body'):
+                if (not name or len(name) > 128 or any(ord(char) < 0x20 or ord(char) == 0x7f for char in name)
+                        or item.location != 'body' or name.lower() == 'answer' or 'challenge' in name.lower()):
                     continue
                 if re.search(r'(?i)(pass(?:word)?|token|secret|session|auth|csrf|key|cookie|credential|email)', name):
                     if input_type == 'hidden' and re.search(r'(?i)(csrf|_token$)', name):
