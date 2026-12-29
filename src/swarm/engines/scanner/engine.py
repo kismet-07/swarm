@@ -4,8 +4,8 @@ The worker discovers HTML routes, GET form actions, JavaScript endpoint
 candidates, robots.txt declarations, and sitemap locations. It displays but
 does not submit non-GET form/API candidates. Redirects and every request are
 revalidated against the exact target scope and use DNS-pinned sockets.
-Security-header checks are passive. Active SQLi checks use bounded, repeatable
-boolean probes only for numeric values observed in actual GET URLs.
+Security-header checks are passive. Active SQLi checks use bounded, repeatable boolean and error-signal probes
+only for observed GET parameters.
 """
 from __future__ import annotations
 

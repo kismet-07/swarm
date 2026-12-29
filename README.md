@@ -2,7 +2,7 @@
 
 SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
 
-> **Current status:** SWARM's general website Scanner now performs bounded same-origin discovery across deeper HTML routes, GET forms, static JavaScript endpoint references, robots.txt, and sitemap documents. It supports an optional visible session-cookie field and uses DNS-pinned requests with strict host/port/path scope enforcement. Findings are paginated to keep the GUI responsive. Current active vulnerability detection remains limited to HTTP security-header checks; broad route discovery is not yet equivalent to SQLi, XSS, access-control, or business-logic testing. The specialized SQL Injection engine is a separate development priority.
+> **Current status:** SWARM's general website Scanner now performs bounded same-origin discovery across deeper HTML routes, GET forms, static JavaScript endpoint references, robots.txt, and sitemap documents. It supports an optional visible session-cookie field and uses DNS-pinned requests with strict host/port/path scope enforcement. Findings are paginated to keep the GUI responsive. Current active vulnerability detection remains limited to HTTP security-header checks; broad route discovery is not yet equivalent to SQLi, XSS, access-control, or business-logic testing. The dedicated SQLi assessment currently supports repeatable GET boolean-differential checks and baseline-correlated database error-signal probes. Error-based results are candidates requiring independent verification; POST assessment, broader DBMS-specific techniques, enumeration, and extraction remain in development.
 
 ## Approved architecture
 
