@@ -497,7 +497,8 @@ class MainWindow(QMainWindow):
                 records.extend(("finding", item) for item in finding_rows)
                 remaining -= len(finding_rows)
             parameter_offset = max(0, offset - finding_total)
-            if remaining:                parameter_rows = session.execute(
+            if remaining:
+                parameter_rows = session.execute(
                     select(
                         DiscoveredParameter.id,
                         DiscoveredEndpoint.method,
