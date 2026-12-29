@@ -302,7 +302,7 @@ def test_clear_findings_no_keeps_existing_records(window, monkeypatch):
         assert session.query(SecurityFinding).count() == 1
 
 
-def test_clear_findings_preserves_assessment_data_and_schema(window, monkeypatch):
+def test_clear_findings_preserves_http_history_and_schema_but_clears_discovery(window, monkeypatch):
     finding_id = _insert_finding(window)
     with window.database.sessions.begin() as session:
         finding = session.get(SecurityFinding, finding_id)
@@ -343,8 +343,8 @@ def test_clear_findings_preserves_assessment_data_and_schema(window, monkeypatch
     with window.database.sessions() as session:
         assert session.query(SecurityFinding).count() == 0
         assert session.query(HttpObservation).count() == 1
-        assert session.query(DiscoveredEndpoint).count() == 1
-        assert session.query(DiscoveryEndpointSource).count() == 1
+        assert session.query(DiscoveredEndpoint).count() == 0
+        assert session.query(DiscoveryEndpointSource).count() == 0
         assert session.query(Project).count() == 1
         assert session.query(Target).count() == 1
         assert session.query(AuthorizationGrant).count() == 1
