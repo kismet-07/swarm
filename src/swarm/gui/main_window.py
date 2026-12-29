@@ -850,6 +850,22 @@ class MainWindow(QMainWindow):
                     except ValueError:
                         self._finish_scan_error("InvalidWorkerURL")
                         return
+            elif event.get("type") == "candidate":
+                method = event.get("method")
+                url = event.get("url")
+                parameters = event.get("parameters")
+                if (
+                    isinstance(method, str) and method in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+                    and isinstance(url, str) and len(url) <= 2048
+                    and isinstance(parameters, list) and len(parameters) <= 256
+                    and all(isinstance(name, str) and len(name) <= 256 for name in parameters)
+                    and self._scan_target is not None
+                ):
+                    try:
+                        self._record_scan_candidate(method, url, parameters)
+                    except ValueError:
+                        self._finish_scan_error("InvalidWorkerCandidate")
+                        return
             elif event.get("type") == "progress":
                 done, status, url = event.get("done"), event.get("status"), event.get("url")
                 if (
@@ -882,11 +898,26 @@ class MainWindow(QMainWindow):
             raise ValueError("No active scan target.")
         self._validate_scanner_url(self._scan_target, url)
         if url in self._scan_activity_rows:
+            row = self._scan_activity_rows[url]
+            self.scan_activity.item(row).setText(f"SCANNING  {url}")
             return
         row = self.scan_activity.count()
         self.scan_activity.addItem(f"SCANNING  {url}")
         self._scan_activity_rows[url] = row
         self.scan_activity.scrollToBottom()
+
+    def _record_scan_candidate(self, method: str, url: str, parameters: list[str]) -> None:
+        """Show discovered endpoints, including methods intentionally not submitted."""
+        if self._scan_target is None:
+            raise ValueError("No active scan target.")
+        self._validate_scanner_url(self._scan_target, url)
+        if url in self._scan_activity_rows:
+            return
+        row = self.scan_activity.count()
+        names = ", ".join(parameters[:12])
+        suffix = f" · params: {names}" if names else ""
+        self.scan_activity.addItem(f"DISCOVERED {method}  {url}{suffix}")
+        self._scan_activity_rows[url] = row
 
     def _record_scan_request_completed(self, url: str, status: int) -> None:
         """Update the matching activity row with the HTTP response status."""
