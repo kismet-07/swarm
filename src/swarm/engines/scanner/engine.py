@@ -20,13 +20,20 @@ from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from swarm.config import Settings
-from swarm.engines.discovery import parse_html_document
+from swarm.engines.discovery import (
+    parse_html_document,
+    parse_javascript_endpoints,
+    parse_robots_txt,
+    parse_sitemap_xml,
+)
 from swarm.security.scanner_scope import ScannerTarget
 from swarm.security.scope import ScopeViolation
 
-_MAX_PAGES = 25
-_MAX_DEPTH = 2
-_MAX_LINKS_PER_PAGE = 200
+_MAX_PAGES = 250
+_MAX_DEPTH = 5
+_MAX_LINKS_PER_PAGE = 1000
+_MAX_QUEUED_URLS = 5000
+_MAX_SCRIPT_FETCHES = 100
 _MAX_URL_LENGTH = 2048
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _SECURITY_HEADERS = {
@@ -216,10 +223,65 @@ def run_website_scan(
         raise ValueError(f"max_pages must be between 1 and {_MAX_PAGES}")
     queue: deque[tuple[str, int]] = deque([(target.target_url, 0)])
     queued = {target.target_url}
+    script_urls: set[str] = set()
+    discovery_seeds: list[str] = []
+    skipped_discovery = 0
+
+    # Bootstrap standard discovery files only when they fall inside the exact
+    # configured path scope. Robots rules are metadata, never authorization.
+    for well_known in ("/robots.txt", "/sitemap.xml"):
+        candidate = urlunsplit((target.scheme, target.netloc, well_known, "", ""))
+        try:
+            _request_url(target, candidate)
+        except ScopeViolation:
+            continue
+        discovery_seeds.append(candidate)
     visited: set[str] = set()
     observations: list[ScannerObservation] = []
     findings: dict[tuple[str, str], ScannerFinding] = {}
     skipped = 0
+
+    # Discovery bootstrap files are processed before ordinary page crawling.
+    for seed in discovery_seeds:
+        if len(observations) >= max_pages:
+            break
+        if request_callback is not None:
+            request_callback(seed)
+        try:
+            observation = _fetch(target, seed, settings, cookie_header)
+        except RuntimeError:
+            skipped_discovery += 1
+            continue
+        observations.append(observation)
+        media = observation.content_type.split(";", 1)[0].strip().lower()
+        if seed.endswith("/robots.txt") and media in {"text/plain", "application/octet-stream"}:
+            try:
+                robots = parse_robots_txt(observation.body.decode("utf-8", errors="replace"), seed)
+                for sitemap_url in robots.sitemaps:
+                    try:
+                        _request_url(target, sitemap_url)
+                    except ScopeViolation:
+                        skipped_discovery += 1
+                        continue
+                    if sitemap_url not in queued and len(queued) < _MAX_QUEUED_URLS:
+                        queued.add(sitemap_url)
+                        queue.append((sitemap_url, 0))
+            except (TypeError, ValueError):
+                pass
+        elif seed.endswith("/sitemap.xml") and media in {"application/xml", "text/xml", "application/octet-stream"}:
+            try:
+                sitemap = parse_sitemap_xml(observation.body.decode("utf-8", errors="replace"), seed)
+                for location in sitemap.locations:
+                    try:
+                        _request_url(target, location)
+                    except ScopeViolation:
+                        skipped_discovery += 1
+                        continue
+                    if location not in queued and len(queued) < _MAX_QUEUED_URLS:
+                        queued.add(location)
+                        queue.append((location, 0))
+            except (TypeError, ValueError):
+                pass
 
     while queue and len(observations) < max_pages:
         url, depth = queue.popleft()
@@ -278,6 +340,36 @@ def run_website_scan(
             document = parse_html_document(observation.body.decode("utf-8", errors="replace"), url)
         except (TypeError, ValueError):
             continue
+        # Discover static JavaScript endpoints and same-scope script resources.
+        script_refs = re.findall(
+            r"""<script\\b[^>]*\\bsrc\\s*=\\s*['"]([^'"]{1,2048})['"]""",
+            observation.body.decode("utf-8", errors="replace"),
+            flags=re.IGNORECASE,
+        )
+        for raw_script in script_refs[:_MAX_SCRIPT_FETCHES]:
+            script_url = urljoin(url, raw_script)
+            try:
+                _request_url(target, script_url)
+            except ScopeViolation:
+                skipped += 1
+                continue
+            if script_url not in queued and len(queued) < _MAX_QUEUED_URLS:
+                queued.add(script_url)
+                queue.append((script_url, depth + 1))
+
+        for candidate in document.forms:
+            # GET forms are safe to discover and crawl; POST forms are recorded
+            # as candidates but never submitted by this passive discovery stage.
+            if candidate.method == "GET":
+                try:
+                    _request_url(target, candidate.url)
+                except ScopeViolation:
+                    skipped += 1
+                    continue
+                if candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
+                    queued.add(candidate.url)
+                    queue.append((candidate.url, depth + 1))
+
         for candidate in document.links[:_MAX_LINKS_PER_PAGE]:
             candidate_parts = urlsplit(candidate.url)
             # Do not replay query-string values or silently turn a parameterized
@@ -292,7 +384,7 @@ def run_website_scan(
             except ScopeViolation:
                 skipped += 1
                 continue
-            if safe_url not in queued and len(queued) < 500:
+            if safe_url not in queued and len(queued) < _MAX_QUEUED_URLS:
                 queued.add(safe_url)
                 queue.append((safe_url, depth + 1))
 
@@ -301,5 +393,5 @@ def run_website_scan(
         observations=tuple(observations),
         findings=tuple(findings.values()),
         discovered_urls=tuple(sorted(visited)),
-        skipped_out_of_scope=skipped,
+        skipped_out_of_scope=skipped + skipped_discovery,
     )
