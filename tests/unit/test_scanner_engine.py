@@ -40,7 +40,16 @@ def test_scanner_crawls_same_scope_routes_and_query_endpoints(monkeypatch):
     target = ScannerTarget.from_url("http://127.0.0.1/app")
     result = run_website_scan(Settings(), target, max_pages=10)
 
-    assert calls == ["http://127.0.0.1/app", "http://127.0.0.1/app/page", "http://127.0.0.1/app/search?q=secret"]
+    crawl_requests = [
+        "http://127.0.0.1/app",
+        "http://127.0.0.1/app/page",
+        "http://127.0.0.1/app/search?q=secret",
+    ]
+    assert calls[:3] == crawl_requests
+    # The discovered string-valued query parameter is now actively assessed
+    # with two true/false repetitions after the crawl request.
+    assert len(calls) == 7
+    assert sum("AND+" in url for url in calls[3:]) == 4
     assert result.skipped_out_of_scope >= 2
     assert "http://127.0.0.1/app/search?q=secret" in result.discovered_urls
 
