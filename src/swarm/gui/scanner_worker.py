@@ -6,6 +6,7 @@ Only bounded, body-free metadata crosses the process boundary.
 from __future__ import annotations
 
 from typing import Any
+import json
 
 from swarm.config import Settings
 from swarm.engines.scanner import run_website_scan
@@ -148,15 +149,19 @@ def sqli_assessment_process_entry(
             _fetch,
         )
 
-        def report_payload(method, name, payload, condition, repetition, status):
+        from swarm.engines.sql.dbms import fingerprint_from_signals, DBMS_PROFILES
+        from swarm.engines.sql.signals import analyze_sql_error_signals
+        used_payloads = []
+
+        def report_payload(method, name, payload, condition, repetition, status_code):
+            used_payloads.append({
+                "method": method, "parameter": name, "payload": payload,
+                "condition": condition, "repetition": repetition, "status": status_code,
+            })
             event_queue.put({
-                "type": "sqli_payload",
-                "method": method[:10],
-                "parameter": name[:128],
-                "payload": payload[:256],
-                "condition": condition[:10],
-                "repetition": repetition,
-                "status": status,
+                "type": "sqli_probe",
+                "technique": "boolean" if condition in {"true", "false"} else "error",
+                "repetition": repetition, "status": status_code,
             })
 
         event_queue.put({"type": "request_started", "url": start_url[:2048]})
@@ -165,6 +170,10 @@ def sqli_assessment_process_entry(
             "type": "progress", "done": 1, "maximum": 1,
             "url": start_url[:2048], "status": baseline.status_code,
         })
+        baseline_signals = analyze_sql_error_signals(baseline.body.decode("utf-8", errors="replace")).signals
+        fingerprint = fingerprint_from_signals(baseline_signals)
+        event_queue.put({"type": "sqli_dbms", "name": fingerprint.display_name, "confidence": fingerprint.confidence})
+        event_queue.put({"type": "sqli_stage", "message": "Running boolean-based compatibility checks"})
         findings = []
         boolean_finding = _active_get_boolean_finding(
             target, start_url, parameter, baseline, settings,
@@ -172,12 +181,26 @@ def sqli_assessment_process_entry(
         )
         if boolean_finding is not None:
             findings.append(boolean_finding)
+        event_queue.put({"type": "sqli_stage", "message": "Checking database-specific error signatures"})
         error_finding = _active_get_error_finding(
             target, start_url, parameter, baseline, settings,
             cookie_header, payload_callback=report_payload,
         )
         if error_finding is not None:
             findings.append(error_finding)
+            try:
+                evidence = json.loads(error_finding.evidence_json)
+                vendors = {x.get("vendor") for x in evidence.get("dbms_signals", [])}
+                if len(vendors) == 1:
+                    profile = DBMS_PROFILES.get(next(iter(vendors)))
+                    if profile:
+                        event_queue.put({"type": "sqli_dbms", "name": profile.display_name, "confidence": "probable"})
+            except (TypeError, ValueError, KeyError):
+                pass
+        if boolean_finding is not None:
+            for item in used_payloads:
+                if item["condition"] in {"true", "false"}:
+                    event_queue.put({"type": "sqli_payload_evidence", **item})
         event_queue.put({
             "type": "completed",
             "target_url": target.target_url,

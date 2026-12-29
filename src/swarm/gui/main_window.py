@@ -1174,6 +1174,27 @@ class MainWindow(QMainWindow):
                     except ValueError:
                         self._finish_scan_error("InvalidWorkerURL")
                         return
+            elif event.get("type") == "sqli_dbms":
+                name, confidence = event.get("name"), event.get("confidence")
+                if isinstance(name, str) and len(name) <= 80 and confidence in {"unknown", "low", "possible", "probable", "identified"}:
+                    self.sqli_activity.addItem(f"DBMS fingerprint: {name} ({confidence})")
+                    self.sqli_activity.scrollToBottom()
+            elif event.get("type") == "sqli_stage":
+                message = event.get("message")
+                if isinstance(message, str) and 0 < len(message) <= 160:
+                    self.sqli_activity.addItem(message)
+                    self.sqli_activity.scrollToBottom()
+            elif event.get("type") == "sqli_probe":
+                technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
+                if technique in {"boolean", "error"} and isinstance(repetition, int) and not isinstance(repetition, bool) and repetition in {1, 2} and isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
+                    self.sqli_activity.addItem(f"Testing {technique}-based technique [{repetition}/2] · HTTP {status}")
+                    self.sqli_activity.scrollToBottom()
+            elif event.get("type") == "sqli_payload_evidence":
+                method, parameter = event.get("method"), event.get("parameter")
+                payload, condition = event.get("payload"), event.get("condition")
+                if method == "GET" and isinstance(parameter, str) and 0 < len(parameter) <= 128 and isinstance(payload, str) and 0 < len(payload) <= 256 and condition in {"true", "false"}:
+                    self.sqli_activity.addItem(f"CONFIRMED PAYLOAD · GET {parameter}={payload!r} [{condition.upper()}]")
+                    self.sqli_activity.scrollToBottom()
             elif event.get("type") == "sqli_payload":
                 method = event.get("method")
                 parameter = event.get("parameter")

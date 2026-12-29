@@ -61,3 +61,16 @@ def test_merge_rejects_invalid_items():
 
 def test_result_is_immutable_and_empty_by_default():
     assert SqlErrorAnalysis(signals=()).suspicious is False
+
+
+def test_detects_extended_dbms_error_signatures():
+    samples = [
+        ("Dynamic SQL Error SQLCODE = -104", "firebird"),
+        ("org.h2.jdbc.JdbcSQLSyntaxError: invalid SQL", "h2"),
+        ("org.hsqldb.jdbc.JDBCException: invalid SQL", "hsqldb"),
+        ("DB::Exception: Syntax error", "clickhouse"),
+        ("TrinoException: invalid query", "trino"),
+        ("SQL compilation error: invalid expression", "snowflake"),
+    ]
+    for body, vendor in samples:
+        assert any(x.vendor == vendor for x in analyze_sql_error_signals(body).signals)
