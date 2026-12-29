@@ -217,71 +217,30 @@ def run_website_scan(
     request_callback=None,
     cookie_header: str | None = None,
 ) -> ScannerResult:
-    """Crawl same-scope HTML pages with bounded GET-only requests."""
+    """Discover and crawl bounded same-scope pages, scripts, forms and sitemaps."""
     cookie_header = validate_cookie_header(cookie_header)
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or not 1 <= max_pages <= _MAX_PAGES:
         raise ValueError(f"max_pages must be between 1 and {_MAX_PAGES}")
+
     queue: deque[tuple[str, int]] = deque([(target.target_url, 0)])
     queued = {target.target_url}
-    script_urls: set[str] = set()
-    discovery_seeds: list[str] = []
-    skipped_discovery = 0
-
-    # Bootstrap standard discovery files only when they fall inside the exact
-    # configured path scope. Robots rules are metadata, never authorization.
-    for well_known in ("/robots.txt", "/sitemap.xml"):
-        candidate = urlunsplit((target.scheme, target.netloc, well_known, "", ""))
-        try:
-            _request_url(target, candidate)
-        except ScopeViolation:
-            continue
-        discovery_seeds.append(candidate)
     visited: set[str] = set()
     observations: list[ScannerObservation] = []
     findings: dict[tuple[str, str], ScannerFinding] = {}
     skipped = 0
+    script_fetches = 0
 
-    # Discovery bootstrap files are processed before ordinary page crawling.
-    for seed in discovery_seeds:
-        if len(observations) >= max_pages:
-            break
-        if request_callback is not None:
-            request_callback(seed)
+    # Standard discovery files are queued after the root page so the entry
+    # point is always assessed first. Robots rules are metadata, not permission.
+    for path in ("/robots.txt", "/sitemap.xml"):
+        candidate = urlunsplit((target.scheme, target.netloc, path, "", ""))
         try:
-            observation = _fetch(target, seed, settings, cookie_header)
-        except RuntimeError:
-            skipped_discovery += 1
+            _request_url(target, candidate)
+        except ScopeViolation:
             continue
-        observations.append(observation)
-        media = observation.content_type.split(";", 1)[0].strip().lower()
-        if seed.endswith("/robots.txt") and media in {"text/plain", "application/octet-stream"}:
-            try:
-                robots = parse_robots_txt(observation.body.decode("utf-8", errors="replace"), seed)
-                for sitemap_url in robots.sitemaps:
-                    try:
-                        _request_url(target, sitemap_url)
-                    except ScopeViolation:
-                        skipped_discovery += 1
-                        continue
-                    if sitemap_url not in queued and len(queued) < _MAX_QUEUED_URLS:
-                        queued.add(sitemap_url)
-                        queue.append((sitemap_url, 0))
-            except (TypeError, ValueError):
-                pass
-        elif seed.endswith("/sitemap.xml") and media in {"application/xml", "text/xml", "application/octet-stream"}:
-            try:
-                sitemap = parse_sitemap_xml(observation.body.decode("utf-8", errors="replace"), seed)
-                for location in sitemap.locations:
-                    try:
-                        _request_url(target, location)
-                    except ScopeViolation:
-                        skipped_discovery += 1
-                        continue
-                    if location not in queued and len(queued) < _MAX_QUEUED_URLS:
-                        queued.add(location)
-                        queue.append((location, 0))
-            except (TypeError, ValueError):
-                pass
+        if candidate not in queued:
+            queued.add(candidate)
+            queue.append((candidate, 0))
 
     while queue and len(observations) < max_pages:
         url, depth = queue.popleft()
@@ -290,17 +249,21 @@ def run_website_scan(
         visited.add(url)
         if request_callback is not None:
             request_callback(url)
-        observation = _fetch(target, url, settings, cookie_header)
+        try:
+            observation = _fetch(target, url, settings, cookie_header)
+        except RuntimeError:
+            skipped += 1
+            continue
         observations.append(observation)
         if progress_callback is not None:
             progress_callback(len(observations), max_pages, url, observation.status_code)
+
         response_headers = {name: value for name, value in observation.headers}
         for header, (title, severity) in _SECURITY_HEADERS.items():
             if header == "strict-transport-security" and target.scheme != "https":
                 continue
             if header not in response_headers:
-                key = (url, header)
-                findings[key] = ScannerFinding(
+                findings[(url, header)] = ScannerFinding(
                     vulnerability_type="security_misconfiguration",
                     title=title,
                     severity=severity,
@@ -314,57 +277,92 @@ def run_website_scan(
             location = response_headers.get("location")
             if location and len(location) <= _MAX_URL_LENGTH:
                 redirected = urljoin(url, location)
-                redirect_parts = urlsplit(redirected)
-                # A query-bearing redirect is not converted into a different,
-                # query-free endpoint. Parameter handling belongs to a later
-                # dedicated engine, so skip this redirect candidate entirely.
-                if redirect_parts.query:
-                    skipped += 1
-                    continue
-                redirected = urlunsplit((redirect_parts.scheme, redirect_parts.netloc, redirect_parts.path, "", ""))
                 try:
                     _request_url(target, redirected)
                 except ScopeViolation:
                     skipped += 1
                 else:
-                    if redirected not in queued and len(queued) < 500:
+                    if redirected not in queued and len(queued) < _MAX_QUEUED_URLS:
                         queued.add(redirected)
                         queue.appendleft((redirected, depth))
             continue
-        if depth >= _MAX_DEPTH:
-            continue
+
         media_type = observation.content_type.split(";", 1)[0].strip().lower()
         decoded_body = observation.body.decode("utf-8", errors="replace")
+
+        if urlsplit(url).path.lower().endswith("/robots.txt"):
+            try:
+                robots = parse_robots_txt(decoded_body, url)
+            except (TypeError, ValueError):
+                robots = None
+            if robots is not None:
+                for sitemap_url in robots.sitemaps:
+                    try:
+                        _request_url(target, sitemap_url)
+                    except ScopeViolation:
+                        skipped += 1
+                        continue
+                    if sitemap_url not in queued and len(queued) < _MAX_QUEUED_URLS:
+                        queued.add(sitemap_url)
+                        queue.append((sitemap_url, 0))
+            continue
+
+        if "sitemap" in urlsplit(url).path.lower() and media_type in {
+            "application/xml", "text/xml", "application/octet-stream", ""
+        }:
+            try:
+                sitemap = parse_sitemap_xml(decoded_body, url)
+            except (TypeError, ValueError):
+                sitemap = None
+            if sitemap is not None:
+                for location in sitemap.locations:
+                    try:
+                        _request_url(target, location)
+                    except ScopeViolation:
+                        skipped += 1
+                        continue
+                    if location not in queued and len(queued) < _MAX_QUEUED_URLS:
+                        queued.add(location)
+                        queue.append((location, 0))
+            continue
+
+        if depth >= _MAX_DEPTH:
+            continue
+
         if media_type in {"application/javascript", "text/javascript", "application/x-javascript"} or urlsplit(url).path.lower().endswith(".js"):
             try:
                 js_candidates = parse_javascript_endpoints(decoded_body, url)
             except (TypeError, ValueError):
                 continue
-            for js_candidate in js_candidates:
+            for candidate in js_candidates:
                 try:
-                    _request_url(target, js_candidate.url)
+                    _request_url(target, candidate.url)
                 except ScopeViolation:
                     skipped += 1
                     continue
-                # Only GET endpoints are fetched. Mutating methods are discovered
-                # but never invoked by the crawler.
-                if js_candidate.method == "GET" and js_candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
-                    queued.add(js_candidate.url)
-                    queue.append((js_candidate.url, depth + 1))
+                if candidate.method == "GET" and candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
+                    queued.add(candidate.url)
+                    queue.append((candidate.url, depth + 1))
             continue
+
         if media_type not in {"text/html", "application/xhtml+xml"}:
             continue
+
         try:
             document = parse_html_document(decoded_body, url)
         except (TypeError, ValueError):
             continue
-        # Discover static JavaScript endpoints and same-scope script resources.
+
+        # Fetch same-scope script resources, then parse their static endpoint
+        # references. Dynamic JavaScript is intentionally not executed.
         script_refs = re.findall(
             r"""<script\\b[^>]*\\bsrc\\s*=\\s*['"]([^'"]{1,2048})['"]""",
-            observation.body.decode("utf-8", errors="replace"),
+            decoded_body,
             flags=re.IGNORECASE,
         )
-        for raw_script in script_refs[:_MAX_SCRIPT_FETCHES]:
+        for raw_script in script_refs:
+            if script_fetches >= _MAX_SCRIPT_FETCHES:
+                break
             script_url = urljoin(url, raw_script)
             try:
                 _request_url(target, script_url)
@@ -374,42 +372,36 @@ def run_website_scan(
             if script_url not in queued and len(queued) < _MAX_QUEUED_URLS:
                 queued.add(script_url)
                 queue.append((script_url, depth + 1))
+                script_fetches += 1
 
-        for candidate in document.forms:
-            # GET forms are safe to discover and crawl; POST forms are recorded
-            # as candidates but never submitted by this passive discovery stage.
-            if candidate.method == "GET":
-                try:
-                    _request_url(target, candidate.url)
-                except ScopeViolation:
-                    skipped += 1
-                    continue
-                if candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
-                    queued.add(candidate.url)
-                    queue.append((candidate.url, depth + 1))
-
-        for candidate in document.links[:_MAX_LINKS_PER_PAGE]:
-            candidate_parts = urlsplit(candidate.url)
-            # Do not replay query-string values or silently turn a parameterized
-            # URL into a different path-only endpoint. Query handling belongs
-            # to the dedicated SQLi/XSS engines.
-            if candidate_parts.query:
-                skipped += 1
+        # GET forms are discoverable and can be crawled. POST/PUT/etc forms
+        # are inventoried later but never submitted by this discovery worker.
+        for form in document.forms:
+            if form.method != "GET":
                 continue
-            safe_url = urlunsplit((candidate_parts.scheme, candidate_parts.netloc, candidate_parts.path, "", ""))
             try:
-                _request_url(target, safe_url)
+                _request_url(target, form.url)
             except ScopeViolation:
                 skipped += 1
                 continue
-            if safe_url not in queued and len(queued) < _MAX_QUEUED_URLS:
-                queued.add(safe_url)
-                queue.append((safe_url, depth + 1))
+            if form.url not in queued and len(queued) < _MAX_QUEUED_URLS:
+                queued.add(form.url)
+                queue.append((form.url, depth + 1))
+
+        for candidate in document.links[:_MAX_LINKS_PER_PAGE]:
+            try:
+                _request_url(target, candidate.url)
+            except ScopeViolation:
+                skipped += 1
+                continue
+            if candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
+                queued.add(candidate.url)
+                queue.append((candidate.url, depth + 1))
 
     return ScannerResult(
         target_url=target.target_url,
         observations=tuple(observations),
         findings=tuple(findings.values()),
         discovered_urls=tuple(sorted(visited)),
-        skipped_out_of_scope=skipped + skipped_discovery,
+        skipped_out_of_scope=skipped,
     )
