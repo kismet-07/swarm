@@ -985,3 +985,21 @@ def test_worker_two_candidate_is_persisted_before_scan_completion(window):
     assert window.findings_table.item(0, 0).text() == "HIGH"
     assert window.findings_table.item(0, 5).text() == "Awaiting Verification"
     assert window.findings_table.item(0, 0).background().color().name() == "#dc2626"
+    error_evidence = json.dumps({
+        "method": "GET", "detection": "active_error_signal",
+        "technique": "repeatable_quote_error_probe",
+        "dbms_signals": [{"vendor": "mysql", "signature": "mysql_syntax"}],
+        "baseline_dbms_signals": [], "probe_statuses": [200, 200, 200, 200],
+        "repeatable": True, "payload_values_stored": False,
+        "confirmation": "candidate_requires_independent_verification",
+    })
+    error_event = {
+        "endpoint": "http://127.0.0.1/item", "parameter": "id",
+        "title": "Possible error-based SQL injection (mysql)",
+        "severity": "medium", "confidence": 65,
+        "summary": "A repeatable DBMS error signature appeared after quote probes.",
+        "evidence_json": error_evidence,
+    }
+    assert window._persist_live_detection_candidate(error_event)
+    with window.database.sessions() as session:
+        assert session.query(SecurityFinding).count() == 2

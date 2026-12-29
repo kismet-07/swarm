@@ -1374,6 +1374,18 @@ class MainWindow(QMainWindow):
                 parameter = event.get("parameter")
                 if isinstance(parameter, str) and len(parameter) <= 128 and self.scan_activity.count() < 2000:
                     self.scan_activity.addItem(f"WORKER 2 · Completed checks for {parameter}")
+            elif event.get("type") == "detection_summary":
+                checked = event.get("checked", 0)
+                total = event.get("total", 0)
+                skipped_budget = event.get("skipped_budget", 0)
+                skipped_unsupported = event.get("skipped_unsupported", 0)
+                failed = event.get("failed", 0)
+                if all(isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10000
+                       for value in (checked, total, skipped_budget, skipped_unsupported, failed)):
+                    self.scan_activity.addItem(
+                        f"WORKER 2 · Checked {checked}/{total} GET inputs; "
+                        f"{skipped_budget} skipped by safety budget, {skipped_unsupported} unsupported, {failed} failed."
+                    )
             elif event.get("type") == "detection_skipped":
                 reason = event.get("reason")
                 if reason in {"unsupported_or_sensitive_input", "active_probe_budget_exhausted", "detection_queue_full", "discovery_input_limit"} and self.scan_activity.count() < 2000:
@@ -1522,24 +1534,39 @@ class MainWindow(QMainWindow):
             evidence = json.loads(evidence_json)
             if not isinstance(evidence, dict):
                 return False
-            true_hashes, false_hashes = evidence.get("true_normalized_sha256"), evidence.get("false_normalized_sha256")
-            hashes = [evidence.get("baseline_normalized_sha256")]
-            if isinstance(true_hashes, list):
-                hashes.extend(true_hashes)
-            if isinstance(false_hashes, list):
-                hashes.extend(false_hashes)
-            statuses = evidence.get("true_statuses", []) + evidence.get("false_statuses", [])
-            if (evidence.get("method") != "GET"
-                    or evidence.get("detection") != "active_boolean_differential"
-                    or evidence.get("repeatable") is not True
-                    or evidence.get("payload_values_stored") is not False
-                    or not isinstance(true_hashes, list) or len(true_hashes) != 2
-                    or not isinstance(false_hashes, list) or len(false_hashes) != 2
-                    or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value) for value in hashes)
-                    or hashes[1:3] != [hashes[0], hashes[0]]
-                    or hashes[3] == hashes[0] or hashes[4] == hashes[0]
-                    or len(statuses) != 4
-                    or any(isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 599 for value in statuses)):
+            if evidence.get("method") != "GET" or evidence.get("repeatable") is not True or evidence.get("payload_values_stored") is not False:
+                return False
+            detection_type = evidence.get("detection")
+            if detection_type == "active_boolean_differential":
+                true_hashes = evidence.get("true_normalized_sha256")
+                false_hashes = evidence.get("false_normalized_sha256")
+                hashes = [evidence.get("baseline_normalized_sha256")]
+                if isinstance(true_hashes, list):
+                    hashes.extend(true_hashes)
+                if isinstance(false_hashes, list):
+                    hashes.extend(false_hashes)
+                statuses = evidence.get("true_statuses", []) + evidence.get("false_statuses", [])
+                if (not isinstance(true_hashes, list) or len(true_hashes) != 2
+                        or not isinstance(false_hashes, list) or len(false_hashes) != 2
+                        or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value) for value in hashes)
+                        or hashes[1:3] != [hashes[0], hashes[0]]
+                        or hashes[3] == hashes[0] or hashes[4] == hashes[0]
+                        or len(statuses) != 4
+                        or any(isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 599 for value in statuses)):
+                    return False
+            elif detection_type == "active_error_signal":
+                signals = evidence.get("dbms_signals")
+                statuses = evidence.get("probe_statuses")
+                if (not isinstance(signals, list) or not 1 <= len(signals) <= 8
+                        or any(not isinstance(item, dict)
+                               or not isinstance(item.get("vendor"), str) or not 1 <= len(item["vendor"]) <= 80
+                               or not isinstance(item.get("signature"), str) or not 1 <= len(item["signature"]) <= 160
+                               for item in signals)
+                        or not isinstance(statuses, list) or len(statuses) != 4
+                        or any(isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 599 for value in statuses)
+                        or evidence.get("confirmation") != "candidate_requires_independent_verification"):
+                    return False
+            else:
                 return False
             with self.database.sessions.begin() as session:
                 duplicate = session.scalar(select(SecurityFinding.id).where(

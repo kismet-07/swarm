@@ -603,6 +603,79 @@ def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypa
                    for item in result.findings)
 
 
+
+def test_worker_two_checks_more_than_five_get_inputs_within_budget(monkeypatch):
+    import queue
+    from swarm.engines.scanner import engine
+    from swarm.gui.scanner_worker import scanner_process_entry
+
+    links = ''.join('<a href="/item?id=' + str(number) + '">item</a>' for number in range(1, 8))
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        body = ('<html>' + links + '</html>').encode() if url == "http://127.0.0.1/" else b"<html>stable response</html>"
+        return _response(url, body, headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    events = queue.Queue()
+    scanner_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/", max_pages=12,
+    )
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    summary = next(item for item in received if item.get("type") == "detection_summary")
+    assert summary["total"] == 7
+    assert summary["checked"] == 7
+    assert summary["skipped_budget"] == 0
+
+def test_worker_two_runs_repeatable_dbms_error_detection(monkeypatch):
+    import json
+    import queue
+    from swarm.engines.scanner import engine
+    from swarm.gui.scanner_worker import scanner_process_entry
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url == "http://127.0.0.1/":
+            body = b'<html><a href="/item?id=7">item</a></html>'
+        elif "%27" in url.upper() or "%22" in url.upper():
+            body = b"You have an error in your SQL syntax near supplied input"
+        else:
+            body = b"<html>record 7</html>"
+        return _response(url, body, headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    events = queue.Queue()
+    scanner_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/", max_pages=4,
+    )
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+
+    candidate = next(
+        item for item in received
+        if item.get("type") == "detection_candidate"
+        and json.loads(item["evidence_json"]).get("detection") == "active_error_signal"
+    )
+    evidence = json.loads(candidate["evidence_json"])
+    assert candidate["parameter"] == "id"
+    assert candidate["severity"] == "medium"
+    assert evidence["repeatable"] is True
+    assert evidence["payload_values_stored"] is False
+    assert len(evidence["probe_statuses"]) == 4
+    summary = next(item for item in received if item.get("type") == "detection_summary")
+    assert summary["checked"] == 1
+    assert summary["skipped_budget"] == 0
+
+
 def test_independent_worker_two_detects_repeatable_string_boolean_sqli(monkeypatch):
     import json
     import queue
