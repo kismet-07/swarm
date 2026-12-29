@@ -1193,8 +1193,9 @@ class MainWindow(QMainWindow):
                 method, parameter = event.get("method"), event.get("parameter")
                 payload, condition = event.get("payload"), event.get("condition")
                 if method == "GET" and isinstance(parameter, str) and 0 < len(parameter) <= 128 and isinstance(payload, str) and 0 < len(payload) <= 256 and condition in {"true", "false"}:
-                    self.sqli_activity.addItem(f"CONFIRMED PAYLOAD · GET {parameter}={payload!r} [{condition.upper()}]")
-                    self.sqli_activity.scrollToBottom()
+                    activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
+                    activity.addItem(f"CONFIRMED PAYLOAD · GET {parameter}={payload!r} [{condition.upper()}]")
+                    activity.scrollToBottom()
             elif event.get("type") == "sqli_payload":
                 method = event.get("method")
                 parameter = event.get("parameter")
