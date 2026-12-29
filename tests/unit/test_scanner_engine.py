@@ -181,7 +181,7 @@ def test_scanner_rejects_cookie_header_injection_and_malformed_pairs():
     assert validate_cookie_header("sessionid=abc123; csrftoken=xyz") == (
         "sessionid=abc123; csrftoken=xyz"
     )
-    for invalid in ("sessionid=abc\\r\\nHost: evil", "missing_equals", "a=1; broken", "a=1\\nb=2"):
+    for invalid in ("sessionid=abc\r\nHost: evil", "missing_equals", "a=1; broken", "a=1\nb=2"):
         with pytest.raises(ValueError):
             validate_cookie_header(invalid)
 
