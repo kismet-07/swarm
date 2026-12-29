@@ -360,33 +360,13 @@ class MainWindow(QMainWindow):
         self.findings_table.customContextMenuRequested.connect(self._show_finding_context_menu)
         layout.addWidget(self.findings_table, 3)
 
-        parameter_heading = QLabel("Discovered GET parameters")
-        parameter_heading.setObjectName("sectionTitle")
-        parameter_note = QLabel(
-            "Discovered inputs are review candidates, not confirmed vulnerabilities. "
-            "Parameter values are not stored."
+        inventory_note = QLabel(
+            "Discovered parameters appear in this same list as review candidates, "
+            "separate from confirmed security findings."
         )
-        parameter_note.setObjectName("muted")
-        parameter_note.setWordWrap(True)
-        layout.addWidget(parameter_heading)
-        layout.addWidget(parameter_note)
-        self.parameter_inventory_table = QTableWidget(0, 4)
-        self.parameter_inventory_table.setHorizontalHeaderLabels(
-            ["Method", "Endpoint", "Parameter", "Discovery source"]
-        )
-        self.parameter_inventory_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Interactive
-        )
-        self.parameter_inventory_table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Stretch
-        )
-        self.parameter_inventory_table.setColumnWidth(0, 90)
-        self.parameter_inventory_table.setColumnWidth(2, 180)
-        self.parameter_inventory_table.setColumnWidth(3, 180)
-        self.parameter_inventory_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.parameter_inventory_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.parameter_inventory_table.setAlternatingRowColors(True)
-        layout.addWidget(self.parameter_inventory_table, 2)
+        inventory_note.setObjectName("muted")
+        inventory_note.setWordWrap(True)
+        layout.addWidget(inventory_note)
 
         findings_actions = QHBoxLayout()
         self.findings_page_label = QLabel("Page 1")
@@ -565,35 +545,70 @@ class MainWindow(QMainWindow):
             self._refresh_findings()
 
     def _refresh_findings(self) -> None:
-        """Load one bounded page and avoid building hundreds of Qt cells at once."""
+        """Load one bounded page of findings and discovered inputs in one table."""
         with self.database.sessions() as session:
-            self._findings_total = session.scalar(
+            finding_total = session.scalar(
                 select(func.count()).select_from(SecurityFinding)
             ) or 0
+            parameter_total = session.scalar(
+                select(func.count())
+                .select_from(DiscoveredParameter)
+                .join(DiscoveredEndpoint, DiscoveredParameter.endpoint_id == DiscoveredEndpoint.id)
+            ) or 0
+            self._findings_total = finding_total + parameter_total
             new_count = session.scalar(
                 select(func.count()).select_from(SecurityFinding).where(
                     SecurityFinding.status == "new"
                 )
             ) or 0
             offset = self._findings_page * self.FINDINGS_PAGE_SIZE
-            records = session.execute(
-                select(
-                    SecurityFinding.id,
-                    SecurityFinding.severity,
-                    SecurityFinding.title,
-                    SecurityFinding.endpoint,
-                    SecurityFinding.parameter,
-                    SecurityFinding.confidence,
-                    SecurityFinding.status,
-                    SecurityFinding.created_at,
-                    SecurityFinding.vulnerability_type,
-                    Target.base_url,
-                )
-                .join(Target, SecurityFinding.target_id == Target.id)
-                .order_by(SecurityFinding.created_at.desc(), SecurityFinding.id.desc())
-                .limit(self.FINDINGS_PAGE_SIZE)
-                .offset(offset)
-            ).all()
+            remaining = self.FINDINGS_PAGE_SIZE
+            records = []
+            if offset < finding_total:
+                finding_rows = session.execute(
+                    select(
+                        SecurityFinding.id,
+                        SecurityFinding.severity,
+                        SecurityFinding.title,
+                        SecurityFinding.endpoint,
+                        SecurityFinding.parameter,
+                        SecurityFinding.confidence,
+                        SecurityFinding.status,
+                        SecurityFinding.created_at,
+                        SecurityFinding.vulnerability_type,
+                        Target.base_url,
+                    )
+                    .join(Target, SecurityFinding.target_id == Target.id)
+                    .order_by(SecurityFinding.created_at.desc(), SecurityFinding.id.desc())
+                    .limit(remaining)
+                    .offset(offset)
+                ).all()
+                records.extend(("finding", item) for item in finding_rows)
+                remaining -= len(finding_rows)
+            parameter_offset = max(0, offset - finding_total)
+            if remaining:
+                parameter_rows = session.execute(
+                    select(
+                        DiscoveredParameter.id,
+                        DiscoveredEndpoint.method,
+                        DiscoveredEndpoint.url,
+                        DiscoveredParameter.name,
+                        DiscoveredParameter.input_type,
+                        DiscoveredParameter.last_seen_at,
+                    )
+                    .join(
+                        DiscoveredEndpoint,
+                        DiscoveredParameter.endpoint_id == DiscoveredEndpoint.id,
+                    )
+                    .order_by(
+                        DiscoveredParameter.last_seen_at.desc(),
+                        DiscoveredEndpoint.url,
+                        DiscoveredParameter.name,
+                    )
+                    .limit(remaining)
+                    .offset(parameter_offset)
+                ).all()
+                records.extend(("parameter", item) for item in parameter_rows)
 
         if self._findings_page and offset >= self._findings_total:
             self._findings_page = max(0, (self._findings_total - 1) // self.FINDINGS_PAGE_SIZE)
@@ -604,81 +619,59 @@ class MainWindow(QMainWindow):
         try:
             self.findings_table.clearContents()
             self.findings_table.setRowCount(len(records))
-            for row, record in enumerate(records):
-                (
-                    finding_id, severity, title, endpoint, parameter,
-                    confidence, status, created_at, vulnerability_type, target_url,
-                ) = record
-                status = status or "new"
-                full_url = self._finding_url(target_url, endpoint, parameter)
-                values = [
-                    severity.upper(), title, full_url, parameter,
-                    f"{confidence}%", status.replace("_", " ").title(),
-                    created_at.strftime("%Y-%m-%d %H:%M"),
-                ]
+            for row, (record_type, record) in enumerate(records):
+                if record_type == "finding":
+                    (
+                        finding_id, severity, title, endpoint, parameter,
+                        confidence, status, created_at, vulnerability_type, target_url,
+                    ) = record
+                    status = status or "new"
+                    full_url = self._finding_url(target_url, endpoint, parameter)
+                    values = [
+                        severity.upper(), title, full_url, parameter,
+                        f"{confidence}%", status.replace("_", " ").title(),
+                        created_at.strftime("%Y-%m-%d %H:%M"),
+                    ]
+                    finding_context = (finding_id, full_url, parameter, vulnerability_type, status)
+                else:
+                    _parameter_id, method, endpoint, parameter, source, created_at = record
+                    values = [
+                        "INFO", f"Discovered {method} parameter", endpoint, parameter,
+                        "—", f"Candidate · {source or 'unknown'}",
+                        created_at.strftime("%Y-%m-%d %H:%M"),
+                    ]
+                    finding_context = (None, endpoint, parameter, "discovered_parameter", "candidate")
                 for column, value in enumerate(values):
                     item = QTableWidgetItem(str(value))
                     if column == 0:
                         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                     if column == 2:
-                        item.setToolTip(full_url)
+                        item.setToolTip(str(values[2]))
                     self.findings_table.setItem(row, column, item)
                 first = self.findings_table.item(row, 0)
-                first.setData(Qt.ItemDataRole.UserRole, finding_id)
-                first.setData(Qt.ItemDataRole.UserRole + 1, full_url)
-                first.setData(Qt.ItemDataRole.UserRole + 2, parameter)
-                first.setData(Qt.ItemDataRole.UserRole + 3, vulnerability_type)
-                first.setData(Qt.ItemDataRole.UserRole + 4, status)
+                for data_role, value in enumerate(finding_context):
+                    first.setData(Qt.ItemDataRole.UserRole + data_role, value)
         finally:
             self.findings_table.setUpdatesEnabled(True)
         total_pages = max(1, (self._findings_total + self.FINDINGS_PAGE_SIZE - 1) // self.FINDINGS_PAGE_SIZE)
         self.findings_page_label.setText(
-            f"Page {self._findings_page + 1} of {total_pages} · {self._findings_total} findings"
+            f"Page {self._findings_page + 1} of {total_pages} · {self._findings_total} items"
         )
         self.findings_previous_button.setEnabled(self._findings_page > 0)
         self.findings_next_button.setEnabled((self._findings_page + 1) < total_pages)
         self.findings_navigation_item.setText(
             f"Findings ({new_count})" if new_count else "Findings"
         )
-        self._refresh_parameter_inventory()
-
-    def _refresh_parameter_inventory(self) -> None:
-        """Refresh the discovered-input section embedded in the Findings page."""
-        if not hasattr(self, "parameter_inventory_table"):
-            return
-        with self.database.sessions() as session:
-            target_id = self._scan_target_id or session.scalar(
-                select(Target.id).order_by(Target.created_at.desc()).limit(1)
-            )
-            rows = session.execute(
-                select(
-                    DiscoveredEndpoint.method,
-                    DiscoveredEndpoint.url,
-                    DiscoveredParameter.name,
-                    DiscoveredParameter.input_type,
-                )
-                .join(DiscoveredParameter, DiscoveredParameter.endpoint_id == DiscoveredEndpoint.id)
-                .where(DiscoveredEndpoint.target_id == target_id)
-                .order_by(DiscoveredEndpoint.url, DiscoveredParameter.name)
-                .limit(10000)
-            ).all() if target_id else []
-        table = self.parameter_inventory_table
-        table.setUpdatesEnabled(False)
-        try:
-            table.setRowCount(len(rows))
-            for row_index, (method, endpoint, parameter, source) in enumerate(rows):
-                values = [method, endpoint, parameter, source or "unknown"]
-                for column, value in enumerate(values):
-                    table.setItem(row_index, column, QTableWidgetItem(str(value)))
-        finally:
-            table.setUpdatesEnabled(True)
 
     def _selected_finding_context(self, row: int) -> dict[str, str] | None:
         item = self.findings_table.item(row, 0)
         if item is None:
             return None
+        finding_id = item.data(Qt.ItemDataRole.UserRole)
+        if finding_id is None:
+            return None
         return {
-            "id": str(item.data(Qt.ItemDataRole.UserRole)),
+            "id": str(finding_id),
             "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
             "parameter": str(item.data(Qt.ItemDataRole.UserRole + 2) or ""),
             "type": str(item.data(Qt.ItemDataRole.UserRole + 3) or ""),
@@ -1212,7 +1205,6 @@ class MainWindow(QMainWindow):
                 f"{skipped} out-of-scope links skipped."
             )
             self._refresh_findings()
-            self._refresh_parameter_inventory()
             self._refresh_dashboard()
             self._cleanup_scan_worker()
         except Exception as exc:

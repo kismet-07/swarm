@@ -451,6 +451,7 @@ def test_scanner_result_is_validated_and_persisted(window):
         session.flush()
         window._scan_project_id = project.id
         window._scan_target_id = target_record.id
+        target_id = target_record.id
         window._scan_authorization_id = authorization.id
 
     window._scan_target = ScannerTarget.from_url("https://example.com/")
@@ -495,13 +496,18 @@ def test_scanner_result_is_validated_and_persisted(window):
         assert findings[0].status == "new"
         from swarm.storage.models import DiscoveredEndpoint, DiscoveredParameter, DiscoveryEndpointSource
         endpoint = session.query(DiscoveredEndpoint).filter_by(
-            target_id=window._scan_target_id, url="https://example.com/search"
+            target_id=target_id, url="https://example.com/search"
         ).one()
         parameters = session.query(DiscoveredParameter).filter_by(endpoint_id=endpoint.id).all()
         sources = session.query(DiscoveryEndpointSource).filter_by(endpoint_id=endpoint.id).all()
         assert {item.name for item in parameters} == {"q", "page", "sort"}
         assert {item.source for item in sources} == {"link"}
-    assert window.parameter_inventory_table.rowCount() == 3
+    assert window.findings_table.rowCount() == 4
+    candidate_rows = [
+        window.findings_table.item(row, 1).text()
+        for row in range(window.findings_table.rowCount())
+    ]
+    assert candidate_rows.count("Discovered GET parameter") == 3
     assert window.scan_progress.value() == 100
     assert "1 findings recorded" in window.scan_status.text()
 
