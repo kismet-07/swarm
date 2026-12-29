@@ -960,7 +960,7 @@ class MainWindow(QMainWindow):
                 self._validate_scanner_url(target, endpoint)
                 if (urlsplit(endpoint).query or not isinstance(parameter, str) or not parameter
                         or len(parameter) > 256 or any(ord(c) < 0x20 or ord(c) == 0x7f for c in parameter)
-                        or source not in {"visited_url", "link", "get_form", "javascript"}):
+                        or not isinstance(source, str) or source not in {"visited_url", "link", "get_form", "javascript"}):
                     raise ValueError("Invalid or unredacted GET parameter candidate.")
                 key = (endpoint, parameter)
                 if key not in seen_get_parameters:
