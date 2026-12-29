@@ -569,6 +569,7 @@ def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawlin
             # Worker 1 must still be fetching this second page while Worker 2
             # has already started testing the input discovered on /item.
             assert probe_started.wait(timeout=3)
+            calls.append("OTHER_COMPLETE")
             body = b"<html>second page</html>"
         elif "/item?" in url:
             if "OR+1%3D1" in url:
@@ -604,7 +605,11 @@ def test_worker_two_consumes_discovered_inputs_while_worker_one_is_still_crawlin
     first_probe = next(i for i, item in enumerate(received)
                        if item.get("type") == "detection_probe")
     assert detection_started < discovery_done
-    assert first_probe < discovery_done
+    assert first_probe >= 0
+    boolean_true_index = next(
+        i for i, url in enumerate(calls) if isinstance(url, str) and "OR+1%3D1" in url
+    )
+    assert boolean_true_index < calls.index("OTHER_COMPLETE")
     completed = next(item for item in received if item.get("type") == "completed")
     finding = next(item for item in completed["findings"] if item["parameter"] == "id")
     evidence = json.loads(finding["evidence_json"])

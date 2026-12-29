@@ -1057,17 +1057,25 @@ def test_worker_two_candidate_is_persisted_before_scan_completion(window):
     })
     event = {
         "endpoint": "http://127.0.0.1/item", "parameter": "id",
-        "title": "Boolean-based SQL injection (GET, numeric)",
-        "severity": "high", "confidence": 90,
-        "summary": "Repeatable true/false differential.",
+        "title": "Possible SQL injection (GET, numeric)",
+        "severity": "medium", "confidence": 65,
+        "summary": "Initial candidate metadata before a refreshed detector result.",
         "evidence_json": evidence,
     }
     assert window._persist_live_detection_candidate(event)
-    assert window._persist_live_detection_candidate(event)  # idempotent
+    refreshed_event = {
+        **event,
+        "title": "Boolean-based SQL injection (GET, numeric)",
+        "severity": "high", "confidence": 90,
+        "summary": "Repeatable true/false differential.",
+    }
+    assert window._persist_live_detection_candidate(refreshed_event)
     with window.database.sessions() as session:
         finding = session.query(SecurityFinding).one()
         assert finding.status == "awaiting_verification"
         assert finding.parameter == "id"
+        assert finding.severity == "high"
+        assert finding.title == "Boolean-based SQL injection (GET, numeric)"
     assert window.findings_table.rowCount() == 1
     assert window.findings_table.item(0, 0).text() == "HIGH"
     assert window.findings_table.item(0, 5).text() == "Awaiting Verification"

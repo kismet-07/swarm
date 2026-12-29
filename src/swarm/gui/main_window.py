@@ -1743,14 +1743,41 @@ class MainWindow(QMainWindow):
             else:
                 return False
             with self.database.sessions.begin() as session:
-                duplicate = session.scalar(select(SecurityFinding.id).where(
+                existing_records = session.scalars(select(SecurityFinding).where(
                     SecurityFinding.target_id == self._scan_target_id,
                     SecurityFinding.vulnerability_type == "sql_injection",
                     SecurityFinding.endpoint == endpoint,
                     SecurityFinding.parameter == parameter,
-                    SecurityFinding.evidence_json == evidence_json,
-                ))
-                if duplicate:
+                ).order_by(SecurityFinding.id.desc())).all()
+                duplicate = None
+                for record in existing_records:
+                    try:
+                        prior_evidence = json.loads(record.evidence_json or "{}")
+                    except (TypeError, ValueError):
+                        continue
+                    same_signal = (
+                        prior_evidence.get("method") == evidence.get("method")
+                        and prior_evidence.get("detection") == detection_type
+                        and prior_evidence.get("technique") == evidence.get("technique")
+                    )
+                    if detection_type == "passive_database_error_signal":
+                        same_signal = same_signal and (
+                            prior_evidence.get("vendor") == evidence.get("vendor")
+                            and prior_evidence.get("signature") == evidence.get("signature")
+                        )
+                    if same_signal:
+                        duplicate = record
+                        break
+                if duplicate is not None:
+                    # Refresh detector metadata/evidence without erasing an
+                    # operator's confirmed or false-positive disposition.
+                    duplicate.title = title
+                    duplicate.severity = severity
+                    duplicate.confidence = confidence
+                    duplicate.summary = summary
+                    duplicate.evidence_json = evidence_json
+                    if duplicate.status not in {"confirmed", "false_positive"}:
+                        duplicate.status = "awaiting_verification"
                     return True
                 session.add(SecurityFinding(
                     target_id=self._scan_target_id, authorization_id=self._scan_authorization_id,
@@ -2039,14 +2066,50 @@ class MainWindow(QMainWindow):
                                 if duplicate_record.id != canonical.id:
                                     session.delete(duplicate_record)
                             continue
-                    duplicate = session.scalar(select(SecurityFinding.id).where(
-                        SecurityFinding.target_id == self._scan_target_id,
-                        SecurityFinding.vulnerability_type == item["vulnerability_type"],
-                        SecurityFinding.endpoint == item["endpoint"],
-                        SecurityFinding.parameter == item["parameter"],
-                        SecurityFinding.evidence_json == item["_evidence_json"],
-                    ))
-                    if duplicate:
+                    duplicate = None
+                    if item["vulnerability_type"] == "sql_injection":
+                        existing_records = session.scalars(select(SecurityFinding).where(
+                            SecurityFinding.target_id == self._scan_target_id,
+                            SecurityFinding.vulnerability_type == "sql_injection",
+                            SecurityFinding.endpoint == item["endpoint"],
+                            SecurityFinding.parameter == item["parameter"],
+                        ).order_by(SecurityFinding.id.desc())).all()
+                        for record in existing_records:
+                            try:
+                                prior_evidence = json.loads(record.evidence_json or "{}")
+                            except (TypeError, ValueError):
+                                continue
+                            same_signal = (
+                                prior_evidence.get("method") == evidence.get("method")
+                                and prior_evidence.get("detection") == evidence.get("detection")
+                                and prior_evidence.get("technique") == evidence.get("technique")
+                            )
+                            if evidence.get("detection") == "passive_database_error_signal":
+                                same_signal = same_signal and (
+                                    prior_evidence.get("vendor") == evidence.get("vendor")
+                                    and prior_evidence.get("signature") == evidence.get("signature")
+                                )
+                            if same_signal:
+                                duplicate = record
+                                break
+                    else:
+                        duplicate = session.scalar(select(SecurityFinding).where(
+                            SecurityFinding.target_id == self._scan_target_id,
+                            SecurityFinding.vulnerability_type == item["vulnerability_type"],
+                            SecurityFinding.endpoint == item["endpoint"],
+                            SecurityFinding.parameter == item["parameter"],
+                            SecurityFinding.evidence_json == item["_evidence_json"],
+                        ))
+                    if duplicate is not None:
+                        duplicate.title = item["title"]
+                        duplicate.severity = item["severity"]
+                        duplicate.confidence = item["confidence"]
+                        duplicate.summary = item["summary"]
+                        duplicate.evidence_json = item["_evidence_json"]
+                        if status == "confirmed":
+                            duplicate.status = "confirmed"
+                        elif duplicate.status not in {"confirmed", "false_positive"}:
+                            duplicate.status = status
                         continue
                     session.add(SecurityFinding(
                         target_id=self._scan_target_id,
