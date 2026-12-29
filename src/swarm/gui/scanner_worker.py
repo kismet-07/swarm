@@ -45,15 +45,18 @@ def scanner_process_entry(
                 "parameters": [name[:256] for name in parameters[:256]],
             })
 
+        observed_payloads: list[dict[str, Any]] = []
+
         def report_payload(method: str, parameter: str, payload: str, condition: str, repetition: int, status_code: int) -> None:
+            # Payloads remain in worker memory until the final result is known.
+            observed_payloads.append({
+                "method": method, "parameter": parameter, "payload": payload,
+                "condition": condition, "repetition": repetition, "status": status_code,
+            })
             event_queue.put({
-                "type": "sqli_payload",
-                "method": method[:10],
-                "parameter": parameter[:128],
-                "payload": payload[:256],
-                "condition": condition[:32],
-                "repetition": repetition,
-                "status": status_code,
+                "type": "sqli_probe",
+                "technique": "boolean" if condition in {"true", "false"} else "error",
+                "repetition": repetition, "status": status_code,
             })
 
         def report_progress(done: int, maximum: int, url: str, status: int) -> None:
@@ -76,6 +79,16 @@ def scanner_process_entry(
             start_url=start_url,
             payload_callback=report_payload,
         )
+        confirmed_boolean = any(
+            finding.vulnerability_type == "sql_injection"
+            and '"detection":"active_boolean_differential"' in finding.evidence_json
+            for finding in result.findings
+        )
+        if confirmed_boolean:
+            for item in observed_payloads:
+                if item["condition"] in {"true", "false"}:
+                    event_queue.put({"type": "sqli_payload_evidence", **item})
+
         event_queue.put({
             "type": "completed",
             "target_url": result.target_url,
