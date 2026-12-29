@@ -44,6 +44,16 @@ def scanner_process_entry(
                 "parameters": [name[:256] for name in parameters[:256]],
             })
 
+        def report_payload(method: str, parameter: str, payload: str, condition: str, repetition: int) -> None:
+            event_queue.put({
+                "type": "sqli_payload",
+                "method": method[:10],
+                "parameter": parameter[:128],
+                "payload": payload[:256],
+                "condition": condition[:10],
+                "repetition": repetition,
+            })
+
         def report_progress(done: int, maximum: int, url: str, status: int) -> None:
             event_queue.put({
                 "type": "progress",
@@ -62,6 +72,7 @@ def scanner_process_entry(
             candidate_callback=report_candidate,
             cookie_header=cookie_header,
             start_url=start_url,
+            payload_callback=report_payload,
         )
         event_queue.put({
             "type": "completed",

@@ -1061,6 +1061,21 @@ class MainWindow(QMainWindow):
                     except ValueError:
                         self._finish_scan_error("InvalidWorkerURL")
                         return
+            elif event.get("type") == "sqli_payload":
+                method = event.get("method")
+                parameter = event.get("parameter")
+                payload = event.get("payload")
+                condition = event.get("condition")
+                repetition = event.get("repetition")
+                if (
+                    method == "GET"
+                    and isinstance(parameter, str) and 0 < len(parameter) <= 128
+                    and isinstance(payload, str) and 0 < len(payload) <= 256
+                    and condition in {"true", "false"}
+                    and isinstance(repetition, int) and not isinstance(repetition, bool)
+                    and repetition in {1, 2}
+                ):
+                    self._record_scan_payload(method, parameter, payload, condition, repetition)
             elif event.get("type") == "candidate":
                 method = event.get("method")
                 url = event.get("url")
@@ -1115,6 +1130,24 @@ class MainWindow(QMainWindow):
         row = self.scan_activity.count()
         self.scan_activity.addItem(f"SCANNING  {url}")
         self._scan_activity_rows[url] = row
+        self.scan_activity.scrollToBottom()
+
+    def _record_scan_payload(
+        self, method: str, parameter: str, payload: str, condition: str, repetition: int
+    ) -> None:
+        """Display the exact SQLi parameter payload immediately before its request."""
+        if (
+            method != "GET"
+            or not parameter or len(parameter) > 128
+            or not payload or len(payload) > 256
+            or any(ord(char) < 0x20 or ord(char) == 0x7f for char in parameter + payload)
+            or condition not in {"true", "false"}
+            or repetition not in {1, 2}
+        ):
+            return
+        self.scan_activity.addItem(
+            f"SQLI PAYLOAD  GET {parameter} = {payload!r}  [{condition.upper()} #{repetition}]"
+        )
         self.scan_activity.scrollToBottom()
 
     def _record_scan_candidate(self, method: str, url: str, parameters: list[str]) -> None:

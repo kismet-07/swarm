@@ -237,6 +237,7 @@ def _active_get_boolean_finding(
     baseline: ScannerObservation,
     settings: Settings,
     cookie_header: str,
+    payload_callback=None,
 ) -> ScannerFinding | None:
     """Run a low-impact, repeatable boolean differential against one numeric GET value."""
     try:
@@ -268,11 +269,21 @@ def _active_get_boolean_finding(
         return candidate
 
     try:
+        true_payload = original + " AND 1=1"
+        false_payload = original + " AND 1=2"
         true_url = variant_url(" AND 1=1")
         false_url = variant_url(" AND 1=2")
+        if payload_callback is not None:
+            payload_callback("GET", parameter, true_payload, "true", 1)
         true_first = _fetch(target, true_url, settings, cookie_header)
+        if payload_callback is not None:
+            payload_callback("GET", parameter, false_payload, "false", 1)
         false_first = _fetch(target, false_url, settings, cookie_header)
+        if payload_callback is not None:
+            payload_callback("GET", parameter, true_payload, "true", 2)
         true_second = _fetch(target, true_url, settings, cookie_header)
+        if payload_callback is not None:
+            payload_callback("GET", parameter, false_payload, "false", 2)
         false_second = _fetch(target, false_url, settings, cookie_header)
     except (RuntimeError, ScopeViolation, ValueError):
         return None
@@ -345,6 +356,7 @@ def run_website_scan(
     candidate_callback=None,
     cookie_header: str | None = None,
     start_url: str | None = None,
+    payload_callback=None,
 ) -> ScannerResult:
     """Discover and crawl bounded same-scope pages, scripts, forms and sitemaps."""
     cookie_header = validate_cookie_header(cookie_header)
@@ -500,7 +512,8 @@ def run_website_scan(
                 active_sqli_parameters += 1
                 active_sqli_requests += 4
                 active_finding = _active_get_boolean_finding(
-                    target, url, parameter_name, observation, settings, cookie_header
+                    target, url, parameter_name, observation, settings, cookie_header,
+                    payload_callback=payload_callback,
                 )
                 if active_finding is not None:
                     findings[(url, f"active-sqli:{parameter_name}")] = active_finding
