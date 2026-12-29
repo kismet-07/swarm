@@ -497,8 +497,7 @@ class MainWindow(QMainWindow):
                 records.extend(("finding", item) for item in finding_rows)
                 remaining -= len(finding_rows)
             parameter_offset = max(0, offset - finding_total)
-            if remaining:
-                parameter_rows = session.execute(
+            if remaining:                parameter_rows = session.execute(
                     select(
                         DiscoveredParameter.id,
                         DiscoveredEndpoint.method,
@@ -997,8 +996,7 @@ class MainWindow(QMainWindow):
                     isinstance(method, str) and method in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
                     and isinstance(url, str) and len(url) <= 2048
                     and isinstance(parameters, list) and len(parameters) <= 256
-                    and all(isinstance(name, str) and len(name) <= 256 for name in parameters)
-                    and self._scan_target is not None
+                    and all(isinstance(name, str) and len(name) <= 256 for name in parameters)                    and self._scan_target is not None
                 ):
                     try:
                         self._record_scan_candidate(method, url, parameters)
@@ -1450,7 +1448,7 @@ class MainWindow(QMainWindow):
                     f"discovered; {skipped} out-of-scope links skipped."
                 )
             self._refresh_findings()
-                self._cleanup_scan_worker()
+            self._cleanup_scan_worker()
         except Exception as exc:
             self._finish_scan_error(type(exc).__name__)
 
