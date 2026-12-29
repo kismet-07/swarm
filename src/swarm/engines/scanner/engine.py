@@ -18,7 +18,9 @@ import ssl
 import time
 from collections import deque
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
+
+from swarm.engines.sql.signals import analyze_sql_error_signals
 
 from swarm.config import Settings
 from swarm.engines.discovery import (
@@ -67,6 +69,7 @@ class ScannerFinding:
     endpoint: str
     parameter: str
     summary: str
+    evidence_json: str = "{}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,6 +294,51 @@ def run_website_scan(
 
         media_type = observation.content_type.split(";", 1)[0].strip().lower()
         decoded_body = observation.body.decode("utf-8", errors="replace")
+
+        # Passive SQL-error triage only. No SQL payloads are sent and no forms
+        # are submitted. A response error is an unconfirmed signal, not proof.
+        try:
+            query_parameters = tuple(dict.fromkeys(
+                name for name, _value in parse_qsl(
+                    urlsplit(url).query, keep_blank_values=True, max_num_fields=256
+                )
+                if name and len(name) <= 128
+                and not any(ord(char) < 0x20 or ord(char) == 0x7F for char in name)
+            ))
+            sql_analysis = analyze_sql_error_signals(decoded_body)
+        except (TypeError, ValueError):
+            query_parameters = ()
+            sql_analysis = None
+        if query_parameters and sql_analysis is not None:
+            parts = urlsplit(url)
+            evidence_endpoint = urlunsplit(
+                (parts.scheme, parts.netloc, parts.path or "/", "", "")
+            )
+            for signal in sql_analysis.signals:
+                for parameter_name in query_parameters:
+                    finding_key = (url, f"sqli:{parameter_name}:{signal.signature}")
+                    evidence_json = json.dumps({
+                        "method": "GET",
+                        "detection": "passive_database_error_signal",
+                        "vendor": signal.vendor,
+                        "signature": signal.signature,
+                        "response_body_sha256": observation.body_sha256,
+                    }, separators=(",", ":"))
+                    findings[finding_key] = ScannerFinding(
+                        vulnerability_type="sql_injection",
+                        title=f"Database error signal ({signal.vendor})",
+                        severity="low",
+                        confidence=signal.confidence,
+                        endpoint=evidence_endpoint,
+                        parameter=parameter_name,
+                        summary=(
+                            f"The response contained an explicit {signal.vendor} database-error "
+                            f"signature while the URL included parameter '{parameter_name}'. "
+                            "This is an unconfirmed triage signal; independently verify "
+                            "parameter influence before treating it as SQL injection."
+                        ),
+                        evidence_json=evidence_json,
+                    )
 
         if urlsplit(url).path.lower().endswith("/robots.txt"):
             try:
