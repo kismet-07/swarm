@@ -1,15 +1,17 @@
 """Bounded same-scope discovery, GET crawling, and SQL injection assessment.
 
-The worker discovers HTML routes, GET form actions, JavaScript endpoint
-candidates, robots.txt declarations, and sitemap locations. It displays but
-does not submit non-GET form/API candidates. Redirects and every request are
-revalidated against the exact target scope and use DNS-pinned sockets.
-Security-header checks are passive. Active SQLi checks use bounded, repeatable boolean and error-signal probes
-only for observed GET parameters.
+The discovery worker inventories HTML routes, forms, JavaScript endpoints,
+robots.txt declarations, and sitemap locations without submitting forms.
+Worker 2 may submit bounded, read-oriented POST search/lookup forms using
+synthetic values; credentials and original user-entered values are excluded.
+Redirects and every request are revalidated against exact scope and DNS-pinned sockets.
+Security-header checks are passive. Active SQLi checks use repeatable boolean
+and DBMS error-signal probes on eligible GET and POST parameters.
 """
 from __future__ import annotations
 
 import hashlib
+import html as html_lib
 import json
 import http.client
 import ipaddress
@@ -19,7 +21,7 @@ import ssl
 import time
 from collections import deque
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urljoin, urlsplit, urlunsplit
 
 from swarm.engines.sql.signals import analyze_sql_error_signals
 
@@ -39,8 +41,6 @@ _MAX_LINKS_PER_PAGE = 1000
 _MAX_QUEUED_URLS = 5000
 _MAX_SCRIPT_FETCHES = 100
 _MAX_URL_LENGTH = 2048
-_MAX_ACTIVE_SQLI_REQUESTS = 40
-_MAX_ACTIVE_SQLI_PARAMETERS = 5
 _SENSITIVE_PARAMETER = re.compile(r"(?:pass(?:word)?|secret|token|csrf|session|auth|cookie|api[_-]?key|credential)", re.I)
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _SECURITY_HEADERS = {
@@ -230,6 +230,29 @@ def _fetch(
 
 
 
+def _normalized_response_digest(observation: ScannerObservation, values: tuple[str, ...]) -> str:
+    """Hash a response after removing tested values and rotating hidden tokens."""
+    body = observation.body.decode("utf-8", errors="replace")
+    for value in values:
+        if value:
+            variants = {
+                value, quote(value, safe=""), quote_plus(value),
+                html_lib.escape(value, quote=True), html_lib.escape(value, quote=False),
+            }
+            for variant in variants:
+                if variant:
+                    body = body.replace(variant, "<SWARM-TEST-VALUE>")
+    body = re.sub(
+        r"""(?is)(<input\b(?=[^>]*\btype\s*=\s*["\x27]hidden["\x27])[^>]*?\bvalue\s*=\s*["\x27])[^"\x27]*(["\x27])""",
+        r"\1<SWARM-HIDDEN-VALUE>\2", body,
+    )
+    body = re.sub(
+        r"""(?i)(["\x27]?(?:csrf|nonce|request_token|request_id|timestamp)["\x27]?\s*:\s*["\x27])[^"\x27]*(["\x27])""",
+        r"\1<SWARM-VOLATILE>\2", body,
+    )
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
 def _active_get_boolean_finding(
     target: ScannerTarget,
     url: str,
@@ -261,10 +284,10 @@ def _active_get_boolean_finding(
     # deliberately supports identifiers such as hyphenated ISBN values.
     if original.isdigit() and len(original) <= 12:
         context = "numeric"
-        true_suffix, false_suffix = " AND 1=1", " AND 1=2"
+        true_suffix, false_suffix = " OR 1=1", " OR 1=2"
     elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", original):
         context = "single_quoted_string"
-        true_suffix, false_suffix = "' AND '1'='1", "' AND '1'='2"
+        true_suffix, false_suffix = "' OR '1'='1", "' OR '1'='2"
     else:
         return None
 
@@ -296,32 +319,22 @@ def _active_get_boolean_finding(
     except (RuntimeError, ScopeViolation, ValueError):
         return None
 
-    def normalized_digest(observation: ScannerObservation, tested_value: str) -> str:
-        body = observation.body.decode("utf-8", errors="replace")
-        for value in (tested_value, original):
-            if value:
-                body = body.replace(value, "<SWARM-TEST-VALUE>")
-        return hashlib.sha256(body.encode("utf-8")).hexdigest()
-
-    baseline_digest = normalized_digest(baseline, original)
-    true_digests = tuple(
-        normalized_digest(item, true_payload) for item in true_observations
-    )
-    false_digests = tuple(
-        normalized_digest(item, false_payload) for item in false_observations
-    )
-    stable_status = all(
-        item.status_code == baseline.status_code
-        for item in (*true_observations, *false_observations)
+    baseline_digest = _normalized_response_digest(baseline, (original,))
+    true_digests = tuple(_normalized_response_digest(item, (true_payload, original)) for item in true_observations)
+    false_digests = tuple(_normalized_response_digest(item, (false_payload, original)) for item in false_observations)
+    stable_status = (
+        true_observations[0].status_code == true_observations[1].status_code
+        and false_observations[0].status_code == false_observations[1].status_code
     )
     repeatable = (
         true_digests[0] == true_digests[1]
         and false_digests[0] == false_digests[1]
     )
+    # OR tautologies do not require the synthetic baseline value to match an
+    # existing row. Compare repeatable response/status pairs directly.
     differential = (
-        true_digests[0] == baseline_digest
-        and false_digests[0] != baseline_digest
-        and true_digests[0] != false_digests[0]
+        true_digests[0] != false_digests[0]
+        or true_observations[0].status_code != false_observations[0].status_code
     )
     if not (stable_status and repeatable and differential):
         return None
@@ -338,6 +351,7 @@ def _active_get_boolean_finding(
         "baseline_normalized_sha256": baseline_digest,
         "true_normalized_sha256": list(true_digests),
         "false_normalized_sha256": list(false_digests),
+        "predicate": "or_tautology",
         "repeatable": True,
         "payload_values_stored": False,
     }
@@ -436,6 +450,157 @@ def _active_get_error_finding(
     )
 
 
+
+def _active_post_findings(
+    target: ScannerTarget,
+    url: str,
+    parameter: str,
+    form_pairs: tuple[tuple[str, str], ...],
+    original: str,
+    settings: Settings,
+    cookie_header: str,
+    payload_callback=None,
+) -> tuple[ScannerFinding, ...]:
+    """Run bounded repeatable SQLi checks against one safe POST form field.
+
+    The caller supplies synthetic form values and only schedules read-oriented
+    forms. No original user-entered text or credential values are submitted.
+    """
+    if (not parameter or _SENSITIVE_PARAMETER.search(parameter)
+            or not original or len(original) > 128 or not original.isascii()):
+        return ()
+    selected = next(
+        (index for index, (name, _value) in enumerate(form_pairs) if name == parameter),
+        None,
+    )
+    if selected is None:
+        return ()
+
+    def send_variant(value: str) -> ScannerObservation:
+        changed = list(form_pairs)
+        changed[selected] = (parameter, value)
+        observation = send_scanner_request(
+            target, url, settings, method="POST",
+            body=urlencode(changed), cookie_header=cookie_header,
+        )
+        if observation.status_code in {301, 302, 303}:
+            response_headers = dict(observation.headers)
+            location = response_headers.get("location")
+            if location and len(location) <= _MAX_URL_LENGTH:
+                redirected = urljoin(url, location)
+                _request_url(target, redirected)
+                observation = _fetch(target, redirected, settings, cookie_header)
+        return observation
+
+    try:
+        baseline = send_variant(original)
+    except (RuntimeError, ScopeViolation, ValueError):
+        return ()
+    findings: list[ScannerFinding] = []
+    baseline_body = baseline.body.decode("utf-8", errors="replace")
+    baseline_signals = analyze_sql_error_signals(baseline_body).signals
+    baseline_keys = {(item.vendor, item.signature) for item in baseline_signals}
+    detected = {}
+    error_statuses: list[int] = []
+    for suffix, condition in (("'", "single_quote"), ('"', "double_quote")):
+        observations = []
+        for repetition in (1, 2):
+            try:
+                observation = send_variant(original + suffix)
+            except (RuntimeError, ScopeViolation, ValueError):
+                return tuple(findings)
+            observations.append(observation)
+            error_statuses.append(observation.status_code)
+            if payload_callback is not None:
+                payload_callback("POST", parameter, original + suffix,
+                                 f"error_{condition}", repetition, observation.status_code)
+        first = {(item.vendor, item.signature): item for item in
+                 analyze_sql_error_signals(observations[0].body.decode("utf-8", errors="replace")).signals}
+        second = {(item.vendor, item.signature): item for item in
+                  analyze_sql_error_signals(observations[1].body.decode("utf-8", errors="replace")).signals}
+        for key in first.keys() & second.keys():
+            if key not in baseline_keys:
+                detected[key] = first[key]
+    if detected:
+        vendors = sorted({item.vendor for item in detected.values()})
+        endpoint_parts = urlsplit(url)
+        endpoint = urlunsplit((endpoint_parts.scheme, endpoint_parts.netloc, endpoint_parts.path or "/", "", ""))
+        evidence = {
+            "method": "POST", "detection": "active_error_signal",
+            "technique": "repeatable_quote_error_probe",
+            "dbms_signals": [{"vendor": item.vendor, "signature": item.signature}
+                             for item in detected.values()],
+            "baseline_dbms_signals": [{"vendor": item.vendor, "signature": item.signature}
+                                      for item in baseline_signals],
+            "probe_statuses": error_statuses, "repeatable": True,
+            "payload_values_stored": False,
+            "confirmation": "candidate_requires_independent_verification",
+        }
+        findings.append(ScannerFinding(
+            vulnerability_type="sql_injection",
+            title=f"Possible error-based SQL injection ({', '.join(vendors)})",
+            severity="medium", confidence=65, endpoint=endpoint, parameter=parameter,
+            summary="A DBMS-specific error signature appeared after POST quote probes, was absent from baseline, and repeated.",
+            evidence_json=json.dumps(evidence, separators=(",", ":")),
+        ))
+
+    if original.isdigit() and len(original) <= 12:
+        context = "numeric"
+        true_suffix, false_suffix = " OR 1=1", " OR 1=2"
+    elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", original):
+        context = "single_quoted_string"
+        true_suffix, false_suffix = "' OR '1'='1", "' OR '1'='2"
+    else:
+        return tuple(findings)
+
+    true_value, false_value = original + true_suffix, original + false_suffix
+    true_observations: list[ScannerObservation] = []
+    false_observations: list[ScannerObservation] = []
+    for repetition in (1, 2):
+        try:
+            true_observation = send_variant(true_value)
+            false_observation = send_variant(false_value)
+        except (RuntimeError, ScopeViolation, ValueError):
+            return tuple(findings)
+        true_observations.append(true_observation)
+        false_observations.append(false_observation)
+        if payload_callback is not None:
+            payload_callback("POST", parameter, true_value, "true", repetition, true_observation.status_code)
+            payload_callback("POST", parameter, false_value, "false", repetition, false_observation.status_code)
+
+    baseline_digest = _normalized_response_digest(baseline, (original,))
+    true_digests = tuple(_normalized_response_digest(item, (true_value, original)) for item in true_observations)
+    false_digests = tuple(_normalized_response_digest(item, (false_value, original)) for item in false_observations)
+    stable_status = (true_observations[0].status_code == true_observations[1].status_code
+                     and false_observations[0].status_code == false_observations[1].status_code)
+    repeatable = true_digests[0] == true_digests[1] and false_digests[0] == false_digests[1]
+    differential = (true_digests[0] != false_digests[0]
+                    or true_observations[0].status_code != false_observations[0].status_code)
+    if stable_status and repeatable and differential:
+        endpoint_parts = urlsplit(url)
+        endpoint = urlunsplit((endpoint_parts.scheme, endpoint_parts.netloc, endpoint_parts.path or "/", "", ""))
+        evidence = {
+            "method": "POST", "detection": "active_boolean_differential",
+            "technique": f"{context}_boolean_pair", "context": context,
+            "baseline_status": baseline.status_code,
+            "true_statuses": [item.status_code for item in true_observations],
+            "false_statuses": [item.status_code for item in false_observations],
+            "baseline_normalized_sha256": baseline_digest,
+            "true_normalized_sha256": list(true_digests),
+            "false_normalized_sha256": list(false_digests),
+            "predicate": "or_tautology",
+            "repeatable": True, "payload_values_stored": False,
+        }
+        findings.append(ScannerFinding(
+            vulnerability_type="sql_injection",
+            title=f"Boolean-based SQL injection (POST, {context.replace('_', ' ')})",
+            severity="high", confidence=90, endpoint=endpoint, parameter=parameter,
+            summary="A POST form parameter produced a repeatable true/false response difference; the true and false OR conditions produced different responses.",
+            evidence_json=json.dumps(evidence, separators=(",", ":")),
+        ))
+    return tuple(findings)
+
+
 def run_website_scan(
     settings: Settings,
     target: ScannerTarget,
@@ -448,8 +613,9 @@ def run_website_scan(
     start_url: str | None = None,
     payload_callback=None,
     detection_callback=None,
+    post_detection_callback=None,
 ) -> ScannerResult:
-    """Discover and crawl bounded same-scope pages, scripts, forms and sitemaps."""
+    """Discover same-scope pages and inventory forms; POST checks are delegated to Worker 2."""
     cookie_header = validate_cookie_header(cookie_header)
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or not 1 <= max_pages <= _MAX_PAGES:
         raise ValueError(f"max_pages must be between 1 and {_MAX_PAGES}")
@@ -555,14 +721,15 @@ def run_website_scan(
             if header == "strict-transport-security" and target.scheme != "https":
                 continue
             if header not in response_headers:
-                findings[(url, header)] = ScannerFinding(
+                origin = f"{target.scheme}://{urlsplit(url).netloc}/"
+                findings[(origin, header)] = ScannerFinding(
                     vulnerability_type="security_misconfiguration",
                     title=title,
                     severity=severity,
                     confidence=95,
-                    endpoint=url,
+                    endpoint=origin,
                     parameter="",
-                    summary=f"The response from {urlsplit(url).netloc} did not include {header}.",
+                    summary=f"The origin {urlsplit(url).netloc} did not include {header}.",
                 )
 
         if observation.status_code in _REDIRECT_STATUSES:
@@ -767,6 +934,8 @@ def run_website_scan(
                 record_get_parameters(form.url, (item.name for item in form.parameters), "get_form")
             elif form.method == "POST":
                 record_post_parameters(form.url, form.parameters, "form")
+                if post_detection_callback is not None:
+                    post_detection_callback(form.url, observation, form.parameters)
             if candidate_callback is not None:
                 candidate_callback(form.method, form.url, tuple(item.name for item in form.parameters))
             if form.method == "GET" and form.url not in queued and len(queued) < _MAX_QUEUED_URLS:

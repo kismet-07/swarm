@@ -111,6 +111,37 @@ def test_scanner_reports_missing_security_headers(monkeypatch):
     assert len(result.observations) == 1
 
 
+def test_boolean_response_normalization_ignores_rotating_hidden_tokens():
+    from swarm.engines.scanner.engine import _normalized_response_digest
+    first = _response(
+        "http://127.0.0.1/lookup",
+        b'<input type="hidden" name="csrf_token" value="first"><p>same result</p>',
+    )
+    second = _response(
+        "http://127.0.0.1/lookup",
+        b'<input type="hidden" name="csrf_token" value="second"><p>same result</p>',
+    )
+    assert _normalized_response_digest(first, ()) == _normalized_response_digest(second, ())
+    true_echo = _response("http://127.0.0.1/lookup", b"<p>swarmprobe+OR+1%3D1</p>")
+    false_echo = _response("http://127.0.0.1/lookup", b"<p>swarmprobe+OR+1%3D2</p>")
+    assert _normalized_response_digest(true_echo, ("swarmprobe OR 1=1",)) == _normalized_response_digest(false_echo, ("swarmprobe OR 1=2",))
+
+def test_scanner_deduplicates_security_header_findings_by_origin(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url == "http://127.0.0.1/":
+            body = b'<a href="/one">one</a><a href="/two">two</a>'
+        else:
+            body = b"<html>page</html>"
+        return _response(url, body)
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    result = run_website_scan(Settings(), ScannerTarget.from_url("http://127.0.0.1/"), max_pages=5)
+    header_findings = [item for item in result.findings if item.vulnerability_type == "security_misconfiguration"]
+    assert len(header_findings) == 4
+    assert {item.endpoint for item in header_findings} == {"http://127.0.0.1/"}
+
 def test_scanner_rejects_page_limit_above_hard_cap():
     import pytest
 
@@ -531,9 +562,9 @@ def test_worker_two_starts_only_after_worker_one_finishes_and_detects_boolean_ge
             body = b'<html><a href="/item?id=7">item</a></html>'
         elif "/item?" in url:
             value = parse_qs(urlsplit(url).query).get("id", ["7"])[0]
-            if "AND 1=1" in value:
+            if "OR 1=1" in value:
                 body = baseline
-            elif "AND 1=2" in value:
+            elif "OR 1=2" in value:
                 body = b"<html>no records</html>"
             else:
                 body = baseline
@@ -570,6 +601,10 @@ def test_worker_two_starts_only_after_worker_one_finishes_and_detects_boolean_ge
     # The evidence stores response digests and status metadata, not the
     # response body, original query value, or generated injection payloads.
     assert "record 7" not in finding["evidence_json"]
+    payload_evidence = [item for item in received if item.get("type") == "sqli_payload_evidence"]
+    assert payload_evidence
+    assert all(item["payload"].startswith("<redacted>") for item in payload_evidence)
+    assert all("record 7" not in item["payload"] for item in payload_evidence)
     assert evidence["payload_values_stored"] is False
     assert set(evidence).isdisjoint({"payload", "payloads", "original_value", "response_body"})
     assert all(
@@ -602,6 +637,58 @@ def test_scanner_active_sqli_skips_sensitive_and_non_numeric_get_values(monkeypa
                    and '"detection":"active_boolean_differential"' in item.evidence_json
                    for item in result.findings)
 
+
+
+def test_worker_two_detects_repeatable_boolean_sqli_in_post_search_form(monkeypatch):
+    import json
+    import queue
+    from urllib.parse import parse_qs
+    from swarm.engines.scanner import engine
+    from swarm.gui.scanner_worker import scanner_process_entry
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url == "http://127.0.0.1/":
+            body = (b'<html><form method="post" action="/lookup">'
+                    b'<input type="hidden" name="page" value="lookup.php">'
+                    b'<input type="hidden" name="csrf_token" value="csrf-value">'
+                    b'<input type="text" name="username">'
+                    b'<input type="submit" name="submit" value="Search">'
+                    b'</form></html>')
+        else:
+            body = b"<html></html>"
+        return _response(url, body, headers=(("content-type", "text/html"),))
+
+    def fake_post(target, url, settings, method="GET", headers=(), body="", cookie_header=""):
+        fields = parse_qs(body)
+        assert fields.get("csrf_token") == ["csrf-value"]
+        value = fields.get("username", [""])[0]
+        if value.endswith("' OR '1'='1"):
+            response = b"<html>matching user</html>"
+        elif value.endswith("' OR '1'='2"):
+            response = b"<html>no matching user</html>"
+        else:
+            response = b"<html>matching user</html>"
+        return _response(url, response, headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    monkeypatch.setattr(engine, "send_scanner_request", fake_post)
+    events = queue.Queue()
+    scanner_process_entry(events, Settings().model_dump(mode="python"), "http://127.0.0.1/", max_pages=4)
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    candidate = next(item for item in received if item.get("type") == "detection_candidate")
+    evidence = json.loads(candidate["evidence_json"])
+    assert candidate["parameter"] == "username"
+    assert evidence["method"] == "POST"
+    assert evidence["detection"] == "active_boolean_differential"
+    assert evidence["repeatable"] is True
+    assert all("csrf-value" not in str(item) for item in received)
+    summary = next(item for item in received if item.get("type") == "detection_summary")
+    assert summary["checked_post"] == 1
 
 
 def test_worker_two_checks_more_than_five_get_inputs_within_budget(monkeypatch):
@@ -690,9 +777,9 @@ def test_independent_worker_two_detects_repeatable_string_boolean_sqli(monkeypat
             body = b'<html><a href="/item?bookisbn=978-1-4028-9462-6">item</a></html>'
         elif "/item?" in url:
             value = parse_qs(urlsplit(url).query).get("bookisbn", [original])[0]
-            if value.endswith("' AND '1'='1"):
+            if value.endswith("' OR '1'='1"):
                 body = b"<html>matching ISBN record</html>"
-            elif value.endswith("' AND '1'='2"):
+            elif value.endswith("' OR '1'='2"):
                 body = b"<html>no matching records</html>"
             else:
                 body = b"<html>matching ISBN record</html>"

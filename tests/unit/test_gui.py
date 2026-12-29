@@ -964,7 +964,7 @@ def test_worker_two_candidate_is_persisted_before_scan_completion(window):
         "baseline_status": 200, "true_statuses": [200, 200],
         "false_statuses": [200, 200],
         "baseline_normalized_sha256": "a" * 64,
-        "true_normalized_sha256": ["a" * 64, "a" * 64],
+        "true_normalized_sha256": ["c" * 64, "c" * 64],
         "false_normalized_sha256": ["b" * 64, "b" * 64],
         "repeatable": True, "payload_values_stored": False,
     })
@@ -986,7 +986,7 @@ def test_worker_two_candidate_is_persisted_before_scan_completion(window):
     assert window.findings_table.item(0, 5).text() == "Awaiting Verification"
     assert window.findings_table.item(0, 0).background().color().name() == "#dc2626"
     error_evidence = json.dumps({
-        "method": "GET", "detection": "active_error_signal",
+        "method": "POST", "detection": "active_error_signal",
         "technique": "repeatable_quote_error_probe",
         "dbms_signals": [{"vendor": "mysql", "signature": "mysql_syntax"}],
         "baseline_dbms_signals": [], "probe_statuses": [200, 200, 200, 200],

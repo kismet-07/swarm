@@ -149,10 +149,10 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 
 ### Implementation roadmap
 
-**Phase A implementation note:** `swarm.core.orchestration.scheduler` remains a standalone scheduler foundation and is not yet the GUI scanner's lifecycle controller. The current scan process runs Worker 1 to completion, then starts a separate Worker 2 detection thread over the bounded collected input inventory. Worker 2 prioritizes discovered GET query inputs and performs repeatable boolean-differential plus DBMS error-signature checks, bounded to 50 parameters / 400 HTTP probes per scan. The scan reports checked, unsupported, and budget-skipped input counts without emitting one warning per skipped parameter. POST, JSON, header, and cookie injection checks are not part of this detector yet. The existing central scheduler is not yet wired into this process pipeline. Transport timeouts remain mandatory because Python threads cannot be force-killed.
+**Phase A implementation note:** `swarm.core.orchestration.scheduler` remains a standalone scheduler foundation and is not yet the GUI scanner's lifecycle controller. The current scan process runs Worker 1 to completion, then starts a separate Worker 2 detection thread over the bounded collected input inventory. Worker 2 prioritizes discovered GET query inputs and read-oriented POST search/lookup form fields. It performs repeatable Boolean OR-tautology differential plus DBMS error-signature checks, bounded to 75 parameters / 900 HTTP requests per scan. POST tests use synthetic field values and safe ephemeral hidden/CSRF/select/submit defaults; credentials, file inputs, and original user-entered values are excluded. Destructive-looking forms and forms without lookup/search indicators are not submitted. JSON, header, and cookie injection checks remain outstanding. Scan Activity reports GET/POST coverage and budget skips. The existing central scheduler is not yet wired into this process pipeline. Transport timeouts remain mandatory because Python threads cannot be force-killed.
 
 - [~] **Phase A — Scheduler foundation (partial):** typed task contracts, bounded per-kind queues, deduplication, per-target concurrency, worker isolation, cooperative cancellation/deadlines, bounded retries, serialized result persistence, progress events, and outstanding-task accounting are implemented as a standalone core scheduler. GUI/scanner integration, hard termination of blocked third-party calls, and full lifecycle integration remain incomplete.
-- [~] **Phase B — Sequential Worker 1 then Worker 2:** Worker 1 completes the crawl and collects GET baselines before Worker 2 starts. Current detection covers repeatable Boolean and DBMS error-signature SQLi checks on up to 50 eligible GET parameters (400-request ceiling); POST, JSON, header, and cookie inputs remain inventory-only. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
+- [~] **Phase B — Sequential Worker 1 then Worker 2:** Worker 1 completes the crawl and collects GET baselines before Worker 2 starts. Current detection covers repeatable Boolean OR-tautology and DBMS error-signature SQLi checks on up to 75 eligible GET/POST inputs (900-request ceiling), including read-oriented POST search/lookup forms. JSON, header, and cookie inputs remain inventory-only. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
 - [~] **Phase C — Live Findings prioritization (partial):** repeatable boolean SQLi candidates are validated and persisted into Findings as soon as Worker 2 emits them; the list contains vulnerability findings only, is severity sorted, and uses Awaiting Verification status for initial Worker 2 results. Final-result persistence deduplicates the same evidence. Discovered endpoint/parameter inventory remains stored separately.
 - [ ] **Phase D — Verification handoff:** top-menu modules load the selected candidate context, run asynchronously, and return confirmed/false-positive/inconclusive outcomes.
 - [ ] **Phase E — SQLi verification expansion:** strengthen the native SQLi engine, DBMS fingerprinting, explicit enumeration and bounded operator-initiated extraction.
@@ -177,7 +177,8 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 | HTTP security-header checks | [x] Implemented | Narrow active check set |
 | Dedicated SQLi Workbench | [x] Implemented | Resizable side-by-side Response Preview and SQLi Assessment panes; selected GET query parameter assessment |
 | SQLi technique coverage | [~] Partially implemented | Boolean, error, time, UNION, fingerprinting, limited metadata, initial DBMS-specific predicate variants |
-| POST/JSON/header/cookie injection locations | [ ] Not implemented | Cookie may be used as session context, not an injection point |
+| General-scan POST form injection | [~] Partially implemented | Bounded read-oriented search/lookup forms only; Workbench remains GET-only |
+| JSON/header/cookie injection locations | [ ] Not implemented | Cookie may be used as session context, not an injection point |
 | Stacked, out-of-band, second-order SQLi | [ ] Not implemented | Roadmap |
 | Schema/table/column enumeration | [ ] Not implemented | Current metadata checks do not enumerate schema objects |
 | Application-record extraction | [ ] Not implemented | No automatic record extraction |
@@ -209,7 +210,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 - [x] Default-deny scope behavior; explicit exclusions override allow rules.
 - [x] DNS validation and pinned-IP connections to avoid a second DNS lookup.
 - [x] HTTPS hostname/SNI and certificate verification.
-- [x] Redirects are not followed automatically.
+- [x] Crawler redirects are not followed automatically; POST verification follows at most one same-scope 301/302/303 redirect as GET, with scope revalidation.
 - [x] Request timeout and response-size bounds.
 - [x] Centralized scope-validated transport reused by active SQLi assessment.
 - [x] Optional session-cookie context for scanner/Workbench requests; cookie values are not persisted in findings or ordinary logs.
@@ -234,7 +235,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 - [x] Scanner and Findings navigation.
 - [x] Bounded same-origin/same-port/path-prefix GET crawler.
 - [x] Discovers links, GET forms, static JavaScript endpoints, robots.txt sitemap declarations, and sitemap locations.
-- [x] Displays discovered non-GET form/API candidates without submitting them.
+- [~] Displays discovered non-GET form/API candidates; Worker 2 submits only bounded read-oriented POST search/lookup forms with synthetic field values.
 - [x] Optional visible session-cookie input passed to the worker through a one-shot local pipe.
 - [x] Findings pagination and full-URL display.
 - [x] Finding actions include copy URL, mark false positive, and handoff to assessment workspaces.
@@ -278,7 +279,7 @@ The following three phases consolidate the detailed milestones below. They are t
 
 | Phase | Scope | Status |
 |---|---|---|
-| **Phase 1 — Injection coverage and DBMS syntax** | URL-encoded POST, JSON, selected custom headers and cookie parameters; context-aware encoding; broader DBMS syntax/payload families; evidence validation | [~] In progress — GET query coverage exists; first DBMS-specific predicate variants added; non-GET injection locations remain open |
+| **Phase 1 — Injection coverage and DBMS syntax** | URL-encoded POST, JSON, selected custom headers and cookie parameters; context-aware encoding; broader DBMS syntax/payload families; evidence validation | [~] In progress — GET query coverage exists; first DBMS-specific predicate variants added; JSON/header/cookie injection locations remain open; selected read-oriented POST form checks are implemented |
 | **Phase 2 — Advanced SQLi techniques** | Stacked-query, second-order, and out-of-band assessment; stronger timing and blind inference | [ ] Not started |
 | **Phase 3 — Database enumeration and controlled extraction** | Schema/database, table, column and key metadata; explicit bounded application-record extraction | [ ] Not started |
 

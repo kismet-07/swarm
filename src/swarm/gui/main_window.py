@@ -1295,9 +1295,9 @@ class MainWindow(QMainWindow):
             elif event.get("type") == "sqli_payload_evidence":
                 method, parameter = event.get("method"), event.get("parameter")
                 payload, condition = event.get("payload"), event.get("condition")
-                if method == "GET" and isinstance(parameter, str) and 0 < len(parameter) <= 128 and isinstance(payload, str) and 0 < len(payload) <= 256 and condition in {"true", "false", "boolean", "error", "time", "union", "enumeration"}:
+                if method in {"GET", "POST"} and isinstance(parameter, str) and 0 < len(parameter) <= 128 and isinstance(payload, str) and 0 < len(payload) <= 256 and condition in {"true", "false", "boolean", "error", "time", "union", "enumeration"}:
                     activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
-                    activity.addItem(f"PAYLOAD EVIDENCE · GET {parameter}={payload!r} [{condition.upper()}]")
+                    activity.addItem(f"PAYLOAD EVIDENCE · {method} {parameter}={payload!r} [{condition.upper()}]")
                     activity.scrollToBottom()
             elif event.get("type") == "sqli_payload":
                 method = event.get("method")
@@ -1342,12 +1342,13 @@ class MainWindow(QMainWindow):
                     self.scan_activity.addItem(f"WORKER 2 · Queued {count} observed GET inputs")
             elif event.get("type") == "detection_started":
                 parameter = event.get("parameter")
-                if isinstance(parameter, str) and 0 < len(parameter) <= 128 and self.scan_activity.count() < 2000:
-                    self.scan_activity.addItem(f"WORKER 2 · Testing GET parameter {parameter}")
+                method = event.get("method")
+                if method in {"GET", "POST"} and isinstance(parameter, str) and 0 < len(parameter) <= 128 and self.scan_activity.count() < 2000:
+                    self.scan_activity.addItem(f"WORKER 2 · Testing {method} parameter {parameter}")
             elif event.get("type") == "detection_probe":
                 technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
-                if technique == "boolean" and isinstance(repetition, int) and not isinstance(repetition, bool) and repetition in {1, 2} and isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599 and self.scan_activity.count() < 2000:
-                    self.scan_activity.addItem(f"WORKER 2 · Boolean probe [{repetition}] · HTTP {status}")
+                if technique in {"boolean", "error"} and isinstance(repetition, int) and not isinstance(repetition, bool) and repetition in {1, 2} and isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599 and self.scan_activity.count() < 2000:
+                    self.scan_activity.addItem(f"WORKER 2 · {technique.title()} probe [{repetition}] · HTTP {status}")
             elif event.get("type") == "detection_progress":
                 done, total = event.get("done"), event.get("total")
                 if (isinstance(done, int) and not isinstance(done, bool)
@@ -1380,10 +1381,16 @@ class MainWindow(QMainWindow):
                 skipped_budget = event.get("skipped_budget", 0)
                 skipped_unsupported = event.get("skipped_unsupported", 0)
                 failed = event.get("failed", 0)
+                checked_get = event.get("checked_get", 0)
+                total_get = event.get("total_get", 0)
+                checked_post = event.get("checked_post", 0)
+                total_post = event.get("total_post", 0)
                 if all(isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10000
-                       for value in (checked, total, skipped_budget, skipped_unsupported, failed)):
+                       for value in (checked, total, skipped_budget, skipped_unsupported, failed,
+                                     checked_get, total_get, checked_post, total_post)):
                     self.scan_activity.addItem(
-                        f"WORKER 2 · Checked {checked}/{total} GET inputs; "
+                        f"WORKER 2 · GET {checked_get}/{total_get}, "
+                        f"POST {checked_post}/{total_post}; "
                         f"{skipped_budget} skipped by safety budget, {skipped_unsupported} unsupported, {failed} failed."
                     )
             elif event.get("type") == "detection_skipped":
@@ -1466,7 +1473,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         """Display the exact SQLi parameter payload immediately before its request."""
         if (
-            method != "GET"
+            method not in {"GET", "POST"}
             or not parameter or len(parameter) > 128
             or not payload or len(payload) > 256
             or any(ord(char) < 0x20 or ord(char) == 0x7f for char in parameter + payload)
@@ -1478,7 +1485,7 @@ class MainWindow(QMainWindow):
             return
         activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
         activity.addItem(
-            f"SQLI PAYLOAD  GET {parameter} = {payload!r}  [{condition.upper()} #{repetition}]  HTTP {status}"
+            f"SQLI PAYLOAD  {method} {parameter} = {payload!r}  [{condition.upper()} #{repetition}]  HTTP {status}"
         )
         activity.scrollToBottom()
 
@@ -1534,7 +1541,7 @@ class MainWindow(QMainWindow):
             evidence = json.loads(evidence_json)
             if not isinstance(evidence, dict):
                 return False
-            if evidence.get("method") != "GET" or evidence.get("repeatable") is not True or evidence.get("payload_values_stored") is not False:
+            if evidence.get("method") not in {"GET", "POST"} or evidence.get("repeatable") is not True or evidence.get("payload_values_stored") is not False:
                 return False
             detection_type = evidence.get("detection")
             if detection_type == "active_boolean_differential":
@@ -1549,8 +1556,8 @@ class MainWindow(QMainWindow):
                 if (not isinstance(true_hashes, list) or len(true_hashes) != 2
                         or not isinstance(false_hashes, list) or len(false_hashes) != 2
                         or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value) for value in hashes)
-                        or hashes[1:3] != [hashes[0], hashes[0]]
-                        or hashes[3] == hashes[0] or hashes[4] == hashes[0]
+                        or hashes[1] != hashes[2]
+                        or hashes[3] != hashes[4] or hashes[1] == hashes[3]
                         or len(statuses) != 4
                         or any(isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 599 for value in statuses)):
                     return False
@@ -1692,7 +1699,7 @@ class MainWindow(QMainWindow):
                 if not isinstance(evidence, dict):
                     raise ValueError("Invalid finding evidence.")
                 if vulnerability_type == "sql_injection":
-                    if not parameter or evidence.get("method") != "GET":
+                    if not parameter or evidence.get("method") not in {"GET", "POST"}:
                         raise ValueError("Invalid SQL injection evidence.")
                     if evidence.get("detection") == "passive_database_error_signal":
                         if (
@@ -1773,8 +1780,7 @@ class MainWindow(QMainWindow):
                                    for value in evidence["true_normalized_sha256"] + evidence["false_normalized_sha256"])
                             or evidence["true_normalized_sha256"][0] != evidence["true_normalized_sha256"][1]
                             or evidence["false_normalized_sha256"][0] != evidence["false_normalized_sha256"][1]
-                            or evidence["true_normalized_sha256"][0] != evidence["baseline_normalized_sha256"]
-                            or evidence["false_normalized_sha256"][0] == evidence["baseline_normalized_sha256"]
+                            or evidence["true_normalized_sha256"][0] == evidence["false_normalized_sha256"][0]
                         ):
                             raise ValueError("Invalid active SQL injection evidence.")
                         status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
@@ -1845,6 +1851,26 @@ class MainWindow(QMainWindow):
                         duration_ms=duration, response_bytes=size, body_sha256=digest,
                     ))
                 for item in checked_findings:
+                    if item["vulnerability_type"] == "security_misconfiguration":
+                        existing = list(session.scalars(select(SecurityFinding).where(
+                            SecurityFinding.target_id == self._scan_target_id,
+                            SecurityFinding.vulnerability_type == "security_misconfiguration",
+                            SecurityFinding.title == item["title"],
+                            SecurityFinding.parameter == "",
+                        ).order_by(SecurityFinding.id)).all())
+                        origin_host = urlsplit(item["endpoint"]).netloc.lower()
+                        same_origin = [record for record in existing
+                                       if urlsplit(record.endpoint).netloc.lower() == origin_host]
+                        if same_origin:
+                            canonical = next((record for record in same_origin
+                                              if record.endpoint == item["endpoint"]), same_origin[0])
+                            canonical.endpoint = item["endpoint"]
+                            canonical.authorization_id = self._scan_authorization_id
+                            canonical.summary = item["summary"]
+                            for duplicate_record in same_origin:
+                                if duplicate_record.id != canonical.id:
+                                    session.delete(duplicate_record)
+                            continue
                     duplicate = session.scalar(select(SecurityFinding.id).where(
                         SecurityFinding.target_id == self._scan_target_id,
                         SecurityFinding.vulnerability_type == item["vulnerability_type"],
