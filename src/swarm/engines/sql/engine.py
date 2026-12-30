@@ -911,6 +911,34 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         if findings else "none"
     )
     final_confidence = max((finding.confidence for finding in findings), default=0)
+    from swarm.engines.sql.metadata_channels import channel_assessment, channel_report
+
+    union_valid_results = int(enumeration_version is not None) + int(enumeration_database is not None)
+    channel_assessments = [
+        channel_assessment(
+            "error", tested=True, supported=False,
+            reason="No error-based metadata extraction adapter is implemented.",
+        ),
+        channel_assessment(
+            "boolean", tested=True, supported=False,
+            reason="No Boolean-based metadata extraction adapter is implemented.",
+        ),
+        channel_assessment(
+            "union",
+            tested=technique_records.get("union", {}).get("requests", 0) > 0,
+            supported=True,
+            verification_passed=union_column_count is not None,
+            independent_result=enumeration_confirmed,
+            valid_result_count=union_valid_results,
+            reason=enumeration_failure,
+        ),
+        channel_assessment(
+            "time", tested=True, supported=False,
+            reason="Time-based detection is not a metadata extraction channel.",
+        ),
+    ]
+    extraction_channels = channel_report(channel_assessments)
+
     endpoint = urlsplit(url)
     report = {
         "method": "GET",
@@ -921,6 +949,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         "dbms_confidence": fingerprint_confidence,
         "techniques_run": list(techniques),
         "techniques": report_techniques,
+        "extraction_channels": extraction_channels,
         "requests": total_requests,
         "duration_ms": duration_ms,
         "union": (

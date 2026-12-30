@@ -73,10 +73,10 @@ def channel_assessment(
     reflected_only: bool = False, valid_result_count: int = 0, reason: str = "",
 ) -> ChannelAssessment:
     """Classify a channel without treating SQLi detection or HTTP 200 as proof."""
-    if not tested:
-        state = ChannelState.NOT_TESTED
-    elif not supported:
+    if not supported:
         state = ChannelState.UNSUPPORTED
+    elif not tested:
+        state = ChannelState.NOT_TESTED
     elif not verification_passed:
         state = ChannelState.VERIFICATION_FAILED
     elif independent_result and not reflected_only and valid_result_count > 0:
