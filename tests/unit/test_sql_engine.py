@@ -178,6 +178,101 @@ def test_database_metadata_rejects_reflected_sql_error_fragment():
     )
 
 
+def test_mysql_error_metadata_requires_repeatable_xpath_hex_value():
+    from swarm.engines.sql.engine import _mysql_error_database_result_value
+
+    submitted = (
+        "7 AND EXTRACTVALUE(1,CONCAT(0x7e,'SWARM_ERR_BEGIN:',"
+        "HEX(DATABASE()),':SWARM_ERR_END'))"
+    )
+    valid = response(
+        "https://example.test/item?id=7",
+        b"XPATH syntax error: '~SWARM_ERR_BEGIN:6d7574696c6c69646165:SWARM_ERR_END'",
+    )
+    reflected = response(
+        "https://example.test/item?id=7",
+        (
+            "XPATH syntax error: '" + submitted + "'"
+        ).encode(),
+    )
+    malformed = response(
+        "https://example.test/item?id=7",
+        b"XPATH syntax error: '~SWARM_ERR_BEGIN:6d75zz:SWARM_ERR_END'",
+    )
+    non_xpath = response(
+        "https://example.test/item?id=7",
+        b"SQL error: SWARM_ERR_BEGIN:6d7574696c6c69646165:SWARM_ERR_END",
+    )
+    assert _mysql_error_database_result_value(valid, submitted) == "mutillidae"
+    assert _mysql_error_database_result_value(reflected, submitted) is None
+    assert _mysql_error_database_result_value(malformed, submitted) is None
+    assert _mysql_error_database_result_value(non_xpath, submitted) is None
+
+
+def test_mysql_error_metadata_requires_two_matching_extractions():
+    from swarm.engines.sql.engine import assess_get_parameter
+
+    url = "https://example.test/item?id=7"
+    calls = []
+    database_values = iter(("mutillidae", "otherdb"))
+
+    def request(candidate):
+        calls.append(candidate)
+        if "SWARM_ERR_7F3A91" in candidate:
+            return response(
+                candidate,
+                b"XPATH syntax error: '~SWARM_ERR_7F3A91'",
+            )
+        if "SWARM_ERR_BEGIN" in candidate:
+            value = next(database_values)
+            return response(
+                candidate,
+                f"XPATH syntax error: '~SWARM_ERR_BEGIN:{value.encode().hex()}:SWARM_ERR_END'".encode(),
+            )
+        return response(candidate)
+
+    result = assess_get_parameter(
+        url, "id", response(url), request, dbms="mysql",
+    )
+    assert result.report["enumeration"]["confirmed"] is False
+    assert result.report["enumeration"]["database_name"] is None
+    assert result.report["enumeration"]["error_metadata_requests_used"] == 2
+    assert not any(
+        '"technique":"error_based_metadata"' in finding.evidence_json
+        for finding in result.findings
+    )
+
+
+def test_mysql_error_metadata_accepts_repeatable_xpath_database_value():
+    from swarm.engines.sql.engine import assess_get_parameter
+
+    url = "https://example.test/item?id=7"
+    seen = []
+
+    def request(candidate):
+        seen.append(candidate)
+        if "SWARM_ERR_7F3A91" in candidate:
+            return response(candidate, b"XPATH syntax error: '~SWARM_ERR_7F3A91'")
+        if "SWARM_ERR_BEGIN" in candidate:
+            return response(
+                candidate,
+                b"XPATH syntax error: '~SWARM_ERR_BEGIN:6d7574696c6c69646165:SWARM_ERR_END'",
+            )
+        return response(candidate)
+
+    result = assess_get_parameter(
+        url, "id", response(url), request, dbms="mysql",
+    )
+    assert result.report["enumeration"]["confirmed"] is True
+    assert result.report["enumeration"]["database_name"] == "mutillidae"
+    assert result.report["enumeration"]["error_metadata_requests_used"] == 2
+    assert any(
+        '"technique":"error_based_metadata"' in finding.evidence_json
+        for finding in result.findings
+    )
+    assert sum("SWARM_ERR_BEGIN" in item for item in seen) == 2
+
+
 def test_database_metadata_accepts_only_hex_delimited_result():
     from swarm.engines.sql.engine import _mysql_database_result_value
 
