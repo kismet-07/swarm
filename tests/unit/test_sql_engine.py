@@ -624,6 +624,8 @@ def test_metadata_requires_two_matching_responses():
     def request(candidate):
         nonlocal calls
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if "SWARM_UNION_7F3A91" in payload:
+            return response(candidate, b"SWARM_UNION_7F3A91")
         if "SWARM_SCHEMAS:" in payload:
             calls += 1
             return response(candidate, schema_values[(calls - 1) % 2])
