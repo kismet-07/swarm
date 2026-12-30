@@ -236,7 +236,7 @@ def test_mysql_error_metadata_requires_two_matching_extractions():
     )
     assert result.report["enumeration"]["confirmed"] is False
     assert result.report["enumeration"]["database_name"] is None
-    assert result.report["enumeration"]["error_metadata_requests_used"] == 2
+    assert result.report["techniques"]["enumeration"]["details"]["error_metadata_requests_used"] == 2
     assert not any(
         '"technique":"error_based_metadata"' in finding.evidence_json
         for finding in result.findings
