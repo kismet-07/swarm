@@ -223,14 +223,13 @@ def test_mysql_metadata_enumeration_is_explicit_repeatable_and_metadata_only():
 
     def request(candidate):
         calls.append(candidate)
-        query = parse_qs(urlsplit(candidate).query)
-        payload = unquote_plus(query["id"][0])
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
         if "SWARM_SCHEMAS:" in payload:
-            body = b"SWARM_SCHEMAS:information_schema,mutillidae"
+            body = b"SWARM_SCHEMAS:696e666f726d6174696f6e5f736368656d61,6d7574696c6c69646165"
         elif "SWARM_TABLES:" in payload:
-            body = b"SWARM_TABLES:accounts,books,users"
+            body = b"SWARM_TABLES:6163636f756e7473,626f6f6b73,7573657273"
         elif "SWARM_COLUMNS:" in payload:
-            body = b"SWARM_COLUMNS:id:int,username:varchar(64),created_at:datetime"
+            body = b"SWARM_COLUMNS:69643a696e74,757365726e616d653a7661726368617228363429,637265617465645f61743a6461746574696d65"
         else:
             body = b""
         return response(candidate, body)
