@@ -671,7 +671,7 @@ def test_dual_query_endpoint_uses_repeatable_boolean_metadata_fallback():
                 baseline_body if ord(database[position - 1]) > threshold else false_body,
             )
         below = re.search(
-            r"ASCII\\(SUBSTRING\\(DATABASE\\(\\),(\\d+),1\\)\\)\\)<32",
+            r"ASCII\(SUBSTRING\(DATABASE\(\),(\d+),1\)\)<32",
             payload,
         )
         if below:
