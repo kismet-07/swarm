@@ -946,7 +946,7 @@ def test_sqli_workbench_exposes_operator_initiated_mysql_metadata_controls(windo
     assert window.sqli_metadata_table.columnCount() == 2
     assert window.sqli_metadata_table.horizontalHeaderItem(0).text() == "Object"
     assert not window.sqli_metadata_button.isEnabled()
-    assert window.sqli_database_name.isReadOnly()
+    assert not window.sqli_database_name.isEditable()
     assert window.sqli_union_columns.isReadOnly()
 
 
@@ -962,7 +962,24 @@ def test_sqli_metadata_result_is_rendered_as_schema_table_and_column_rows(window
     assert window.sqli_metadata_table.item(0, 0).text() == "SCHEMA · information_schema"
     assert window.sqli_metadata_table.item(4, 0).text() == "COLUMN · id"
     assert window.sqli_metadata_table.item(4, 1).text() == "int"
+    assert window.sqli_database_name.currentText() == "mutillidae"
+    assert window.sqli_database_name.count() == 2
+    assert window.sqli_table_name.count() == 2
     assert "application rows were not retrieved" in window.sqli_result.text()
+
+
+def test_changing_selected_database_invalidates_previous_table_results(window):
+    window._display_sqli_metadata({
+        "database_name": "mutillidae",
+        "schemas": ["information_schema", "mutillidae", "dvwa"],
+        "tables": ["users", "accounts"],
+        "columns": [],
+        "evidence": [],
+    })
+    assert window.sqli_table_name.count() == 2
+    window.sqli_database_name.setCurrentText("dvwa")
+    assert window.sqli_table_name.count() == 0
+    assert window.sqli_metadata_table.rowCount() == 0
 
 
 def test_sqli_metadata_result_rejects_unbounded_or_malformed_names(window):

@@ -135,8 +135,8 @@ def test_single_dbms_error_signature_selects_candidate_profile_without_overstati
     assert result.fingerprint_confidence == "possible"
     assert any("EXTRACTVALUE" in candidate for candidate in seen)
     assert any("SLEEP(2)" in candidate for candidate in seen)
-    assert any("SWARM_VERSION:" in candidate for candidate in seen)
-    assert any("SWARM_DATABASE:" in candidate for candidate in seen)
+    assert not any("SWARM_VERSION:" in candidate for candidate in seen)
+    assert not any("SWARM_DATABASE_BEGIN:" in candidate for candidate in seen)
     assert any("SWARM_STACKED_" in candidate for candidate in seen)
 
 
@@ -217,7 +217,7 @@ def test_current_database_metadata_is_limited_to_dbms_name():
     url = "https://example.test/item?id=7"
     def request(candidate):
         if "SWARM_DATABASE_BEGIN" in candidate:
-            return response(candidate, b"SWARM_DATABASE_BEGIN:62756762756e74795f6c6162:SWARM_DATABASE_END")
+            return response(candidate, b"SWARM_DATABASE_BEGIN:627567626f756e74795f6c6162:SWARM_DATABASE_END")
         if "SWARM_UNION" in candidate:
             return response(candidate, b"SWARM_UNION_7F3A91")
         return response(candidate)

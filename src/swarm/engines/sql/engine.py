@@ -371,7 +371,8 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
                 findings.append(_finding(url, parameter, f"Current database metadata exposed ({vendor})", "info", 80,
                     "The DBMS current-database expression returned a validated database identifier; no application tables or records were queried.",
                     {"method":"GET","detection":"dbms_database_metadata","technique":"current_database",
-                     "dbms":vendor,"database_name":database_name,"metadata_marker":"hex_delimited_result",
+                     "dbms":vendor,"database_name":database_name,
+                     "metadata_marker":"hex_delimited_result" if vendor == "mysql" else "named_result_marker",
                      "payload_values_stored":False}))
     techniques.append("enumeration")
     if filtered_statuses:
@@ -493,8 +494,8 @@ def enumerate_mysql_metadata(
     payload_callback: Callable[[str, str, int, int], None] | None = None,
 ) -> MySQLMetadataResult:
     """Explicitly enumerate bounded MySQL information_schema metadata only."""
-    if not isinstance(database_name, str) or not database_name or len(database_name) > 128:
-        raise ValueError("Select a valid database name before metadata enumeration.")
+    if not isinstance(database_name, str) or not re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database_name):
+        raise ValueError("Select a validated database name before metadata enumeration.")
     if table_name is not None and (
         not isinstance(table_name, str) or not table_name or len(table_name.encode("utf-8")) > 64
     ):

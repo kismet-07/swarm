@@ -593,11 +593,10 @@ class MainWindow(QMainWindow):
         metadata_layout = QVBoxLayout(metadata_card)
         metadata_layout.addWidget(QLabel("MySQL metadata enumeration · operator initiated"))
         metadata_fields = QFormLayout()
-        self.sqli_database_name = QLineEdit()
-        self.sqli_database_name.setReadOnly(True)
-        self.sqli_database_name.setPlaceholderText("Loaded from verified database metadata")
-        self.sqli_table_name = QLineEdit()
-        self.sqli_table_name.setPlaceholderText("Optional table name · leave blank to list tables")
+        self.sqli_database_name = QComboBox()
+        self.sqli_database_name.setPlaceholderText("Select an enumerated database/schema")
+        self.sqli_table_name = QComboBox()
+        self.sqli_table_name.setPlaceholderText("Select an enumerated table to inspect columns")
         self.sqli_union_columns = QLineEdit()
         self.sqli_union_columns.setReadOnly(True)
         self.sqli_union_columns.setPlaceholderText("Verified UNION column count")
@@ -617,6 +616,7 @@ class MainWindow(QMainWindow):
         self.sqli_metadata_table.horizontalHeader().setStretchLastSection(True)
         self.sqli_metadata_table.setMinimumHeight(130)
         metadata_layout.addWidget(self.sqli_metadata_table)
+        self.sqli_database_name.currentTextChanged.connect(self._on_sqli_database_changed)
         assessment_layout.addWidget(metadata_card)
 
         self.sqli_workspace_splitter.addWidget(response_panel)
@@ -714,7 +714,11 @@ class MainWindow(QMainWindow):
         self.sqli_form_page_url.setText(form_page_url if isinstance(form_page_url, str) else "")
         self.sqli_url.setText(request_url)
         self.sqli_parameter.setText(parameter)
-        self.sqli_database_name.setText(finding.get("database_name", ""))
+        self.sqli_database_name.blockSignals(True)
+        self.sqli_database_name.clear()
+        if finding.get("database_name"):
+            self.sqli_database_name.addItem(finding["database_name"])
+        self.sqli_database_name.blockSignals(False)
         self.sqli_union_columns.setText(finding.get("union_columns", ""))
         metadata_ready = (
             method == "GET" and bool(finding.get("id"))
@@ -755,8 +759,8 @@ class MainWindow(QMainWindow):
         context = self._sqli_context or {}
         endpoint = self.sqli_url.text().strip()
         parameter = self.sqli_parameter.text().strip()
-        database_name = self.sqli_database_name.text().strip()
-        table_name = self.sqli_table_name.text().strip()
+        database_name = self.sqli_database_name.currentText().strip()
+        table_name = self.sqli_table_name.currentText().strip() or None
         try:
             union_columns = int(self.sqli_union_columns.text().strip())
             if not context.get("target_id") or not endpoint or not parameter:
@@ -768,17 +772,14 @@ class MainWindow(QMainWindow):
                 raise ValueError("Select a SQLi finding with validated current-database metadata.")
             if not 1 <= union_columns <= 5:
                 raise ValueError("No verified UNION column count is available for this finding.")
-            if table_name and len(table_name.encode("utf-8")) > 64:
-                raise ValueError("Table name exceeds 64 UTF-8 bytes.")
-            if table_name:
-                known_tables = {
-                    self.sqli_metadata_table.item(row, 0).text().removeprefix("TABLE · ")
-                    for row in range(self.sqli_metadata_table.rowCount())
-                    if self.sqli_metadata_table.item(row, 0)
-                    and self.sqli_metadata_table.item(row, 0).text().startswith("TABLE · ")
+            if table_name and (
+                len(table_name.encode("utf-8")) > 64
+                or table_name not in {
+                    self.sqli_table_name.itemText(index)
+                    for index in range(self.sqli_table_name.count())
                 }
-                if table_name not in known_tables:
-                    raise ValueError("Select a table already listed by the metadata enumeration.")
+            ):
+                raise ValueError("Select a table already returned by metadata enumeration.")
             parts = urlsplit(endpoint)
             if parts.scheme not in {"http", "https"} or not parts.netloc:
                 raise ValueError("Enter a valid HTTP(S) endpoint.")
@@ -875,6 +876,16 @@ class MainWindow(QMainWindow):
                     or not column["type"] or len(column["name"]) > 128 or len(column["type"]) > 128):
                 raise ValueError("Invalid metadata column.")
             rows.append((f"COLUMN · {column['name']}", column["type"]))
+        self.sqli_database_name.blockSignals(True)
+        selected_database = self.sqli_database_name.currentText()
+        self.sqli_database_name.clear()
+        self.sqli_database_name.addItems(schemas)
+        if database not in schemas:
+            self.sqli_database_name.addItem(database)
+        self.sqli_database_name.setCurrentText(selected_database if selected_database in schemas else database)
+        self.sqli_database_name.blockSignals(False)
+        self.sqli_table_name.clear()
+        self.sqli_table_name.addItems(tables)
         self.sqli_metadata_table.setRowCount(len(rows))
         for index, (name, details) in enumerate(rows):
             self.sqli_metadata_table.setItem(index, 0, QTableWidgetItem(name))
@@ -886,6 +897,11 @@ class MainWindow(QMainWindow):
             f"MySQL metadata enumeration completed for '{database}'. "
             "Only information_schema metadata was queried; application rows were not retrieved."
         )
+
+    def _on_sqli_database_changed(self, _database: str) -> None:
+        """Changing schema invalidates the prior table list until it is enumerated."""
+        self.sqli_table_name.clear()
+        self.sqli_metadata_table.setRowCount(0)
 
     def _clear_sqli_request(self) -> None:
         if self._request_replay_thread is not None and self._request_replay_thread.isRunning():
