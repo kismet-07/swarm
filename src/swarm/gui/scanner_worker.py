@@ -47,7 +47,7 @@ def scanner_process_entry(
     seen_inputs: set[tuple[str, str, str]] = set()
     max_detection_inputs = 10000
     max_detection_parameters = 75
-    max_detection_requests = 900
+    max_detection_requests = 3600
 
     try:
         if credential_receiver is not None:
@@ -59,9 +59,9 @@ def scanner_process_entry(
         target = ScannerTarget.from_url(target_url)
 
         from swarm.engines.scanner.engine import (
-            _active_get_boolean_finding, _active_get_error_finding,
-            _active_post_findings,
+            _active_post_findings, fetch_scanner_observation,
         )
+        from swarm.engines.sql.engine import assess_get_parameter
 
         def report_request_started(url: str) -> None:
             event_queue.put({"type": "request_started", "url": url[:2048]})
@@ -238,7 +238,7 @@ def scanner_process_entry(
                     })
                     continue
 
-                request_cost = 17 if method == "POST" else 8
+                request_cost = 48
                 if (
                     stats["checked"] >= max_detection_parameters
                     or detection_limits["requests"] + request_cost > max_detection_requests
@@ -261,27 +261,43 @@ def scanner_process_entry(
                 })
 
                 def report_probe(probe_method, name, payload, condition, repetition, status):
-                    technique = "error" if condition.startswith("error_") else "boolean"
+                    technique = condition.removesuffix("_probe")
+                    if technique.startswith("error_"):
+                        technique = "error"
                     event_queue.put({
                         "type": "detection_probe", "technique": technique,
                         "repetition": repetition, "status": status,
                     })
-                    report_payload(probe_method, name, payload, condition, repetition, status)
+                    event_queue.put({
+                        "type": "sqli_payload_evidence", "method": probe_method,
+                        "parameter": name, "payload": "<redacted>",
+                        "condition": technique, "repetition": repetition, "status": status,
+                    })
 
                 try:
                     if method == "GET":
-                        error_finding = _active_get_error_finding(
-                            target, url, parameter, baseline, settings, cookie_header,
-                            payload_callback=report_probe,
+                        def request(candidate_url: str):
+                            return fetch_scanner_observation(
+                                target, candidate_url, settings, cookie_header
+                            )
+
+                        def report_get_probe(technique, payload, repetition, status):
+                            event_queue.put({
+                                "type": "detection_probe", "technique": technique,
+                                "repetition": repetition, "status": status,
+                            })
+                            event_queue.put({
+                                "type": "sqli_payload_evidence", "method": "GET",
+                                "parameter": parameter, "payload": "<redacted>",
+                                "condition": technique, "repetition": repetition,
+                                "status": status,
+                            })
+
+                        assessment = assess_get_parameter(
+                            url, parameter, baseline, request, dbms="mysql",
+                            payload_callback=report_get_probe,
                         )
-                        boolean_finding = _active_get_boolean_finding(
-                            target, url, parameter, baseline, settings, cookie_header,
-                            payload_callback=report_probe,
-                        )
-                        findings = tuple(
-                            item for item in (error_finding, boolean_finding)
-                            if item is not None
-                        )
+                        findings = assessment.findings
                     else:
                         findings = _active_post_findings(
                             target, url, parameter, form_pairs, value, settings,
@@ -498,7 +514,7 @@ def sqli_assessment_process_entry(
 
         def report(probe_method: str, name: str, payload: str, condition: str,
                    repetition: int, status: int) -> None:
-            technique = "error" if condition.startswith("error_") else "boolean"
+            technique = condition.removesuffix("_probe")
             event_queue.put({"type": "sqli_probe", "technique": technique,
                              "repetition": repetition, "status": status})
 
@@ -510,7 +526,7 @@ def sqli_assessment_process_entry(
 
             result = assess_get_parameter(
                 start_url, parameter, baseline, request,
-                dbms=fingerprint.key, payload_callback=lambda technique, payload, repetition, status:
+                dbms=fingerprint.key or "mysql", payload_callback=lambda technique, payload, repetition, status:
                     event_queue.put({"type": "sqli_probe", "technique": technique,
                                      "repetition": repetition, "status": status}),
             )

@@ -773,7 +773,7 @@ def test_worker_two_runs_repeatable_dbms_error_detection(monkeypatch):
     assert candidate["severity"] == "high"
     assert evidence["repeatable"] is True
     assert evidence["payload_values_stored"] is False
-    assert len(evidence["probe_statuses"]) == 4
+    assert len(evidence["probe_statuses"]) == 6
     summary = next(item for item in received if item.get("type") == "detection_summary")
     assert summary["checked"] == 1
     assert summary["skipped_budget"] == 0

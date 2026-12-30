@@ -38,6 +38,7 @@ class SqlErrorAnalysis:
 _SIGNATURES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ("mysql", "mysql_syntax", re.compile(r"You have an error in your SQL syntax", re.I)),
     ("mysql", "mysql_native_driver", re.compile(r"mysql_(?:fetch|query|num_rows|result)\s*\(", re.I)),
+    ("mysql", "mysql_xpath_error", re.compile(r"XPATH syntax error|Incorrect parameter count in the call to native function [\'\"]EXTRACTVALUE[\'\"]", re.I)),
     ("postgresql", "postgres_error", re.compile(r"PostgreSQL.*ERROR|ERROR:\s+syntax error at or near", re.I)),
     ("microsoft_sql_server", "mssql_native", re.compile(r"\b(?:SQL Server|ODBC SQL Server Driver)\b.*\b(?:error|exception)\b", re.I | re.S)),
     ("oracle", "oracle_error", re.compile(r"\bORA-\d{5}\b", re.I)),

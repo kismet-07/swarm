@@ -462,146 +462,36 @@ def _active_post_findings(
     payload_callback=None,
     form_page_url: str | None = None,
 ) -> tuple[ScannerFinding, ...]:
-    """Run bounded repeatable SQLi checks against one safe POST form field.
-
-    The caller supplies synthetic form values and only schedules read-oriented
-    forms. No original user-entered text or credential values are submitted.
-    """
+    """Run the shared MySQL-aware SQLi engine against one safe form field."""
     if (not parameter or _SENSITIVE_PARAMETER.search(parameter)
             or not original or len(original) > 128 or not original.isascii()):
         return ()
-    selected = next(
-        (index for index, (name, _value) in enumerate(form_pairs) if name == parameter),
-        None,
-    )
-    if selected is None:
-        return ()
+    from swarm.engines.sql.engine import assess_post_parameter
 
-    def send_variant(value: str) -> ScannerObservation:
-        changed = list(form_pairs)
-        changed[selected] = (parameter, value)
+    def request(body: str) -> ScannerObservation:
         observation = send_scanner_request(
             target, url, settings, method="POST",
-            body=urlencode(changed), cookie_header=cookie_header,
+            body=body, cookie_header=cookie_header,
         )
         if observation.status_code in {301, 302, 303}:
-            response_headers = dict(observation.headers)
-            location = response_headers.get("location")
+            location = dict(observation.headers).get("location")
             if location and len(location) <= _MAX_URL_LENGTH:
                 redirected = urljoin(url, location)
                 _request_url(target, redirected)
                 observation = _fetch(target, redirected, settings, cookie_header)
         return observation
 
-    try:
-        baseline = send_variant(original)
-    except (RuntimeError, ScopeViolation, ValueError):
-        return ()
-    findings: list[ScannerFinding] = []
-    baseline_body = baseline.body.decode("utf-8", errors="replace")
-    baseline_signals = analyze_sql_error_signals(baseline_body).signals
-    baseline_keys = {(item.vendor, item.signature) for item in baseline_signals}
-    detected = {}
-    error_statuses: list[int] = []
-    for suffix, condition in (("'", "single_quote"), ('"', "double_quote")):
-        observations = []
-        for repetition in (1, 2):
-            try:
-                observation = send_variant(original + suffix)
-            except (RuntimeError, ScopeViolation, ValueError):
-                return tuple(findings)
-            observations.append(observation)
-            error_statuses.append(observation.status_code)
-            if payload_callback is not None:
-                payload_callback("POST", parameter, original + suffix,
-                                 f"error_{condition}", repetition, observation.status_code)
-        first = {(item.vendor, item.signature): item for item in
-                 analyze_sql_error_signals(observations[0].body.decode("utf-8", errors="replace")).signals}
-        second = {(item.vendor, item.signature): item for item in
-                  analyze_sql_error_signals(observations[1].body.decode("utf-8", errors="replace")).signals}
-        for key in first.keys() & second.keys():
-            if key not in baseline_keys:
-                detected[key] = first[key]
-    if detected:
-        vendors = sorted({item.vendor for item in detected.values()})
-        endpoint_parts = urlsplit(url)
-        endpoint = urlunsplit((endpoint_parts.scheme, endpoint_parts.netloc, endpoint_parts.path or "/", "", ""))
-        evidence = {
-            "method": "POST", "detection": "active_error_signal",
-            "form_page_url": form_page_url or url,
-            "technique": "repeatable_quote_error_probe",
-            "dbms_signals": [{"vendor": item.vendor, "signature": item.signature}
-                             for item in detected.values()],
-            "baseline_dbms_signals": [{"vendor": item.vendor, "signature": item.signature}
-                                      for item in baseline_signals],
-            "probe_statuses": error_statuses, "repeatable": True,
-            "payload_values_stored": False,
-            "confirmation": "candidate_requires_independent_verification",
-        }
-        findings.append(ScannerFinding(
-            vulnerability_type="sql_injection",
-            title=f"Possible error-based SQL injection ({', '.join(vendors)})",
-            severity="high", confidence=65, endpoint=endpoint, parameter=parameter,
-            summary="A DBMS-specific error signature appeared after POST quote probes, was absent from baseline, and repeated.",
-            evidence_json=json.dumps(evidence, separators=(",", ":")),
-        ))
+    def report(technique: str, value: str, repetition: int, status: int) -> None:
+        if payload_callback is not None and technique != "baseline":
+            condition = f"{technique}_probe"
+            payload_callback("POST", parameter, value, condition, repetition, status)
 
-    if original.isdigit() and len(original) <= 12:
-        context = "numeric"
-        true_suffix, false_suffix = " OR 1=1", " OR 1=2"
-    elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", original):
-        context = "single_quoted_string"
-        true_suffix, false_suffix = "' OR '1'='1", "' OR '1'='2"
-    else:
-        return tuple(findings)
-
-    true_value, false_value = original + true_suffix, original + false_suffix
-    true_observations: list[ScannerObservation] = []
-    false_observations: list[ScannerObservation] = []
-    for repetition in (1, 2):
-        try:
-            true_observation = send_variant(true_value)
-            false_observation = send_variant(false_value)
-        except (RuntimeError, ScopeViolation, ValueError):
-            return tuple(findings)
-        true_observations.append(true_observation)
-        false_observations.append(false_observation)
-        if payload_callback is not None:
-            payload_callback("POST", parameter, true_value, "true", repetition, true_observation.status_code)
-            payload_callback("POST", parameter, false_value, "false", repetition, false_observation.status_code)
-
-    baseline_digest = _normalized_response_digest(baseline, (original,))
-    true_digests = tuple(_normalized_response_digest(item, (true_value, original)) for item in true_observations)
-    false_digests = tuple(_normalized_response_digest(item, (false_value, original)) for item in false_observations)
-    stable_status = (true_observations[0].status_code == true_observations[1].status_code
-                     and false_observations[0].status_code == false_observations[1].status_code)
-    repeatable = true_digests[0] == true_digests[1] and false_digests[0] == false_digests[1]
-    differential = (true_digests[0] != false_digests[0]
-                    or true_observations[0].status_code != false_observations[0].status_code)
-    if stable_status and repeatable and differential:
-        endpoint_parts = urlsplit(url)
-        endpoint = urlunsplit((endpoint_parts.scheme, endpoint_parts.netloc, endpoint_parts.path or "/", "", ""))
-        evidence = {
-            "method": "POST", "detection": "active_boolean_differential",
-            "form_page_url": form_page_url or url,
-            "technique": f"{context}_boolean_pair", "context": context,
-            "baseline_status": baseline.status_code,
-            "true_statuses": [item.status_code for item in true_observations],
-            "false_statuses": [item.status_code for item in false_observations],
-            "baseline_normalized_sha256": baseline_digest,
-            "true_normalized_sha256": list(true_digests),
-            "false_normalized_sha256": list(false_digests),
-            "predicate": "or_tautology",
-            "repeatable": True, "payload_values_stored": False,
-        }
-        findings.append(ScannerFinding(
-            vulnerability_type="sql_injection",
-            title=f"Boolean-based SQL injection (POST, {context.replace('_', ' ')})",
-            severity="high", confidence=90, endpoint=endpoint, parameter=parameter,
-            summary="A POST form parameter produced a repeatable true/false response difference; the true and false OR conditions produced different responses.",
-            evidence_json=json.dumps(evidence, separators=(",", ":")),
-        ))
-    return tuple(findings)
+    result = assess_post_parameter(
+        url, parameter, form_pairs, original, request,
+        dbms="mysql", form_page_url=form_page_url,
+        payload_callback=report,
+    )
+    return result.findings
 
 
 def run_website_scan(

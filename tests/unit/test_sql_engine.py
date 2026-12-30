@@ -105,3 +105,108 @@ def test_dbms_specific_boolean_predicate_variants(dbms, technique):
     selected = next(pair for pair in pairs if pair[0] == technique)
     assert selected[1] != selected[2]
     assert "1" in selected[1] and "2" in selected[2]
+
+
+
+def test_mysql_get_runs_inline_and_read_only_stacked_checks():
+    url = "https://example.test/item?id=7"
+    seen = []
+
+    def request(candidate):
+        seen.append(candidate)
+        return response(candidate)
+
+    result = assess_get_parameter(url, "id", response(url), request, dbms="mysql")
+
+    assert {"boolean", "error", "time", "union", "inline", "stacked", "enumeration"} <= set(result.techniques_run)
+    assert any("SELECT+1" in candidate or "%28SELECT+1%29" in candidate for candidate in seen)
+    assert any("SWARM_STACKED_7F3A91" in candidate for candidate in seen)
+    assert not any("INSERT" in candidate or "UPDATE" in candidate or "DELETE" in candidate for candidate in seen)
+
+
+def test_mysql_post_runs_boolean_error_time_union_inline_and_stacked_read_only_checks():
+    import json
+    from urllib.parse import parse_qs
+    from swarm.engines.sql.engine import assess_post_parameter
+
+    url = "https://example.test/search"
+    calls = []
+
+    def request(body):
+        calls.append(body)
+        value = parse_qs(body).get("username", [""])[0]
+        if "SWARM_VERSION" in value:
+            return response(url, b"SWARM_VERSION:MySQL 8.4")
+        if "SWARM_DATABASE" in value:
+            return response(url, b"SWARM_DATABASE:mutillidae")
+        if "SWARM_UNION_7F3A91" in value:
+            return response(url, b"SWARM_UNION_7F3A91")
+        if "SWARM_STACKED_7F3A91" in value:
+            return response(url, b"SWARM_STACKED_7F3A91")
+        if "EXTRACTVALUE" in value:
+            return response(url, b"XPATH syntax error: SWARM_ERR_7F3A91")
+        if "SLEEP(2)" in value:
+            return response(url, duration=2200)
+        if "OR '1'='1" in value:
+            return response(url, b"<html>matching user</html>")
+        if "OR '1'='2" in value:
+            return response(url, b"<html>no matching user</html>")
+        return response(url, b"<html>matching user</html>")
+
+    result = assess_post_parameter(
+        url, "username", (("username", "swarmprobe"), ("submit", "Search")),
+        "swarmprobe", request, dbms="mysql",
+        form_page_url="https://example.test/search-form",
+    )
+
+    assert {"boolean", "error", "time", "union", "inline", "stacked", "enumeration"} <= set(result.techniques_run)
+    detections = {json.loads(item.evidence_json)["detection"] for item in result.findings}
+    assert "active_boolean_differential" in detections
+    assert "active_time_delay" in detections
+    assert "active_union_marker" in detections
+    assert "mysql_stacked_constant_marker" in detections
+    assert "mysql_version_metadata" in detections
+    assert "mysql_database_metadata" in detections
+    assert all("submit=Search" in body for body in calls)
+    assert not any("FROM+users" in body or "INTO+OUTFILE" in body for body in calls)
+
+
+def test_mysql_post_keeps_only_selected_parameter_mutable():
+    from urllib.parse import parse_qs
+    from swarm.engines.sql.engine import assess_post_parameter
+
+    url = "https://example.test/search"
+    observed = []
+
+    def request(body):
+        fields = parse_qs(body)
+        observed.append(fields)
+        return response(url)
+
+    assess_post_parameter(
+        url, "username",
+        (("username", "swarmprobe"), ("page", "lookup.php"), ("csrf_token", "ephemeral")),
+        "swarmprobe", request, dbms="mysql",
+    )
+    assert observed
+    assert all(fields["page"] == ["lookup.php"] for fields in observed)
+    assert all(fields["csrf_token"] == ["ephemeral"] for fields in observed)
+    assert all(len(fields["username"]) == 1 for fields in observed)
+
+
+
+def test_mysql_get_detects_only_read_only_stacked_constant_marker():
+    url = "https://example.test/item?id=7"
+
+    def request(candidate):
+        if "SWARM_STACKED_7F3A91" in candidate:
+            return response(candidate, b"SWARM_STACKED_7F3A91")
+        return response(candidate)
+
+    result = assess_get_parameter(url, "id", response(url), request, dbms="mysql")
+    finding = next(
+        item for item in result.findings
+        if '"detection":"mysql_stacked_constant_marker"' in item.evidence_json
+    )
+    assert '"read_only":true' in finding.evidence_json
+    assert "FROM" not in finding.evidence_json

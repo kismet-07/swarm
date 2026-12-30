@@ -74,3 +74,12 @@ def test_detects_extended_dbms_error_signatures():
     ]
     for body, vendor in samples:
         assert any(x.vendor == vendor for x in analyze_sql_error_signals(body).signals)
+
+
+
+def test_mysql_xpath_error_signature_is_detected():
+    analysis = analyze_sql_error_signals("XPATH syntax error: SWARM_ERR_7F3A91")
+    assert any(
+        signal.vendor == "mysql" and signal.signature == "mysql_xpath_error"
+        for signal in analysis.signals
+    )

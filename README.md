@@ -72,7 +72,7 @@ SWARM runs a strict two-phase scan. Worker 1 first crawls the complete authorize
 - Build a bounded, value-redacted input inventory for Worker 2. Do not start vulnerability probes during discovery.
 
 **Worker 2 — Initial vulnerability detection**
-- Start before or alongside Worker 1 and consume each discovered GET parameter or eligible POST form field from the bounded queue while crawling continues.
+- Wait until Worker 1 has completed the full crawl and input inventory; then consume prioritized GET parameters and eligible POST form fields from the bounded queue.
 - Run applicable passive analysis and bounded, low-impact initial checks for supported vulnerability classes.
 - Create a candidate only when there is a meaningful signal; discovery by itself is not a vulnerability.
 - Attach evidence, affected endpoint/input, method/location, confidence and potential severity.
@@ -165,7 +165,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 **Phase A implementation note:** `swarm.core.orchestration.scheduler` remains a standalone scheduler foundation and is not yet the GUI scanner's lifecycle controller. The current scan process runs Worker 1 to completion, then starts a separate Worker 2 detection thread over the bounded collected input inventory. Worker 2 prioritizes discovered GET query inputs and read-oriented POST search/lookup form fields. It performs repeatable Boolean OR-tautology differential plus DBMS error-signature checks, bounded to 75 parameters / 900 HTTP requests per scan. POST tests use synthetic field values and safe ephemeral hidden/CSRF/select/submit defaults; credentials, file inputs, and original user-entered values are excluded. Destructive-looking forms and forms without lookup/search indicators are not submitted. Challenge/answer controls are omitted rather than solved or submitted; other eligible fields in the same lookup form can still be checked. JSON, header, and cookie injection checks remain outstanding. Scan Activity reports GET/POST coverage and budget skips. The existing central scheduler is not yet wired into this process pipeline. Transport timeouts remain mandatory because Python threads cannot be force-killed.
 
 - [~] **Phase A — Scheduler foundation (partial):** typed task contracts, bounded per-kind queues, deduplication, per-target concurrency, worker isolation, cooperative cancellation/deadlines, bounded retries, serialized result persistence, progress events, and outstanding-task accounting are implemented as a standalone core scheduler. GUI/scanner integration, hard termination of blocked third-party calls, and full lifecycle integration remain incomplete.
-- [~] **Phase B — Sequential Worker 1 then Worker 2:** Worker 1 completes the crawl and collects GET baselines before Worker 2 starts. Current detection covers repeatable Boolean OR-tautology and DBMS error-signature SQLi checks on up to 75 eligible GET/POST inputs (900-request ceiling), including read-oriented POST search/lookup forms. JSON, header, and cookie inputs remain inventory-only. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
+- [~] **Phase B — Sequential Worker 1 then Worker 2:** Worker 1 completes the crawl and collects GET baselines before Worker 2 starts. Current detection runs the shared native MySQL-focused SQLi engine on up to 75 eligible GET/POST inputs (3,600-request ceiling), including boolean, error, time-based, UNION marker, inline scalar-expression, bounded read-only stacked-constant, and metadata-only checks. Other DBMS profiles remain at their separately documented coverage. POST currently supports selected read-oriented URL-encoded HTML forms; JSON/XML bodies, custom headers, and cookie parameters remain planned input adapters. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
 - [~] **Phase C — Live Findings prioritization (partial):** repeatable boolean SQLi candidates are validated and persisted into Findings as soon as Worker 2 emits them; the list contains vulnerability findings only, is severity sorted, and uses Awaiting Verification status for initial Worker 2 results. Final-result persistence deduplicates the same evidence. Discovered endpoint/parameter inventory remains stored separately.
 - [ ] **Phase D — Verification handoff:** top-menu modules load the selected candidate context, run asynchronously, and return confirmed/false-positive/inconclusive outcomes.
 - [ ] **Phase E — SQLi verification expansion:** strengthen the native SQLi engine, DBMS fingerprinting, explicit enumeration and bounded operator-initiated extraction.
@@ -189,8 +189,8 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 | Same-origin website crawler | [x] Implemented | Bounded GET crawling; scope/DNS/TLS safeguards |
 | HTTP security-header checks | [x] Implemented | Narrow active check set |
 | Dedicated SQLi Workbench | [x] Implemented | Resizable side-by-side Response and SQLi Assessment panes; Headers, Body, and sanitized visual Preview tabs; GET and POST form assessment handoff |
-| SQLi technique coverage | [~] Partially implemented | Boolean, error, time, UNION, fingerprinting, limited metadata, initial DBMS-specific predicate variants |
-| General-scan and Workbench POST form injection | [~] Partially implemented | Bounded read-oriented search/lookup forms only; Workbench re-fetches forms and uses synthetic values plus ephemeral safe CSRF defaults |
+| SQLi technique coverage | [~] MySQL-focused first profile implemented | GET and URL-encoded POST: Boolean, error, time-based, UNION marker, inline scalar-expression, read-only stacked constant marker, MySQL version/database metadata; other DBMS profiles remain partial |
+| General-scan and Workbench POST form injection | [~] MySQL-focused coverage implemented | Selected read-oriented URL-encoded forms; all non-selected synthetic fields and safe CSRF defaults are preserved; JSON/XML adapters remain planned |
 | JSON/header/cookie injection locations | [ ] Not implemented | Cookie may be used as session context, not an injection point |
 | Stacked, out-of-band, second-order SQLi | [ ] Not implemented | Roadmap |
 | Schema/table/column enumeration | [ ] Not implemented | Current metadata checks do not enumerate schema objects |
@@ -266,7 +266,7 @@ The SQLi Workbench is a separate selected-request assessment workflow. It does n
 - [x] Parameter-context classification for numeric, single-quoted, double-quoted, unquoted-token, and other printable GET values.
 - [x] Boolean-based differential testing with repeated true/false comparisons, DBMS-specific comment syntax, and an initial DBMS-specific integer-predicate family.
 - [x] Error-signal checks correlated against the baseline response. Error signals are candidates and are not automatically treated as confirmed vulnerabilities.
-- [x] Time-based blind checks for MySQL, PostgreSQL, Microsoft SQL Server, and Oracle when a supported DBMS fingerprint is available. Repeated controls and delay observations are used to reduce timing-noise false positives.
+- [x] Time-based blind checks for MySQL, PostgreSQL, Microsoft SQL Server, and Oracle when a supported DBMS profile is selected. Repeated controls and delay observations are used to reduce timing-noise false positives.
 - [x] UNION-based column-count probing bounded to five columns, using a unique SWARM marker and requiring repeatable marker reflection.
 - [x] DBMS fingerprint profiles for MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2.
 - [x] Metadata-only version/banner and current-database-name checks for supported DBMS profiles.
@@ -277,12 +277,12 @@ The SQLi Workbench is a separate selected-request assessment workflow. It does n
 
 **Current SQLi limitations:**
 
-- Active injection locations currently include GET query parameters and selected read-oriented URL-encoded POST form fields.
+- Active injection locations currently include GET query parameters and selected read-oriented URL-encoded POST form fields. MySQL is the first profile with a shared expanded technique suite across both methods.
 - The Workbench cookie field supplies session context; it does not mean cookie values are actively fuzzed.
-- POST form checks are limited to eligible read-oriented forms and use synthetic values plus safe ephemeral form defaults. JSON bodies, custom headers, and cookie parameters are not active injection locations.
+- POST form checks are limited to eligible read-oriented forms and use synthetic values plus safe ephemeral form defaults. JSON/XML bodies, custom headers, and cookie parameters are not yet active injection locations.
 - UNION testing confirms a reflected canary; it does not retrieve application records.
 - Metadata enumeration is currently limited to version/banner and current database name for supported profiles. It does not enumerate schemas, tables, columns, users, or data.
-- Stacked queries, out-of-band SQLi, and second-order SQLi are not implemented.
+- Only a read-only constant-SELECT stacked-query capability marker is implemented for MySQL. Data-changing stacked queries, out-of-band SQLi, and second-order SQLi are not implemented.
 - Automated application-record extraction is not implemented.
 - The general crawler's SQLi triage remains narrower than the dedicated Workbench.
 
@@ -292,15 +292,18 @@ The following three phases consolidate the detailed milestones below. They are t
 
 | Phase | Scope | Status |
 |---|---|---|
-| **Phase 1 — Injection coverage and DBMS syntax** | URL-encoded POST, JSON, selected custom headers and cookie parameters; context-aware encoding; broader DBMS syntax/payload families; evidence validation | [~] In progress — GET query coverage exists; first DBMS-specific predicate variants added; JSON/header/cookie injection locations remain open; selected read-oriented POST form checks are implemented |
-| **Phase 2 — Advanced SQLi techniques** | Stacked-query, second-order, and out-of-band assessment; stronger timing and blind inference | [ ] Not started |
+| **Phase 1 — Injection coverage and DBMS syntax** | URL-encoded POST, JSON/XML, selected custom headers and cookie parameters; context-aware encoding; broader DBMS syntax/payload families; evidence validation | [~] In progress — MySQL GET and URL-encoded POST technique suite implemented; JSON/XML/header/cookie injection adapters remain open; other DBMS profiles need equivalent depth |
+| **Phase 2 — Advanced SQLi techniques** | Carefully controlled stacked-query assessment, second-order and out-of-band assessment; stronger timing and blind inference | [~] Partial — read-only MySQL stacked constant-marker check exists; higher-impact techniques remain unimplemented |
 | **Phase 3 — Database enumeration and controlled extraction** | Schema/database, table, column and key metadata; explicit bounded application-record extraction | [ ] Not started |
 
 ### Phase 1 delivery checklist
 
 - [x] Keep existing GET query parameter testing as the regression baseline.
-- [x] Add a bounded DBMS-specific boolean predicate family for MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2.
-- [~] Selected URL-encoded POST form parameter injection for bounded read-oriented forms; broader form coverage and location-specific controls remain open.
+- [x] Add bounded DBMS-specific boolean predicate families for MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2.
+- [x] Add MySQL GET and URL-encoded POST coverage for Boolean, error, time-based, UNION-marker, inline scalar-expression, read-only stacked constant-marker, and metadata-only version/database checks.
+- [x] Route Worker 2 and the operator SQLi Workbench through the shared MySQL-focused assessment engine; keep Worker 2 in the background and the Workbench operator-triggered.
+- [x] Raise the bounded initial-detection request budget to 3,600 requests across at most 75 prioritized eligible inputs.
+- [~] Selected URL-encoded POST form parameter injection for bounded read-oriented forms; JSON/XML body adapters, broader form coverage and location-specific controls remain open.
 - [ ] JSON scalar property injection, including bounded nested paths.
 - [ ] Selected custom header injection with transport/framing headers excluded.
 - [ ] Cookie parameter injection, distinct from the session cookie used for authentication.

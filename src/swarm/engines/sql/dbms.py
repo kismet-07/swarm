@@ -13,7 +13,7 @@ class DbmsProfile:
     support_level: str
 
 _PROFILES = (
-    DbmsProfile("mysql", "MySQL / MariaDB", ("MySQL", "MariaDB", "Percona"), ("boolean", "error", "time", "union", "enumeration"), "active"),
+    DbmsProfile("mysql", "MySQL / MariaDB", ("MySQL", "MariaDB", "Percona"), ("boolean", "error", "time", "union", "inline", "stacked", "enumeration"), "active"),
     DbmsProfile("postgresql", "PostgreSQL", ("PostgreSQL", "EnterpriseDB", "Greenplum"), ("boolean", "error", "time", "union", "enumeration"), "active"),
     DbmsProfile("microsoft_sql_server", "Microsoft SQL Server", ("SQL Server", "Azure SQL"), ("boolean", "error", "time", "union", "enumeration"), "active"),
     DbmsProfile("oracle", "Oracle Database", ("Oracle",), ("boolean", "error", "time", "union", "enumeration"), "active"),

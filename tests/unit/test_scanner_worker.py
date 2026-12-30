@@ -64,7 +64,6 @@ def test_operator_post_assessment_runs_boolean_probes_against_discovered_form(mo
     import json
     import queue
     from urllib.parse import parse_qs
-    from swarm.engines.scanner import engine
     from swarm.gui.scanner_worker import sqli_assessment_process_entry
 
     calls = []
@@ -125,6 +124,7 @@ def test_operator_post_assessment_runs_boolean_probes_against_discovered_form(mo
 def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
     import queue
     from swarm.engines.scanner import engine
+    from swarm.engines.sql import engine as sql_engine
     from swarm.gui import scanner_worker
 
     order = []
@@ -144,16 +144,13 @@ def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
         order.append("worker1_completed")
         return result
 
-    def fake_error(*args, **kwargs):
+    def fake_assessment(url, parameter, baseline, request, *, dbms=None, payload_callback=None):
         order.append("worker2_probe")
-        return None
+        if payload_callback is not None:
+            payload_callback("boolean", "1 OR 1=1", 1, 200)
+        from types import SimpleNamespace
+        return SimpleNamespace(findings=())
 
-    def fake_boolean(*args, **kwargs):
-        order.append("worker2_probe")
-        kwargs["payload_callback"](
-            "GET", "id", "1 OR 1=1", "true", 1, 200
-        )
-        return None
 
     import threading
 
@@ -174,8 +171,7 @@ def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
 
     monkeypatch.setattr(scanner_worker, "run_website_scan", fake_scan)
     monkeypatch.setattr(scanner_worker, "Thread", TrackingThread)
-    monkeypatch.setattr(engine, "_active_get_error_finding", fake_error)
-    monkeypatch.setattr(engine, "_active_get_boolean_finding", fake_boolean)
+    monkeypatch.setattr(sql_engine, "assess_get_parameter", fake_assessment)
 
     scanner_worker.scanner_process_entry(
         events, Settings().model_dump(mode="python"),
