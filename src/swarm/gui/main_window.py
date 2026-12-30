@@ -533,6 +533,12 @@ class MainWindow(QMainWindow):
         self.sqli_metadata_tree.setObjectName("sqliMetadataTree")
         self.sqli_metadata_tree.setHeaderLabels(["Database / Table / Column", "Details"])
         self.sqli_metadata_tree.setAlternatingRowColors(True)
+        self.sqli_metadata_tree.currentItemChanged.connect(
+            lambda _current, _previous: self._update_sqli_explorer_controls()
+        )
+        self.sqli_metadata_tree.itemChanged.connect(
+            lambda _item, _column: self._update_sqli_explorer_controls()
+        )
         tree_layout.addWidget(self.sqli_metadata_tree, 1)
         data_panel = QFrame()
         data_panel.setObjectName("contentCard")
@@ -763,6 +769,31 @@ class MainWindow(QMainWindow):
         self.page_title.setText("SQL Injection Assessment")
         for name, button in self.tool_buttons.items():
             button.setChecked(name == "SQLi")
+
+    def _update_sqli_explorer_controls(self) -> None:
+        context = self._sqli_context or {}
+        ready = (
+            self.sqli_method.currentText() == "GET"
+            and context.get("type") == "sql_injection"
+            and context.get("status") == "confirmed"
+            and bool(context.get("id") and context.get("parameter"))
+            and self._scan_process is None
+        )
+        item, kind, _value = self._selected_sqli_tree_node()
+        if kind == "column" and item is not None:
+            item = item.parent()
+            kind = "table"
+        has_checked_column = bool(
+            item is not None and any(
+                item.child(index).data(0, Qt.ItemDataRole.UserRole) == "column"
+                and item.child(index).checkState(0) == Qt.CheckState.Checked
+                for index in range(item.childCount())
+            )
+        )
+        self.sqli_get_databases_button.setEnabled(ready)
+        self.sqli_get_tables_button.setEnabled(ready and kind == "database")
+        self.sqli_get_columns_button.setEnabled(ready and kind == "table")
+        self.sqli_dump_button.setEnabled(ready and kind == "table" and has_checked_column)
 
     def _selected_sqli_tree_node(self):
         item = self.sqli_metadata_tree.currentItem()
@@ -3036,25 +3067,7 @@ class MainWindow(QMainWindow):
         self.sqli_assess_button.setText("Start SQLi Assessment")
         if hasattr(self, "sqli_get_databases_button"):
             self.sqli_metadata_tree.setEnabled(True)
-            context = self._sqli_context or {}
-            ready = (self.sqli_method.currentText() == "GET" and context.get("type") == "sql_injection"
-                     and context.get("status") == "confirmed"
-                     and bool(context.get("id") and context.get("parameter")))
-            item, kind, _value = self._selected_sqli_tree_node()
-            if kind == "column" and item is not None:
-                item = item.parent()
-                kind = "table"
-            self.sqli_get_databases_button.setEnabled(ready)
-            self.sqli_get_tables_button.setEnabled(ready and kind == "database")
-            self.sqli_get_columns_button.setEnabled(ready and kind == "table")
-            has_checked_column = bool(
-                item is not None and any(
-                    item.child(index).data(0, Qt.ItemDataRole.UserRole) == "column"
-                    and item.child(index).checkState(0) == Qt.CheckState.Checked
-                    for index in range(item.childCount())
-                )
-            )
-            self.sqli_dump_button.setEnabled(ready and kind == "table" and has_checked_column)
+            self._update_sqli_explorer_controls()
         self.sqli_assess_button.setEnabled(True)
         self.start_button.setText("SWARM IT")
         self.start_button.setEnabled(True)

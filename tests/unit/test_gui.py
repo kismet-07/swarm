@@ -967,6 +967,10 @@ def test_sqli_workbench_exposes_click_driven_database_explorer(window):
 
 
 def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
+    window._sqli_context = {
+        "id": "finding-1", "type": "sql_injection",
+        "status": "confirmed", "parameter": "id",
+    }
     window._sqli_explorer_operation = "databases"
     window._display_sqli_metadata({
         "database_name": "",
@@ -977,6 +981,7 @@ def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
     database = window.sqli_metadata_tree.topLevelItem(1)
     assert database.text(0) == "mutillidae"
     window.sqli_metadata_tree.setCurrentItem(database)
+    assert window.sqli_get_tables_button.isEnabled()
     window._sqli_explorer_operation = "tables"
     window._display_sqli_metadata({
         "database_name": "mutillidae", "schemas": [],
@@ -986,6 +991,7 @@ def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
     table = database.child(0)
     assert table.text(0) == "accounts"
     window.sqli_metadata_tree.setCurrentItem(table)
+    assert window.sqli_get_columns_button.isEnabled()
     window._sqli_explorer_operation = "columns"
     window._display_sqli_metadata({
         "database_name": "mutillidae", "schemas": [], "tables": [],
