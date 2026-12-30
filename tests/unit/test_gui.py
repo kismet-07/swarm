@@ -104,12 +104,17 @@ def test_scan_activity_copy_button_copies_all_log_rows(window, qt_app):
     )
 
 
-def test_sqli_activity_copy_button_copies_all_log_rows(window, qt_app):
-    window.sqli_activity.addItems(["TECHNIQUE · BOOLEAN · CONFIRMED", "FINAL SUMMARY · assessment complete"])
-    window.copy_sqli_activity_button.click()
-    assert qt_app.clipboard().text() == (
-        "TECHNIQUE · BOOLEAN · CONFIRMED\n"
-        "FINAL SUMMARY · assessment complete"
+def test_sqli_activity_is_selectable_text_without_copy_button(window, qt_app):
+    window.sqli_activity.append("TECHNIQUE · BOOLEAN · CONFIRMED")
+    window.sqli_activity.append("FINAL SUMMARY · assessment complete")
+    assert window.sqli_activity.isReadOnly()
+    assert not hasattr(window, "copy_sqli_activity_button")
+    cursor = window.sqli_activity.textCursor()
+    cursor.select(cursor.SelectionType.Document)
+    window.sqli_activity.setTextCursor(cursor)
+    qt_app.processEvents()
+    assert window.sqli_activity.textCursor().selectedText().replace("\\u2029", "\\n") == (
+        "TECHNIQUE · BOOLEAN · CONFIRMED\\nFINAL SUMMARY · assessment complete"
     )
 
 
@@ -121,7 +126,7 @@ def test_copy_activity_logs_handles_empty_activity(window, qt_app):
 def test_sqli_payload_activity_stays_in_sqli_workspace(window):
     window._sqli_assessment_parameter = "id"
     window._record_scan_payload("GET", "id", "1 AND 1=1", "true", 1, 200)
-    assert window.sqli_activity.count() == 1
+    assert window.sqli_activity.document().blockCount() == 1
     assert window.scan_activity.count() == 0
 
 
@@ -133,9 +138,9 @@ def test_error_based_payload_activity_is_not_discarded(window):
     window._record_scan_payload(
         "GET", "category", 'Gifts"', "error_double_quote", 2, 500
     )
-    assert window.sqli_activity.count() == 2
-    assert "ERROR_SINGLE_QUOTE" in window.sqli_activity.item(0).text()
-    assert "ERROR_DOUBLE_QUOTE" in window.sqli_activity.item(1).text()
+    assert window.sqli_activity.document().blockCount() == 2
+    assert "ERROR_SINGLE_QUOTE" in window.sqli_activity.toPlainText()
+    assert "ERROR_DOUBLE_QUOTE" in window.sqli_activity.toPlainText()
     assert window.scan_activity.count() == 0
 
 
@@ -1571,8 +1576,7 @@ def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_se
     ):
         assert expected in summary
     activity_text = "\n".join(
-        window.sqli_activity.item(index).text()
-        for index in range(window.sqli_activity.count())
+        window.sqli_activity.toPlainText()
     )
     assert "FINAL SUMMARY" in activity_text
     assert window._sqli_assessment_parameter is None
@@ -1620,7 +1624,7 @@ def test_sqli_activity_renders_rich_probe_technique_and_explorer_progress(window
         "outcome": "response_captured", "failure_reason": "",
     })
     window._poll_scan_worker()
-    explorer_text = window.sqli_activity.item(window.sqli_activity.count() - 1).text()
+    explorer_text = window.sqli_activity.toPlainText().splitlines()[-1]
     assert explorer_text.startswith("EXPLORER ·")
     assert "ENUMERATION probe [control]" in explorer_text
     assert "MySQL databases enumeration in progress" in window.sqli_result.text()
