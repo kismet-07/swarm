@@ -926,7 +926,7 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self, "Confirm SQLi database enumeration",
             f"Run {operation} enumeration against {scope} at {endpoint}? "
-            "SWARM will infer the UNION shape automatically and use bounded read-only metadata queries.",
+            "SWARM will reverify the confirmed UNION result shape from the selected finding, then use bounded read-only metadata queries.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
