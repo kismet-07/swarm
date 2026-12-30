@@ -647,6 +647,10 @@ def test_dual_query_endpoint_uses_repeatable_boolean_metadata_fallback():
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["pubid"][0])
         if "UNION" in payload.upper():
             return response(candidate, b"SQL error: different number of columns")
+        if "(1=2)" in payload:
+            return response(candidate, false_body)
+        if "(1=1)" in payload:
+            return response(candidate, baseline_body)
         if "LENGTH(DATABASE())>" in payload:
             threshold = int(re.search(r"LENGTH\(DATABASE\(\)\)>(\d+)", payload).group(1))
             return response(candidate, baseline_body if len(database) > threshold else false_body)
@@ -713,8 +717,9 @@ def test_dual_query_endpoint_reports_union_negative_but_confirms_other_technique
     assert any('"detection":"active_time_delay"' in item.evidence_json for item in result.findings)
     assert not any('"detection":"active_union_marker"' in item.evidence_json for item in result.findings)
     assert result.report["union"] is None
-    assert result.report["enumeration"]["attempted"] is False
+    assert result.report["enumeration"]["attempted"] is True
     assert result.report["enumeration"]["confirmed"] is False
+    assert "repeatable scalar metadata predicates" in result.report["enumeration"]["failure_reason"]
     assert result.report["techniques"]["union"]["status"] == "negative"
     assert result.report["final_status"] == "confirmed"
     assert not any("SWARM_VERSION:" in payload or "SWARM_SCHEMAS:" in payload for payload in seen)
