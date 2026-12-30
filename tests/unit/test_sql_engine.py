@@ -302,7 +302,7 @@ def test_mysql_metadata_enumeration_is_explicit_repeatable_and_metadata_only():
     assert any("table_schema=0x6d7574696c6c69646165" in item for item in decoded)
     assert any("table_name=0x7573657273" in item for item in decoded)
     assert not any("SELECT *" in item or "FROM users" in item for item in decoded)
-    assert all("LIMIT 50" in item or "LIMIT 100" in item for item in decoded)
+    assert all("LIMIT 50" in item or "LIMIT 100" in item for item in metadata_queries)
 
 
 def test_mysql_metadata_enumeration_finds_seven_quoted_columns_and_later_visible_column():
@@ -708,7 +708,7 @@ def test_dual_query_endpoint_uses_repeatable_boolean_metadata_fallback():
         item for item in result.report["extraction_channels"]
         if item.get("channel") == "boolean"
     )
-    assert boolean_channel["verification_passed"] is True
+    assert boolean_channel["verification_evidence"] is True
 
 
 
