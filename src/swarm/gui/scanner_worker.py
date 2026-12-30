@@ -653,7 +653,16 @@ def sqli_metadata_process_entry(
         settings = Settings(**settings_data)
         target = ScannerTarget.from_url(target_url)
         from swarm.engines.scanner.engine import fetch_scanner_observation
-        from swarm.engines.sql.engine import enumerate_mysql_metadata
+        from swarm.engines.sql.engine import MAX_UNION_COLUMNS, enumerate_mysql_metadata
+
+        if (
+            not isinstance(union_columns, int)
+            or isinstance(union_columns, bool)
+            or not 1 <= union_columns <= MAX_UNION_COLUMNS
+        ):
+            raise ValueError(
+                "The explorer worker requires a bounded, confirmed UNION column count from persisted finding evidence."
+            )
 
         event_queue.put({
             "type": "sqli_stage",
