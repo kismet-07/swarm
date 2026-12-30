@@ -330,8 +330,8 @@ def test_mysql_metadata_enumeration_finds_seven_quoted_columns_and_later_visible
     assert any("SWARM_UCOL_07_7F3A91" in unquote_plus(parse_qs(urlsplit(item).query)["pubid"][0])
                for item in seen)
     metadata_payloads = [
-        unquote_plus(parse_qs(urlsplit(item).query)["pubid"][0])
-        for item in seen if "SWARM_SCHEMAS:" in item
+        payload for item in seen
+        if "SWARM_SCHEMAS:" in (payload := unquote_plus(parse_qs(urlsplit(item).query)["pubid"][0]))
     ]
     assert len(metadata_payloads) == 2
     assert all("' UNION ALL SELECT " in item for item in metadata_payloads)
