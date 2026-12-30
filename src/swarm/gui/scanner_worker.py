@@ -142,8 +142,9 @@ def scanner_process_entry(
                 seen_inputs.add(key)
                 form_pairs, original = _safe_post_form_context(tuple(parameters), name)
                 if not form_pairs or not original:
-                    stats["total_post"] += 1
-                    stats["post_deferred"] += 1
+                    # Sensitive/unsupported controls are intentionally excluded,
+                    # not deferred work. Keep them out of the active-check count.
+                    stats["skipped_unsupported"] += 1
                     continue
                 priority = parameter_priority(name)
                 value_priority = 0 if original.isdigit() else 1

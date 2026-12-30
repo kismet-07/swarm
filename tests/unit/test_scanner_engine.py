@@ -721,8 +721,9 @@ def test_worker_two_detects_repeatable_boolean_sqli_in_post_search_form(monkeypa
     )
     assert all("csrf-value" not in str(item) for item in received)
     summary = next(item for item in received if item.get("type") == "detection_summary")
-    assert summary["checked_post"] == 0
-    assert summary["post_deferred"] > 0
+    assert summary["checked_post"] == 1
+    assert summary["post_deferred"] == 0
+    assert summary["skipped_unsupported"] >= 1
 
 
 def test_worker_two_checks_more_than_five_get_inputs_within_budget(monkeypatch):

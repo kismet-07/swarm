@@ -145,6 +145,7 @@ def test_worker_two_queues_safe_post_form_fields_after_worker_one(monkeypatch):
     summary = next(item for item in received if item.get("type") == "detection_summary")
     assert summary["checked_post"] == 1
     assert summary["post_deferred"] == 0
+    assert summary["skipped_unsupported"] >= 2
 
 
 def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):

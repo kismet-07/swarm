@@ -827,6 +827,19 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         enumeration_failure = (
             "Skipped: metadata-only enumeration requires an identified DBMS profile and a confirmed UNION result shape."
         )
+    # Hard invariant: this assessment currently has a UNION-only metadata
+    # extractor. Never report enumeration as attempted when no UNION shape was
+    # established, even if another SQLi technique was confirmed.
+    if union_column_count is None:
+        enumeration_attempted = False
+        enumeration_confirmed = False
+        enumeration_version = None
+        enumeration_database = None
+        enumeration_failure = (
+            "Not attempted: injection was detected, but no supported metadata "
+            "extraction channel is established. UNION-based extraction is unavailable."
+        )
+
     techniques.append("enumeration")
     finish_technique(
         "enumeration",
