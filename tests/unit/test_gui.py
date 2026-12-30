@@ -940,7 +940,7 @@ def test_active_boolean_sql_evidence_rejects_nonrepeatable_worker_payload(window
 def test_sqli_workbench_exposes_operator_initiated_mysql_metadata_controls(window):
     assert window.sqli_database_name.placeholderText()
     assert window.sqli_table_name.placeholderText()
-    assert window.sqli_union_columns.text() == "1"
+    assert window.sqli_union_columns.isReadOnly()
     assert window.sqli_metadata_button.text() == "Enumerate MySQL Metadata"
     assert window.sqli_metadata_table.columnCount() == 2
     assert window.sqli_metadata_table.horizontalHeaderItem(0).text() == "Object"
@@ -956,8 +956,8 @@ def test_sqli_metadata_result_is_rendered_as_schema_table_and_column_rows(window
     })
     assert window.sqli_metadata_table.rowCount() == 6
     assert window.sqli_metadata_table.item(0, 0).text() == "SCHEMA · information_schema"
-    assert window.sqli_metadata_table.item(3, 0).text() == "COLUMN · id"
-    assert window.sqli_metadata_table.item(3, 1).text() == "int"
+    assert window.sqli_metadata_table.item(4, 0).text() == "COLUMN · id"
+    assert window.sqli_metadata_table.item(4, 1).text() == "int"
     assert "application rows were not retrieved" in window.sqli_result.text()
 
 
