@@ -416,6 +416,8 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 - [x] Enumerate at most 50 visible schema names, 100 tables in the selected database, and 100 columns/types in a selected table.
 - [x] Encode selected database/table identifiers as hex literals rather than interpolating identifier text into SQL.
 - [x] Require two matching metadata responses for each query and reject payload-only reflection.
+- [x] Require a verified UNION canary and column count before automatic version/current-database metadata probes.
+- [x] Decode current database names from a hex-delimited result marker; reject reflected SQL syntax errors and malformed identifiers.
 - [x] Query only MySQL `information_schema`; no application-table rows are selected.
 - [x] Add explicit Workbench controls and confirmation for schema/table/column enumeration.
 - [x] Add isolated worker execution, cancellation through the existing worker lifecycle, and bounded metadata display.
@@ -424,10 +426,10 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 
 ### Milestone D — Database metadata enumeration
 
-- [ ] Extend metadata support beyond current database name and version.
-- [ ] Enumerate accessible database/schema names.
-- [ ] Enumerate table names within a user-selected database/schema.
-- [ ] Enumerate column names and data types for selected tables.
+- [x] Extend metadata support beyond current database name and version with bounded schema/table/column enumeration.
+- [x] Enumerate accessible database/schema names in `information_schema.schemata`.
+- [x] Enumerate table names within the validated current database/schema.
+- [x] Enumerate column names and data types for a selected table.
 - [ ] Identify primary-key metadata where supported.
 - [ ] Add DBMS-specific adapters and capability declarations.
 - [ ] Handle permission-denied and unsupported metadata paths as explicit outcomes.

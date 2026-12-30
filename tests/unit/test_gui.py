@@ -179,6 +179,7 @@ def test_medium_finding_loads_matching_discovered_parameter_into_sqli(window):
 
     assert window.sqli_parameter.text() == "id"
     assert window.sqli_url.text() == "https://example.com/search"
+    assert not window.sqli_metadata_button.isEnabled()
     assert window._sqli_context["parameter"] == "id"
 
 
@@ -944,6 +945,9 @@ def test_sqli_workbench_exposes_operator_initiated_mysql_metadata_controls(windo
     assert window.sqli_metadata_button.text() == "Enumerate MySQL Metadata"
     assert window.sqli_metadata_table.columnCount() == 2
     assert window.sqli_metadata_table.horizontalHeaderItem(0).text() == "Object"
+    assert not window.sqli_metadata_button.isEnabled()
+    assert window.sqli_database_name.isReadOnly()
+    assert window.sqli_union_columns.isReadOnly()
 
 
 def test_sqli_metadata_result_is_rendered_as_schema_table_and_column_rows(window):

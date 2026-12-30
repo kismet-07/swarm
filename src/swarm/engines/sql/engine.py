@@ -338,7 +338,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
     techniques.append("inline")
 
     # Version-only metadata expression. No application table names or rows are queried.
-    if vendor:
+    if vendor and union_column_count is not None:
         version_expr = _DBMS_VERSION[vendor]
         observed = send(union_prefix + version_expr + ("," + ",".join(["NULL"] * (union_column_count - 1)) if union_column_count else "") + "-- ", "enumeration", 1)
         match = re.search(r"SWARM_VERSION:([^<\r\n]{1,160})",
@@ -350,15 +350,29 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
                 {"method":"GET","detection":"dbms_version_metadata","technique":"version_banner",
                  "dbms":vendor,"version_banner":banner,"payload_values_stored":False}))
         if vendor in _DBMS_DATABASE:
-            database_observation = send(union_prefix + _DBMS_DATABASE[vendor] + ("," + ",".join(["NULL"] * (union_column_count - 1)) if union_column_count else "") + "-- ", "enumeration", 2)
-            db_match = re.search(r"SWARM_DATABASE:([^<\r\n]{1,128})",
-                                 database_observation.body.decode("utf-8", errors="replace"), re.I)
-            if db_match:
-                database_name = " ".join(db_match.group(1).split())[:128]
+            database_expression = (
+                "CONCAT('SWARM_DATABASE_BEGIN:',HEX(DATABASE()),':SWARM_DATABASE_END')"
+                if vendor == "mysql" else _DBMS_DATABASE[vendor]
+            )
+            database_value = union_prefix + database_expression + (
+                "," + ",".join(["NULL"] * (union_column_count - 1))
+                if union_column_count else ""
+            ) + "-- "
+            database_observation = send(database_value, "enumeration", 2)
+            if vendor == "mysql":
+                database_name = _mysql_database_result_value(database_observation, database_value)
+            else:
+                db_match = re.search(
+                    r"SWARM_DATABASE:([^<\r\n]{1,128})",
+                    database_observation.body.decode("utf-8", errors="replace"), re.I,
+                )
+                database_name = " ".join(db_match.group(1).split())[:128] if db_match else None
+            if database_name:
                 findings.append(_finding(url, parameter, f"Current database metadata exposed ({vendor})", "info", 80,
-                    "The DBMS current-database expression was evaluated; no application tables or records were queried.",
+                    "The DBMS current-database expression returned a validated database identifier; no application tables or records were queried.",
                     {"method":"GET","detection":"dbms_database_metadata","technique":"current_database",
-                     "dbms":vendor,"database_name":database_name,"payload_values_stored":False}))
+                     "dbms":vendor,"database_name":database_name,"metadata_marker":"hex_delimited_result",
+                     "payload_values_stored":False}))
     techniques.append("enumeration")
     if filtered_statuses:
         techniques.append("request_filter_interference")
@@ -410,16 +424,53 @@ def _mysql_metadata_union_value(
 def _mysql_metadata_value(
     observation: ScannerObservation, marker: str, submitted_value: str
 ) -> str | None:
+    """Extract a result marker only after removing complete reflected input."""
+    if not 200 <= observation.status_code < 300:
+        return None
     from html import unescape
+    from urllib.parse import unquote, unquote_plus, quote, quote_plus
+
     body = unescape(observation.body.decode("utf-8", errors="replace"))
-    for reflected in (
-        submitted_value, submitted_value.replace(" ", "+"),
-        submitted_value.replace(" ", "%20"),
-    ):
+    reflected_forms = {
+        submitted_value, quote(submitted_value, safe=""), quote_plus(submitted_value),
+        unquote(submitted_value), unquote_plus(submitted_value),
+        submitted_value.replace(" ", "%20"), submitted_value.replace(" ", "+"),
+    }
+    for reflected in reflected_forms:
         if reflected:
             body = body.replace(reflected, "")
-    match = re.search(re.escape(marker) + r"([^<\r\n]{0,4096})", body, re.I)
-    return " ".join(match.group(1).split()).strip()[:4096] if match else None
+    if re.search(
+        r"(?:SQL syntax|syntax error|SQLSTATE|mysql_fetch|mysqli?_|"
+        r"PDOException|unterminated quoted|near .{0,160} at line \d+)",
+        body, re.I,
+    ):
+        return None
+    matches = list(re.finditer(re.escape(marker), body, re.I))
+    if len(matches) != 1:
+        return None
+    tail = body[matches[0].end():]
+    value = re.split(r"[<\r\n]", tail, maxsplit=1)[0]
+    value = " ".join(value.split()).strip()
+    return value[:4096] if value else None
+
+
+def _mysql_database_result_value(
+    observation: ScannerObservation, submitted_value: str,
+) -> str | None:
+    """Read a hex-encoded DATABASE() result, never a reflected SQL fragment."""
+    raw = _mysql_metadata_value(observation, "SWARM_DATABASE_BEGIN:", submitted_value)
+    if raw is None:
+        return None
+    raw = raw.split(":SWARM_DATABASE_END", 1)[0]
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{2}){1,64}", raw):
+        return None
+    try:
+        value = bytes.fromhex(raw).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not value or len(value) > 64 or any(ord(char) < 32 for char in value):
+        return None
+    return value
 
 
 def _decode_mysql_hex_list(raw: str, limit: int) -> tuple[str, ...]:
@@ -701,26 +752,32 @@ def assess_post_parameter(
     # Metadata-only checks are attempted only after a UNION column count is known.
     if union_count:
         version_expression = "CONCAT('SWARM_VERSION:',VERSION())"
-        database_expression = "CONCAT('SWARM_DATABASE:',DATABASE())"
+        database_expression = "CONCAT('SWARM_DATABASE_BEGIN:',HEX(DATABASE()),':SWARM_DATABASE_END')"
         for label, expression, repetition in (
             ("version", version_expression, 1),
             ("database", database_expression, 2),
         ):
             expressions = [expression] + ["NULL"] * (union_count - 1)
-            observation = send(union_prefix + ",".join(expressions) + "-- ", "enumeration", repetition)
-            body = observation.body.decode("utf-8", errors="replace")
-            marker_name = "SWARM_VERSION:" if label == "version" else "SWARM_DATABASE:"
-            match = re.search(re.escape(marker_name) + r"([^<\r\n]{1,160})", body, re.I)
-            if match:
-                value = " ".join(match.group(1).split())[:160]
+            submitted = union_prefix + ",".join(expressions) + "-- "
+            observations = [send(submitted, "enumeration", repetition + attempt) for attempt in (0, 1)]
+            if label == "database":
+                values = [_mysql_database_result_value(item, submitted) for item in observations]
+            else:
+                values = [
+                    _mysql_metadata_value(item, "SWARM_VERSION:", submitted)
+                    for item in observations
+                ]
+            if values[0] is not None and values[0] == values[1]:
+                value = values[0][:160]
                 findings.append(_finding(url, parameter, f"MySQL {label} metadata exposed (POST)",
-                    "info", 80, f"The MySQL {label} metadata expression was reflected; no application rows were queried.",
+                    "info", 80, f"The MySQL {label} metadata expression returned a repeatable value; no application rows were queried.",
                     {"method":"POST","form_page_url":form_page_url or url,
                      "content_type":"application/x-www-form-urlencoded",
                      "detection":"dbms_version_metadata" if label == "version" else "dbms_database_metadata",
                      "technique":"version_banner" if label == "version" else "current_database",
                      "dbms":"mysql",
                      "version_banner" if label == "version" else "database_name":value,
+                     "metadata_marker":"hex_delimited_result" if label == "database" else "named_result_marker",
                      "payload_values_stored":False}))
     techniques.append("enumeration")
 

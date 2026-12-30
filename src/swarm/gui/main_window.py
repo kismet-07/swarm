@@ -609,6 +609,7 @@ class MainWindow(QMainWindow):
         self.sqli_metadata_button = QPushButton("Enumerate MySQL Metadata")
         self.sqli_metadata_button.setObjectName("secondaryButton")
         self.sqli_metadata_button.clicked.connect(self._start_sqli_metadata_enumeration)
+        self.sqli_metadata_button.setEnabled(False)
         metadata_layout.addWidget(self.sqli_metadata_button)
         self.sqli_metadata_table = QTableWidget(0, 2)
         self.sqli_metadata_table.setObjectName("sqliMetadataResults")
@@ -715,6 +716,12 @@ class MainWindow(QMainWindow):
         self.sqli_parameter.setText(parameter)
         self.sqli_database_name.setText(finding.get("database_name", ""))
         self.sqli_union_columns.setText(finding.get("union_columns", ""))
+        metadata_ready = (
+            method == "GET" and bool(finding.get("id"))
+            and bool(finding.get("database_name"))
+            and bool(finding.get("union_columns"))
+        )
+        self.sqli_metadata_button.setEnabled(metadata_ready)
         self.sqli_table_name.clear()
         self.sqli_metadata_table.setRowCount(0)
         self.sqli_headers.clear()
@@ -754,8 +761,11 @@ class MainWindow(QMainWindow):
             union_columns = int(self.sqli_union_columns.text().strip())
             if not context.get("target_id") or not endpoint or not parameter:
                 raise ValueError("Load a verified SQLi finding with an observed GET parameter first.")
-            if not context.get("id") or not database_name or len(database_name) > 128:
-                raise ValueError("Select a SQLi finding with a previously exposed current database name.")
+            if (
+                not context.get("id")
+                or not re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database_name)
+            ):
+                raise ValueError("Select a SQLi finding with validated current-database metadata.")
             if not 1 <= union_columns <= 5:
                 raise ValueError("No verified UNION column count is available for this finding.")
             if table_name and len(table_name.encode("utf-8")) > 64:
@@ -848,7 +858,7 @@ class MainWindow(QMainWindow):
         """Render only validated schema/table/column metadata returned by the worker."""
         database = event.get("database_name")
         schemas, tables, columns = event.get("schemas"), event.get("tables"), event.get("columns")
-        if (not isinstance(database, str) or not 1 <= len(database) <= 128
+        if (not isinstance(database, str) or not re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database)
                 or not isinstance(schemas, list) or len(schemas) > 50
                 or not isinstance(tables, list) or len(tables) > 100
                 or not isinstance(columns, list) or len(columns) > 100):
@@ -894,6 +904,7 @@ class MainWindow(QMainWindow):
         self.sqli_table_name.clear()
         self.sqli_union_columns.clear()
         self.sqli_metadata_table.setRowCount(0)
+        self.sqli_metadata_button.setEnabled(False)
         self.sqli_assess_button.setText("Start SQLi Assessment")
         self.sqli_assess_button.setEnabled(True)
 
@@ -1351,6 +1362,8 @@ class MainWindow(QMainWindow):
                 "status": "candidate",
                 "target_id": str(item.data(Qt.ItemDataRole.UserRole + 5) or ""),
                 "method": str(item.data(Qt.ItemDataRole.UserRole + 6) or ""),
+                "database_name": "",
+                "union_columns": "",
             }
         target_id = ""
         method = "GET"
@@ -1379,14 +1392,22 @@ class MainWindow(QMainWindow):
                         method = evidence["method"]
                     if method == "POST" and isinstance(evidence.get("form_page_url"), str):
                         form_page_url = evidence["form_page_url"]
-                    if evidence.get("detection") == "dbms_database_metadata":
-                        value = evidence.get("database_name")
-                        if isinstance(value, str) and 0 < len(value) <= 128:
-                            database_name = value
-                    if (evidence.get("detection") == "active_union_marker"
-                            and isinstance(evidence.get("column_count"), int)
-                            and not isinstance(evidence.get("column_count"), bool)
-                            and 1 <= evidence["column_count"] <= 5):
+                    value = evidence.get("database_name")
+                    if (
+                        evidence.get("detection") == "dbms_database_metadata"
+                        and evidence.get("dbms") == "mysql"
+                        and evidence.get("metadata_marker") == "hex_delimited_result"
+                        and isinstance(value, str)
+                        and re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", value)
+                    ):
+                        database_name = value
+                    if (
+                        evidence.get("detection") == "active_union_marker"
+                        and evidence.get("marker_reflected") is True
+                        and isinstance(evidence.get("column_count"), int)
+                        and not isinstance(evidence.get("column_count"), bool)
+                        and 1 <= evidence["column_count"] <= 5
+                    ):
                         union_columns = evidence["column_count"]
         return {
             "id": str(finding_id),
@@ -2204,10 +2225,15 @@ class MainWindow(QMainWindow):
                     or not 1 <= len(evidence["version_banner"]) <= 160):
                     return False
             elif detection_type == "dbms_database_metadata":
-                if (evidence.get("technique") != "current_database"
+                database_name = evidence.get("database_name")
+                if (
+                    evidence.get("technique") != "current_database"
                     or evidence.get("dbms") != "mysql"
-                    or not isinstance(evidence.get("database_name"), str)
-                    or not 1 <= len(evidence["database_name"]) <= 128):
+                    or evidence.get("metadata_marker") != "hex_delimited_result"
+                    or not isinstance(database_name, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database_name)
+                    or evidence.get("payload_values_stored") is not False
+                ):
                     return False
             else:
                 return False
@@ -2514,11 +2540,21 @@ class MainWindow(QMainWindow):
                             raise ValueError("Invalid DBMS metadata evidence.")
                         status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
                     elif evidence.get("detection") == "dbms_database_metadata":
-                        if (evidence.get("technique") != "current_database"
+                        database_name = evidence.get("database_name")
+                        if (
+                            evidence.get("technique") != "current_database"
                             or evidence.get("dbms") not in {"mysql", "postgresql", "microsoft_sql_server", "oracle", "ibm_db2"}
-                            or not isinstance(evidence.get("database_name"), str)
-                            or not 1 <= len(evidence["database_name"]) <= 128
-                            or evidence.get("payload_values_stored") is not False):
+                            or not isinstance(database_name, str)
+                            or not 1 <= len(database_name) <= 128
+                            or evidence.get("payload_values_stored") is not False
+                            or (
+                                evidence.get("dbms") == "mysql"
+                                and (
+                                    evidence.get("metadata_marker") != "hex_delimited_result"
+                                    or not re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database_name)
+                                )
+                            )
+                        ):
                             raise ValueError("Invalid current-database metadata evidence.")
                         status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
                     else:
@@ -2858,7 +2894,11 @@ class MainWindow(QMainWindow):
         self._sqli_assessment_parameter = None
         self.sqli_assess_button.setText("Start SQLi Assessment")
         if hasattr(self, "sqli_metadata_button"):
-            self.sqli_metadata_button.setEnabled(True)
+            context = self._sqli_context or {}
+            self.sqli_metadata_button.setEnabled(
+                self.sqli_method.currentText() == "GET"
+                and bool(context.get("id") and context.get("database_name") and context.get("union_columns"))
+            )
         self.sqli_assess_button.setEnabled(True)
         self.start_button.setText("SWARM IT")
         self.start_button.setEnabled(True)

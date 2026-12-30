@@ -153,10 +153,58 @@ def test_version_enumeration_only_emits_dbms_banner():
     def request(candidate):
         if "SWARM_VERSION" in candidate:
             return response(candidate, b"SWARM_VERSION:MySQL 8.4")
+        if "SWARM_UNION_7F3A91" in candidate:
+            return response(candidate, b"SWARM_UNION_7F3A91")
         return response(candidate)
     result = assess_get_parameter(url, "id", response(url), request, dbms="mysql")
     finding = next(x for x in result.findings if '"detection":"dbms_version_metadata"' in x.evidence_json)
     assert "MySQL 8.4" in finding.evidence_json
+
+
+def test_database_metadata_rejects_reflected_sql_error_fragment():
+    url = "https://example.test/item?id=7"
+
+    def request(candidate):
+        if "SWARM_DATABASE_BEGIN" in candidate:
+            return response(candidate, b"near DATABASE() at line 1")
+        if "SWARM_UNION_7F3A91" in candidate:
+            return response(candidate, b"SWARM_UNION_7F3A91")
+        return response(candidate)
+
+    result = assess_get_parameter(url, "id", response(url), request, dbms="mysql")
+    assert not any(
+        '"detection":"dbms_database_metadata"' in item.evidence_json
+        for item in result.findings
+    )
+
+
+def test_database_metadata_accepts_only_hex_delimited_result():
+    from swarm.engines.sql.engine import _mysql_database_result_value
+
+    submitted = "7' UNION ALL SELECT CONCAT('SWARM_DATABASE_BEGIN:',HEX(DATABASE()),':SWARM_DATABASE_END')-- "
+    valid = response(
+        "https://example.test/item?id=7",
+        b"SWARM_DATABASE_BEGIN:6d7574696c6c69646165:SWARM_DATABASE_END",
+    )
+    reflected_error = response(
+        "https://example.test/item?id=7",
+        b"SWARM_DATABASE_BEGIN:HEX(DATABASE()),-- near DATABASE() at line 1",
+    )
+    assert _mysql_database_result_value(valid, submitted) == "mutillidae"
+    assert _mysql_database_result_value(reflected_error, submitted) is None
+
+
+def test_get_metadata_probes_are_skipped_without_confirmed_union_column_count():
+    url = "https://example.test/item?id=7"
+    seen = []
+
+    def request(candidate):
+        seen.append(candidate)
+        return response(candidate)
+
+    result = assess_get_parameter(url, "id", response(url), request, dbms="mysql")
+    assert not any("SWARM_VERSION:" in item or "SWARM_DATABASE_BEGIN:" in item for item in seen)
+    assert not any('"detection":"dbms_database_metadata"' in item.evidence_json for item in result.findings)
 
 
 def test_unquoted_token_gets_quoted_string_variant():
@@ -168,8 +216,8 @@ def test_unquoted_token_gets_quoted_string_variant():
 def test_current_database_metadata_is_limited_to_dbms_name():
     url = "https://example.test/item?id=7"
     def request(candidate):
-        if "SWARM_DATABASE" in candidate:
-            return response(candidate, b"SWARM_DATABASE:bugbounty_lab")
+        if "SWARM_DATABASE_BEGIN" in candidate:
+            return response(candidate, b"SWARM_DATABASE_BEGIN:62756762756e74795f6c6162:SWARM_DATABASE_END")
         if "SWARM_UNION" in candidate:
             return response(candidate, b"SWARM_UNION_7F3A91")
         return response(candidate)
@@ -290,8 +338,8 @@ def test_mysql_post_runs_boolean_error_time_union_inline_and_stacked_read_only_c
         value = parse_qs(body).get("username", [""])[0]
         if "SWARM_VERSION" in value:
             return response(url, b"SWARM_VERSION:MySQL 8.4")
-        if "SWARM_DATABASE" in value:
-            return response(url, b"SWARM_DATABASE:mutillidae")
+        if "SWARM_DATABASE_BEGIN" in value:
+            return response(url, b"SWARM_DATABASE_BEGIN:6d7574696c6c69646165:SWARM_DATABASE_END")
         if "SWARM_UNION_7F3A91" in value:
             return response(url, b"SWARM_UNION_7F3A91")
         if "SWARM_STACKED_7F3A91" in value:
