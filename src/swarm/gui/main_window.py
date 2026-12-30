@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QStackedWidget,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QTreeWidget,
