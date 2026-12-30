@@ -698,6 +698,38 @@ def test_dual_query_endpoint_uses_repeatable_boolean_metadata_fallback():
     assert result.report["extraction_channels"]["boolean"]["verification_passed"] is True
 
 
+
+def test_boolean_metadata_request_budget_stops_before_extra_network_request(monkeypatch):
+    import swarm.engines.sql.engine as engine
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+
+    monkeypatch.setattr(engine, "MAX_BOOLEAN_METADATA_REQUESTS", 8)
+    url = "https://example.test/bookPerPub.php?pubid=6"
+    baseline_body = b"<html>publisher and books</html>"
+    calls = []
+
+    def request(candidate):
+        calls.append(candidate)
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)[ "pubid"][0])
+        if "(1=2)" in payload or "' AND '1'='2" in payload:
+            return response(candidate, b"<html>empty</html>")
+        if "(1=1)" in payload or "' AND '1'='1" in payload:
+            return response(candidate, baseline_body)
+        if "UNION" in payload.upper():
+            return response(candidate, b"SQL error: different number of columns")
+        return response(candidate, baseline_body)
+
+    result = engine.assess_get_parameter(
+        url, "pubid", response(url, baseline_body), request, dbms="mysql"
+    )
+
+    assert len(calls) <= 8 + 200  # earlier detection techniques run before metadata
+    metadata = result.report["techniques"]["enumeration"]
+    assert metadata["status"] == "inconclusive"
+    assert metadata["boolean_metadata_request_budget"] == 8
+    assert metadata["boolean_metadata_requests_used"] == 8
+    assert "request budget exhausted" in metadata["failure_reason"]
+
 def test_dual_query_endpoint_reports_union_negative_but_confirms_other_techniques():
     from urllib.parse import parse_qs, unquote_plus, urlsplit
 

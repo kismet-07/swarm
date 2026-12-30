@@ -884,6 +884,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         # Verify that the selected Boolean syntax is actually evaluated in
         # this request path. A page that ignores predicates must not turn a
         # constant response into fabricated metadata.
+        request_counter = [0]
         oracle_controls = [
             boolean_predicate_result("1=1", 1),
             boolean_predicate_result("1=1", 2),
@@ -896,7 +897,6 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             counter[0] += 2
             return first if first is not None and first == second else None
 
-        request_counter = [4]
         length = (
             recover_integer("LENGTH(DATABASE())", 0, 64, request_counter)
             if oracle_controls == [True, True, False, False] else None
