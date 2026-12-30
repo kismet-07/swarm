@@ -722,6 +722,9 @@ def test_sql_signal_is_persisted_as_awaiting_verification(window, vendor, signat
         }],
     }
     window._persist_scanner_result(payload)
+    # A repeated scan must deduplicate/update the existing candidate without
+    # confusing the HTTP response status (200) with the finding lifecycle status.
+    window._persist_scanner_result(payload)
 
     with window.database.sessions() as session:
         finding = session.query(SecurityFinding).one()

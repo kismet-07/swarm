@@ -328,6 +328,13 @@ The checklist below is the implementation plan. Items remain unchecked until cod
 - [ ] Verify cancellation, request-budget exhaustion, timeouts, and worker failure behavior in the GUI.
 - [ ] Record a tagged baseline release after user acceptance.
 
+### Scanner persistence and repeated-scan integrity
+
+- [x] Keep HTTP response status codes separate from security-finding lifecycle status during result persistence.
+- [x] Resolve duplicate SQLi evidence against each finding's own evidence document, not a loop variable left over from the last validated finding.
+- [x] Regression-test repeated persistence of a passive database-error candidate: the finding remains a single LOW candidate in `awaiting_verification` and the transaction commits.
+- [x] Preserve operator-confirmed and false-positive dispositions when duplicate detector evidence is refreshed.
+
 ### Strict two-phase scan lifecycle
 - [x] Refresh the `ck_security_finding_status` constraint in migration `0005` for databases that applied an earlier development version of migration `0004`; preserve existing findings and allow the documented `awaiting_verification` lifecycle state.
 - [x] Stream redacted Boolean payload evidence as Worker 2 emits it instead of buffering all payload messages until detection completes; auto-scroll the Scan Activity list after each received event batch.

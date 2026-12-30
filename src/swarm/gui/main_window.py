@@ -2086,14 +2086,16 @@ class MainWindow(QMainWindow):
                     raise ValueError("Target record no longer exists.")
                 if session.get(AuthorizationGrant, self._scan_authorization_id) is None:
                     raise ValueError("Authorization record no longer exists.")
-                for url, status, duration, size, digest in checked_observations:
+                for url, http_status, duration, size, digest in checked_observations:
                     session.add(HttpObservation(
                         target_id=self._scan_target_id,
                         authorization_id=self._scan_authorization_id,
-                        method="GET", requested_url=url, status_code=status,
+                        method="GET", requested_url=url, status_code=http_status,
                         duration_ms=duration, response_bytes=size, body_sha256=digest,
                     ))
                 for item in checked_findings:
+                    finding_status = item["_status"]
+                    item_evidence = json.loads(item["_evidence_json"])
                     if item["vulnerability_type"] == "security_misconfiguration":
                         existing = list(session.scalars(select(SecurityFinding).where(
                             SecurityFinding.target_id == self._scan_target_id,
@@ -2128,14 +2130,14 @@ class MainWindow(QMainWindow):
                             except (TypeError, ValueError):
                                 continue
                             same_signal = (
-                                prior_evidence.get("method") == evidence.get("method")
-                                and prior_evidence.get("detection") == evidence.get("detection")
-                                and prior_evidence.get("technique") == evidence.get("technique")
+                                prior_evidence.get("method") == item_evidence.get("method")
+                                and prior_evidence.get("detection") == item_evidence.get("detection")
+                                and prior_evidence.get("technique") == item_evidence.get("technique")
                             )
-                            if evidence.get("detection") == "passive_database_error_signal":
+                            if item_evidence.get("detection") == "passive_database_error_signal":
                                 same_signal = same_signal and (
-                                    prior_evidence.get("vendor") == evidence.get("vendor")
-                                    and prior_evidence.get("signature") == evidence.get("signature")
+                                    prior_evidence.get("vendor") == item_evidence.get("vendor")
+                                    and prior_evidence.get("signature") == item_evidence.get("signature")
                                 )
                             if same_signal:
                                 duplicate = record
@@ -2154,10 +2156,10 @@ class MainWindow(QMainWindow):
                         duplicate.confidence = item["confidence"]
                         duplicate.summary = item["summary"]
                         duplicate.evidence_json = item["_evidence_json"]
-                        if status == "confirmed":
+                        if finding_status == "confirmed":
                             duplicate.status = "confirmed"
                         elif duplicate.status not in {"confirmed", "false_positive"}:
-                            duplicate.status = status
+                            duplicate.status = finding_status
                         continue
                     session.add(SecurityFinding(
                         target_id=self._scan_target_id,
