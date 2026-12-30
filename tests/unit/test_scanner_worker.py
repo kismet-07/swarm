@@ -132,6 +132,7 @@ def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
     from swarm.gui import scanner_worker
 
     order = []
+    observed_dbms_profiles = []
     events = queue.Queue()
     baseline = _response("http://127.0.0.1/mutillidae/index.php?id=1", b"<html></html>")
     result = ScannerResult(
@@ -150,6 +151,7 @@ def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
 
     def fake_assessment(url, parameter, baseline, request, *, dbms=None, payload_callback=None):
         order.append("worker2_probe")
+        observed_dbms_profiles.append(dbms)
         if payload_callback is not None:
             payload_callback("boolean", "1 OR 1=1", 1, 200)
         from types import SimpleNamespace
@@ -184,6 +186,7 @@ def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
 
     assert order.index("worker1_completed") < order.index("worker2_started")
     assert order.index("worker2_started") < order.index("worker2_probe")
+    assert observed_dbms_profiles == [None]
     received = []
     while True:
         try:

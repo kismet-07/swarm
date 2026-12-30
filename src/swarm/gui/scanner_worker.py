@@ -318,10 +318,20 @@ def scanner_process_entry(
                             })
 
                         assessment = assess_get_parameter(
-                            url, parameter, baseline, request, dbms="mysql",
+                            url, parameter, baseline, request, dbms=None,
                             payload_callback=report_get_probe,
                         )
                         findings = assessment.findings
+                        event_queue.put({
+                            "type": "sqli_dbms",
+                            "name": assessment.fingerprint,
+                            "confidence": assessment.fingerprint_confidence,
+                        })
+                        if "request_filter_interference" in assessment.techniques_run:
+                            event_queue.put({
+                                "type": "assessment_notice",
+                                "message": "HTTP filtering/rate limiting interfered with one or more probes; a negative result is inconclusive.",
+                            })
                     else:
                         findings = _active_post_findings(
                             target, url, parameter, form_pairs, value, detection_settings,
@@ -573,12 +583,17 @@ def sqli_assessment_process_entry(
 
             result = assess_get_parameter(
                 start_url, parameter, baseline, request,
-                dbms=fingerprint.key or "mysql", payload_callback=lambda technique, payload, repetition, status:
+                dbms=fingerprint.key, payload_callback=lambda technique, payload, repetition, status:
                     report("GET", parameter, payload, technique, repetition, status),
             )
             findings = result.findings
             result_fingerprint = result.fingerprint
             result_confidence = result.fingerprint_confidence
+            if "request_filter_interference" in result.techniques_run:
+                event_queue.put({
+                    "type": "assessment_notice",
+                    "message": "HTTP filtering/rate limiting interfered with one or more probes; a negative result is inconclusive.",
+                })
         else:
             from swarm.engines.discovery import parse_html_document
             page = baseline.body.decode("utf-8", errors="replace")

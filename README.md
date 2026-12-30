@@ -267,8 +267,10 @@ The SQLi Workbench is a separate selected-request assessment workflow. It does n
 - [x] Boolean-based differential testing with repeated true/false comparisons, DBMS-specific comment syntax, and an initial DBMS-specific integer-predicate family.
 - [x] Error-signal checks correlated against the baseline response. Error signals are candidates and are not automatically treated as confirmed vulnerabilities.
 - [x] Time-based blind checks for MySQL, PostgreSQL, Microsoft SQL Server, and Oracle when a supported DBMS profile is selected. Repeated controls and delay observations are used to reduce timing-noise false positives.
+- [x] GET assessments report HTTP 403/406/429/503 probe interference as an inconclusive filtering/rate-limit condition; SWARM does not attempt to evade the control or interpret blocked probes as proof of safety.
 - [x] UNION-based column-count probing bounded to five columns, using a unique SWARM marker and requiring repeatable marker reflection.
 - [x] DBMS fingerprint profiles for MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2.
+- [x] GET Worker 2 no longer assumes MySQL when the baseline has no DBMS evidence; it runs generic bounded checks first and enables dialect-specific probes only when passive or repeatable error evidence identifies a profile. Fingerprint confidence is `possible` for one distinct signature and `probable` for two or more distinct signatures; neither label means SQLi itself is confirmed.
 - [x] Metadata-only version/banner and current-database-name checks for supported DBMS profiles.
 - [x] Activity events for technique progress and payload evidence.
 - [x] GUI-side validation of SQLi evidence before persistence.
@@ -343,6 +345,7 @@ The checklist below is the implementation plan. Items remain unchecked until cod
 ### Strict two-phase scan lifecycle
 - [x] Refresh the `ck_security_finding_status` constraint in migration `0005` for databases that applied an earlier development version of migration `0004`; preserve existing findings and allow the documented `awaiting_verification` lifecycle state.
 - [x] Stream generated SQL fragments as Worker 2 emits them instead of buffering payload messages until detection completes; original input values remain represented as `<input>`. The GUI processes a bounded event batch per timer tick so worker output does not monopolize navigation and painting.
+- [x] GUI event polling is limited to 25 events per 100 ms tick, activity auto-scroll occurs once per batch, and activity widgets are bounded to 500 visible entries to keep the main window interactive during Worker 2.
 
 - [x] Lifecycle regression test uses a real asynchronous thread with start-order instrumentation; a synchronous fake thread would deadlock because the worker consumes a stop sentinel queued after `start()` returns.
 

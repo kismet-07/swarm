@@ -23,6 +23,42 @@ def test_sensitive_parameters_rejected():
         classify_parameter_context("session_token", "abc")
 
 
+def test_get_assessment_does_not_assume_mysql_without_dbms_evidence():
+    url = "https://example.test/item?id=7"
+    seen = []
+    def request(candidate):
+        seen.append(candidate)
+        return response(candidate)
+    result = assess_get_parameter(url, "id", response(url), request, dbms=None)
+    assert result.fingerprint == "Not identified"
+    assert result.fingerprint_confidence == "unknown"
+    assert not any("SLEEP" in item for item in seen)
+    assert not any("SWARM_VERSION:" in item or "SWARM_DATABASE:" in item for item in seen)
+
+
+def test_get_assessment_reports_filter_interference_as_inconclusive():
+    url = "https://example.test/item?id=7"
+    def request(candidate):
+        if candidate != url:
+            return response(candidate, b"Not Acceptable", status=406)
+        return response(candidate)
+    result = assess_get_parameter(url, "id", response(url), request, dbms=None)
+    assert "request_filter_interference" in result.techniques_run
+    notice = next(item for item in result.payload_events if item["technique"] == "request_filter_interference")
+    assert notice["statuses"] == [406]
+
+
+def test_dbms_fingerprint_confidence_requires_distinct_signatures():
+    url = "https://example.test/item?id=7"
+    one_signal = response(url, b"You have an error in your SQL syntax")
+    result = assess_get_parameter(url, "id", one_signal, lambda candidate: response(candidate), dbms=None)
+    assert result.fingerprint == "mysql"
+    assert result.fingerprint_confidence == "possible"
+    two_signals = response(url, b"You have an error in your SQL syntax mysql_fetch()")
+    stronger = assess_get_parameter(url, "id", two_signals, lambda candidate: response(candidate), dbms=None)
+    assert stronger.fingerprint == "mysql"
+    assert stronger.fingerprint_confidence == "probable"
+
 def test_time_based_detection_requires_two_slow_repetitions():
     url = "https://example.test/item?id=7"
     seen = []

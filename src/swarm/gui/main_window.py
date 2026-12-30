@@ -273,7 +273,7 @@ class MainWindow(QMainWindow):
         self._findings_page = 0
         self._findings_total = 0
         self._scan_timer = QTimer(self)
-        self._scan_timer.setInterval(50)
+        self._scan_timer.setInterval(100)
         self._scan_timer.timeout.connect(self._poll_scan_worker)
         self.database.upgrade_schema()
 
@@ -1573,7 +1573,7 @@ class MainWindow(QMainWindow):
         processed_events = 0
         # Bound GUI work per tick so high-volume Worker 2 activity cannot
         # starve paint events, input handling, or sidebar navigation.
-        while processed_events < 80:
+        while processed_events < 25:
             try:
                 event = self._scan_queue.get_nowait()
             except Exception:
@@ -1594,17 +1594,21 @@ class MainWindow(QMainWindow):
                 name, confidence = event.get("name"), event.get("confidence")
                 if isinstance(name, str) and len(name) <= 80 and confidence in {"unknown", "low", "possible", "probable", "identified"}:
                     self.sqli_activity.addItem(f"DBMS fingerprint: {name} ({confidence})")
-                    self.sqli_activity.scrollToBottom()
+                    
+            elif event.get("type") == "assessment_notice":
+                message = event.get("message")
+                if isinstance(message, str) and len(message) <= 200 and self.sqli_activity.count() < 500:
+                    self.sqli_activity.addItem(message)
             elif event.get("type") == "sqli_stage":
                 message = event.get("message")
                 if isinstance(message, str) and 0 < len(message) <= 160:
                     self.sqli_activity.addItem(message)
-                    self.sqli_activity.scrollToBottom()
+                    
             elif event.get("type") == "sqli_probe":
                 technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
                 if technique in {"boolean", "error", "time", "union", "enumeration"} and isinstance(repetition, int) and not isinstance(repetition, bool) and repetition in {1, 2, 3, 4, 5} and isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
                     self.sqli_activity.addItem(f"Testing {technique}-based technique [{repetition}] · HTTP {status}")
-                    self.sqli_activity.scrollToBottom()
+                    
             elif event.get("type") == "sqli_payload_evidence":
                 method, parameter = event.get("method"), event.get("parameter")
                 payload, condition = event.get("payload"), event.get("condition")
@@ -1615,8 +1619,8 @@ class MainWindow(QMainWindow):
                     # SQL fragments are visible; the original application input is
                     # represented by <input> so user-entered values are not logged.
                     activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
-                    if activity.count() >= 2000:
-                        for _ in range(100):
+                    if activity.count() >= 500:
+                        for _ in range(50):
                             if activity.count():
                                 activity.takeItem(0)
                     activity.addItem(f"WORKER 2 · PAYLOAD · {method} {parameter}={payload!r} [{condition.upper()}]")
@@ -1642,9 +1646,9 @@ class MainWindow(QMainWindow):
             elif event.get("type") == "worker_stage":
                 worker, state = event.get("worker"), event.get("state")
                 if worker in {"discovery", "detection"} and state in {"running", "waiting", "completed", "timed_out"}:
-                    if self.scan_activity.count() < 2000:
+                    if self.scan_activity.count() < 500:
                         self.scan_activity.addItem(f"WORKER {worker.upper()} · {state.upper()}")
-                        self.scan_activity.scrollToBottom()
+                        
                     if worker == "discovery" and state == "running":
                         self.scan_progress.setRange(0, 250)
                         self.scan_progress.setValue(0)
@@ -1675,12 +1679,12 @@ class MainWindow(QMainWindow):
                         self.scan_status.setText("Worker 1 discovery and Worker 2 vulnerability checks are complete.")
             elif event.get("type") == "detection_queued":
                 count = event.get("parameter_count")
-                if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 256 and self.scan_activity.count() < 2000:
+                if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 256 and self.scan_activity.count() < 500:
                     self.scan_activity.addItem(f"WORKER 2 · Queued {count} observed GET inputs")
             elif event.get("type") == "detection_started":
                 parameter = event.get("parameter")
                 method = event.get("method")
-                if method in {"GET", "POST"} and isinstance(parameter, str) and 0 < len(parameter) <= 128 and self.scan_activity.count() < 2000:
+                if method in {"GET", "POST"} and isinstance(parameter, str) and 0 < len(parameter) <= 128 and self.scan_activity.count() < 500:
                     self.scan_activity.addItem(f"WORKER 2 · Testing {method} parameter {parameter}")
             elif event.get("type") == "detection_probe":
                 technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
@@ -1688,7 +1692,7 @@ class MainWindow(QMainWindow):
                         and isinstance(repetition, int) and not isinstance(repetition, bool)
                         and 1 <= repetition <= 20 and isinstance(status, int)
                         and not isinstance(status, bool) and 100 <= status <= 599
-                        and self.scan_activity.count() < 2000):
+                        and self.scan_activity.count() < 500):
                     self.scan_activity.addItem(f"WORKER 2 · {technique.replace('_', ' ').title()} probe [{repetition}] · HTTP {status}")
             elif event.get("type") == "detection_progress":
                 done, total = event.get("done"), event.get("total")
@@ -1706,16 +1710,16 @@ class MainWindow(QMainWindow):
                         and len(endpoint) <= 2048 and isinstance(parameter, str) and len(parameter) <= 128
                         and severity in {"info", "low", "medium", "high", "critical"}
                         and isinstance(confidence, int) and not isinstance(confidence, bool) and 0 <= confidence <= 100):
-                    if self.scan_activity.count() < 2000:
+                    if self.scan_activity.count() < 500:
                         self.scan_activity.addItem(f"DETECTION CANDIDATE · {severity.upper()} · {title} · {endpoint} · {parameter}")
-                        self.scan_activity.scrollToBottom()
+                        
                     if self._persist_live_detection_candidate(event):
                         self.scan_status.setText("Worker 2 candidate validated and added to Findings.")
                     else:
                         self.scan_status.setText("Worker 2 candidate received but rejected by evidence validation.")
             elif event.get("type") == "detection_finished":
                 parameter = event.get("parameter")
-                if isinstance(parameter, str) and len(parameter) <= 128 and self.scan_activity.count() < 2000:
+                if isinstance(parameter, str) and len(parameter) <= 128 and self.scan_activity.count() < 500:
                     self.scan_activity.addItem(f"WORKER 2 · Completed checks for {parameter}")
             elif event.get("type") == "detection_summary":
                 checked = event.get("checked", 0)
@@ -1739,16 +1743,16 @@ class MainWindow(QMainWindow):
                         f"{timeout_note}"
                     )
             elif event.get("type") == "detection_timeout":
-                if self.scan_activity.count() < 2000:
+                if self.scan_activity.count() < 500:
                     self.scan_activity.addItem("WORKER 2 · TIME LIMIT · stopping additional probes safely.")
             elif event.get("type") == "detection_skipped":
                 reason = event.get("reason")
-                if reason in {"unsupported_or_sensitive_input", "active_probe_budget_exhausted", "detection_queue_full", "discovery_input_limit"} and self.scan_activity.count() < 2000:
+                if reason in {"unsupported_or_sensitive_input", "active_probe_budget_exhausted", "detection_queue_full", "discovery_input_limit"} and self.scan_activity.count() < 500:
                     self.scan_activity.addItem(f"WORKER 2 · Input skipped ({reason.replace('_', ' ')})")
             elif event.get("type") == "detection_failed":
                 error_type = event.get("error_type")
                 safe_type = error_type if isinstance(error_type, str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}", error_type) else "DetectionError"
-                if self.scan_activity.count() < 2000:
+                if self.scan_activity.count() < 500:
                     self.scan_activity.addItem(f"WORKER 2 · Check failed ({safe_type})")
             elif event.get("type") == "candidate":
                 method = event.get("method")
@@ -1798,9 +1802,12 @@ class MainWindow(QMainWindow):
                 self._finish_scan_error(detail)
                 return
 
-        if received and self.scan_activity.count():
-            # Keep the newest Worker 1/Worker 2 event visible after each queue batch.
-            self.scan_activity.scrollToBottom()
+        if received:
+            # Scroll once per bounded batch, not once per individual probe.
+            if self._sqli_assessment_parameter:
+                self.sqli_activity.scrollToBottom()
+            elif self.scan_activity.count():
+                self.scan_activity.scrollToBottom()
 
         if self._scan_process is not None and not self._scan_process.is_alive() and not received:
             self._finish_scan_error("WorkerExitedWithoutResult")

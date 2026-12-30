@@ -167,9 +167,12 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
     context = classify_parameter_context(parameter, selected)
     vendor = dbms if dbms in _DBMS_VERSION else None
     findings, events, techniques = [], [], []
+    filtered_statuses: set[int] = set()
 
     def send(value: str, technique: str, repetition: int) -> ScannerObservation:
         observation = request(_make_url(url, parameter, value))
+        if observation.status_code in {403, 406, 429, 503}:
+            filtered_statuses.add(observation.status_code)
         events.append({"technique": technique, "parameter": parameter, "payload": value,
                        "repetition": repetition, "status": observation.status_code})
         if payload_callback:
@@ -204,6 +207,11 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
     # Correlate newly introduced, repeatable DBMS error signatures.
     base_signals = analyze_sql_error_signals(baseline.body.decode("utf-8", errors="replace")).signals
     base_keys = {(x.vendor, x.signature) for x in base_signals}
+    base_vendors = {signal.vendor for signal in base_signals}
+    # A baseline SQL error may fingerprint the server, but it does not by
+    # itself prove that this parameter is injectable.
+    if vendor is None and len(base_vendors) == 1:
+        vendor = next(iter(base_vendors))
     new_signals = {}
     error_statuses = []
     error_values = [selected + "'", selected + '"']
@@ -215,6 +223,9 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
     for error_value in error_values:
         observations = [send(error_value, "error", n) for n in (1, 2)]
         error_statuses.extend(x.status_code for x in observations)
+        filtered_statuses.update(
+            x.status_code for x in observations if x.status_code in {403, 406, 429, 503}
+        )
         signal_sets = [{(x.vendor, x.signature): x for x in
                         analyze_sql_error_signals(o.body.decode("utf-8", errors="replace")).signals}
                        for o in observations]
@@ -313,8 +324,24 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
                     {"method":"GET","detection":"dbms_database_metadata","technique":"current_database",
                      "dbms":vendor,"database_name":database_name,"payload_values_stored":False}))
     techniques.append("enumeration")
+    if filtered_statuses:
+        techniques.append("request_filter_interference")
+        events.append({
+            "technique": "request_filter_interference",
+            "statuses": sorted(filtered_statuses),
+            "note": "One or more SQLi probes received a common filtering or rate-limit status; negative results are inconclusive.",
+        })
+    vendor_signatures = {
+        signal.signature for signal in (*base_signals, *new_signals.values())
+        if signal.vendor == vendor
+    } if vendor else set()
+    fingerprint_confidence = (
+        "probable" if len(vendor_signatures) >= 2
+        else "possible" if len(vendor_signatures) == 1
+        else "unknown"
+    )
     return SqlAssessmentResult(tuple(findings), vendor or "Not identified",
-                               "possible" if vendor else "unknown", tuple(techniques), tuple(events))
+                               fingerprint_confidence, tuple(techniques), tuple(events))
 
 
 def assess_post_parameter(

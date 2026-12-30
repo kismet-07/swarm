@@ -1100,6 +1100,16 @@ def test_path_scoped_scan_result_persists_origin_header_findings(window):
         finding = session.query(SecurityFinding).one()
         assert finding.endpoint == target.target_url
 
+def test_worker_event_poll_is_bounded_to_keep_navigation_responsive(window):
+    import queue
+    events = queue.Queue()
+    for index in range(100):
+        events.put({"type": "unrecognized_test_event", "index": index})
+    window._scan_queue = events
+    window._scan_process = None
+    window._poll_scan_worker()
+    assert events.qsize() == 75
+
 def test_worker_two_candidate_is_persisted_before_scan_completion(window):
     with window.database.sessions.begin() as session:
         project = Project(name="Live detection candidate test")
