@@ -611,7 +611,7 @@ class MainWindow(QMainWindow):
         self.sqli_result.setWordWrap(True)
         layout.addWidget(self.sqli_result)
         self._sqli_context: dict[str, str] | None = None
-        self._sqli_explorer_operation = "databases"
+        self._sqli_explorer_operation = None
         self._update_sqli_method_fields(self.sqli_method.currentText())
         return page
     def _update_sqli_method_fields(self, method: str) -> None:
@@ -2572,7 +2572,13 @@ class MainWindow(QMainWindow):
                                 and (not isinstance(evidence.get("form_page_url"), str)
                                      or not evidence["form_page_url"]))
                         ):
-                            raise ValueError("Invalid active SQL error evidence.")
+                            # A malformed optional error-signal candidate must
+                            # not invalidate the complete scan result. Preserve
+                            # all independently validated observations/findings.
+                            self.scan_activity.addItem(
+                                "WORKER 2 · Skipped malformed active SQL error candidate; other results are retained."
+                            )
+                            continue
                         status = "awaiting_verification"
                     elif evidence.get("detection") == "active_boolean_differential":
                         digest = r"[a-f0-9]{64}"

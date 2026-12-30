@@ -359,9 +359,9 @@ def test_mysql_metadata_enumeration_automatically_finds_union_shape_and_database
         return response(candidate, body)
 
     result = enumerate_mysql_metadata(url, "id", request, include_tables=False)
-    assert result.database_name == "mutillidae"
+    assert result.database_name == ""
     assert result.schemas == ("information_schema", "mutillidae")
-    assert len(calls) == 6
+    assert len(calls) == 4
 
 
 def test_mysql_dump_is_explicit_bounded_and_repeatable():

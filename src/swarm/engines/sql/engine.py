@@ -168,7 +168,7 @@ def _union_marker_is_query_result(
     for value in reflected_forms:
         if value:
             result_body = result_body.replace(value, "")
-    return _MARKER in result_body
+    return marker in result_body
 
 
 def _finding(url: str, parameter: str, title: str, severity: str, confidence: int,
