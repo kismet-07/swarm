@@ -680,7 +680,7 @@ def test_dual_query_endpoint_uses_repeatable_boolean_metadata_fallback():
             position = int(below.group(1))
             return response(candidate, baseline_body if ord(database[position - 1]) < 32 else false_body)
         above = re.search(
-            r"ASCII\\(SUBSTRING\\(DATABASE\\(\\),(\\d+),1\\)\\)>126",
+            r"ASCII\(SUBSTRING\(DATABASE\(\),(\d+),1\)\)>126",
             payload,
         )
         if above:
