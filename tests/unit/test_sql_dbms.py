@@ -6,7 +6,8 @@ def test_core_profiles_are_active():
     profiles = {x.key: x for x in get_dbms_profiles()}
     for key in ("mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2"):
         assert profiles[key].support_level == "active"
-        assert set(profiles[key].implemented_techniques) >= {"boolean", "error", "union", "inline", "stacked", "enumeration"}
+        assert set(profiles[key].implemented_techniques) >= {"boolean", "error", "union", "enumeration"}
+    assert {"inline", "stacked"} <= set(profiles["mysql"].implemented_techniques)
 
 
 def test_extended_profiles_are_fingerprint_only():

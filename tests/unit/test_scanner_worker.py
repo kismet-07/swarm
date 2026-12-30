@@ -64,6 +64,7 @@ def test_operator_post_assessment_runs_boolean_probes_against_discovered_form(mo
     import json
     import queue
     from urllib.parse import parse_qs
+    from swarm.engines.scanner import engine
     from swarm.gui.scanner_worker import sqli_assessment_process_entry
 
     calls = []

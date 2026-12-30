@@ -823,7 +823,8 @@ def test_independent_worker_two_detects_repeatable_string_boolean_sqli(monkeypat
     completed = next(item for item in received if item.get("type") == "completed")
     finding = next(item for item in completed["findings"] if item["parameter"] == "bookisbn")
     evidence = json.loads(finding["evidence_json"])
-    assert evidence["context"] == "single_quoted_string"
+    assert evidence["context"] == "unquoted_token"
+    assert evidence["technique"] == "mysql_or_boolean_pair"
     assert evidence["repeatable"] is True
     assert original not in finding["evidence_json"]
 
