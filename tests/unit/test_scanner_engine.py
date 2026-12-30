@@ -398,6 +398,24 @@ def test_scanner_marks_passive_database_error_as_unconfirmed_sql_signal(monkeypa
     assert "supplied input" not in finding.evidence_json
 
 
+def test_scanner_does_not_attribute_one_error_to_multiple_query_parameters(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        if url.endswith("/"):
+            body = b'<html><a href="/search?q=term&category=books">search</a></html>'
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        if "search?" in url:
+            body = b"You have an error in your SQL syntax near supplied input"
+            return _response(url, body, headers=(("content-type", "text/html"),))
+        return _response(url, b"<html></html>", headers=(("content-type", "text/html"),))
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("https://example.com/")
+    result = run_website_scan(Settings(), target, max_pages=4)
+    assert not any(item.vulnerability_type == "sql_injection" for item in result.findings)
+
+
 def test_scanner_does_not_report_sql_signal_without_query_parameter(monkeypatch):
     from swarm.engines.scanner import engine
 

@@ -673,7 +673,10 @@ def run_website_scan(
         except (TypeError, ValueError):
             query_parameters = ()
             sql_analysis = None
-        if query_parameters and sql_analysis is not None:
+        # A response-level SQL error cannot be attributed to one parameter
+        # when the URL contains multiple inputs. Suppress that passive finding
+        # rather than incorrectly attaching the same error to every parameter.
+        if len(query_parameters) == 1 and sql_analysis is not None:
             parts = urlsplit(url)
             evidence_endpoint = urlunsplit(
                 (parts.scheme, parts.netloc, parts.path or "/", "", "")

@@ -2,7 +2,7 @@
 
 SWARM (Security Workflow and Assessment Research Management) is an independent modular desktop platform for authorized web application, API, and database security assessments. The current development target is Linux/Kali Linux.
 
-> **Repository status:** The desktop GUI, Findings workflow, same-origin crawler, two-phase Worker 1/Worker 2 scan lifecycle, and dedicated native SQL Injection Workbench are implemented. Worker 1 completes the authorized crawl and input inventory before Worker 2 begins bounded GET query and supported POST form checks. The SQLi workbench remains operator-controlled. Other advanced SQLi capabilities remain partial or planned. The broader advanced SQLi capabilities listed in the roadmap are **not implemented** until their checkboxes are completed and verified. Do not infer support from a planned item.
+> **Repository status:** The desktop GUI, Findings workflow, same-origin crawler, two-phase Worker 1/Worker 2 scan lifecycle, and dedicated native SQL Injection Workbench are implemented. Worker 1 completes the authorized crawl and input inventory before Worker 2 begins bounded GET query checks; POST input discovery remains inventory-only while POST verification is deferred. The SQLi workbench remains operator-controlled. Other advanced SQLi capabilities remain partial or planned. The broader advanced SQLi capabilities listed in the roadmap are **not implemented** until their checkboxes are completed and verified. Do not infer support from a planned item.
 
 ## Target Architecture — Product Baseline
 
@@ -270,10 +270,14 @@ The SQLi Workbench is a separate selected-request assessment workflow. It does n
 - [x] GET assessments report HTTP 403/406/429/503 probe interference as an inconclusive filtering/rate-limit condition; SWARM does not attempt to evade the control or interpret blocked probes as proof of safety.
 - [x] UNION-based column-count probing bounded to five columns, using a unique SWARM marker and requiring repeatable marker reflection.
 - [x] DBMS fingerprint profiles for MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2.
-- [x] GET Worker 2 no longer assumes MySQL when the baseline has no DBMS evidence; it runs generic bounded checks first and enables dialect-specific probes only when passive or repeatable error evidence identifies a profile. Fingerprint confidence is `possible` for one distinct signature and `probable` for two or more distinct signatures; neither label means SQLi itself is confirmed.
+- [x] GET Worker 2 no longer assumes MySQL when the baseline has no DBMS evidence; it runs generic bounded checks first and enables dialect-specific probes only when passive or repeatable error evidence identifies a profile. Fingerprint confidence is `possible` for one distinct signature and `probable` for two or more distinct signatures. Dialect-specific payload families are enabled only after at least two distinct signatures support the same vendor; neither label means SQLi itself is confirmed.
 - [x] Metadata-only version/banner and current-database-name checks for supported DBMS profiles.
 - [x] Activity events for technique progress and payload evidence.
 - [x] GUI-side validation of SQLi evidence before persistence.
+- [x] Passive SQL error triage is only attributed to a parameter when the URL contains exactly one query parameter; multi-parameter responses are not falsely attributed to every input.
+- [x] Deduplicate identical SQLi signals within one persisted scan result.
+- [x] Require two distinct same-vendor DBMS error signatures before enabling dialect-specific GET payload families.
+- [x] Reject UNION marker matches when the complete submitted SQL fragment is reflected in the response; a marker-only result is still a candidate and requires lab validation.
 - [x] Findings do not persist raw payload values or original parameter values.
 - [x] Request budgets and the shared scope-validated transport constrain active requests.
 
@@ -327,7 +331,7 @@ The checklist below is the implementation plan. Items remain unchecked until cod
 - [x] Boolean-differential technique.
 - [x] Baseline-correlated error-signal technique.
 - [x] Time-based technique for supported DBMS profiles.
-- [x] Bounded UNION marker technique.
+- [~] Bounded UNION marker technique; reflected full-payload echoes are rejected, but Kali validation against representative vulnerable and non-vulnerable applications remains required.
 - [x] DBMS fingerprinting and limited metadata checks.
 - [x] SQLi evidence validation and persistence.
 - [ ] User completes Kali validation of the latest SQLi Workbench build.

@@ -78,12 +78,44 @@ def test_time_based_detection_rejects_jitter_below_threshold():
     assert not any('"detection":"active_time_delay"' in x.evidence_json for x in result.findings)
 
 
-def test_union_marker_reflection_detected_without_row_extraction():
+def test_union_result_marker_detected_without_row_extraction():
     url = "https://example.test/item?id=7"
     def request(candidate):
         return response(candidate, b"SWARM_UNION_7F3A91") if "SWARM_UNION_7F3A91" in candidate else response(candidate)
     result = assess_get_parameter(url, "id", response(url), request)
     assert any('"detection":"active_union_marker"' in x.evidence_json for x in result.findings)
+
+
+def test_union_marker_in_reflected_submitted_payload_is_not_a_finding():
+    url = "https://example.test/item?id=7"
+
+    def request(candidate):
+        return response(candidate, candidate.encode("utf-8"))
+
+    result = assess_get_parameter(url, "id", response(url), request)
+    assert not any(
+        '"detection":"active_union_marker"' in item.evidence_json
+        for item in result.findings
+    )
+
+
+def test_single_dbms_error_signature_does_not_enable_dialect_payloads():
+    url = "https://example.test/item?id=7"
+    seen = []
+    baseline = response(url, b"You have an error in your SQL syntax")
+
+    def request(candidate):
+        seen.append(candidate)
+        return response(candidate)
+
+    result = assess_get_parameter(url, "id", baseline, request, dbms=None)
+    assert result.fingerprint == "mysql"
+    assert result.fingerprint_confidence == "possible"
+    assert not any(
+        token in candidate
+        for candidate in seen
+        for token in ("SLEEP", "EXTRACTVALUE", "SWARM_VERSION:", "SWARM_DATABASE:", "SWARM_STACKED_")
+    )
 
 
 def test_union_column_search_is_bounded():

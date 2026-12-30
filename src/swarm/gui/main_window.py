@@ -2344,9 +2344,20 @@ class MainWindow(QMainWindow):
                         method="GET", requested_url=url, status_code=http_status,
                         duration_ms=duration, response_bytes=size, body_sha256=digest,
                     ))
+                seen_sqli_signals: set[tuple] = set()
                 for item in checked_findings:
                     finding_status = item["_status"]
                     item_evidence = json.loads(item["_evidence_json"])
+                    if item["vulnerability_type"] == "sql_injection":
+                        signal_key = (
+                            item["endpoint"], item["parameter"],
+                            item_evidence.get("method"), item_evidence.get("detection"),
+                            item_evidence.get("technique"), item_evidence.get("vendor"),
+                            item_evidence.get("signature"),
+                        )
+                        if signal_key in seen_sqli_signals:
+                            continue
+                        seen_sqli_signals.add(signal_key)
                     if item["vulnerability_type"] == "security_misconfiguration":
                         existing = list(session.scalars(select(SecurityFinding).where(
                             SecurityFinding.target_id == self._scan_target_id,

@@ -144,6 +144,26 @@ def _digest(observation: ScannerObservation, original: str, tested: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
+def _union_marker_is_query_result(
+    observation: ScannerObservation, submitted_value: str
+) -> bool:
+    """Reject a UNION canary that is present only because the request was echoed."""
+    body = observation.body.decode("utf-8", errors="replace")
+    if _MARKER not in body:
+        return False
+    # A response containing the complete submitted SQL fragment is ordinary
+    # input reflection, not evidence that the database evaluated the UNION.
+    from html import escape as html_escape
+    from urllib.parse import quote, quote_plus
+    reflected_forms = {
+        submitted_value,
+        quote(submitted_value, safe=""),
+        quote_plus(submitted_value),
+        html_escape(submitted_value, quote=True),
+    }
+    return not any(value and value in body for value in reflected_forms)
+
+
 def _finding(url: str, parameter: str, title: str, severity: str, confidence: int,
              summary: str, evidence: dict) -> ScannerFinding:
     p = urlsplit(url)
@@ -208,10 +228,15 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
     base_signals = analyze_sql_error_signals(baseline.body.decode("utf-8", errors="replace")).signals
     base_keys = {(x.vendor, x.signature) for x in base_signals}
     base_vendors = {signal.vendor for signal in base_signals}
-    # A baseline SQL error may fingerprint the server, but it does not by
-    # itself prove that this parameter is injectable.
-    if vendor is None and len(base_vendors) == 1:
-        vendor = next(iter(base_vendors))
+    # One passive signature is only a candidate fingerprint. Require two
+    # distinct signatures from the same vendor before enabling dialect-specific
+    # payload families; otherwise a generic or reflected error page can steer
+    # the assessment into the wrong SQL dialect.
+    candidate_vendor = next(iter(base_vendors)) if len(base_vendors) == 1 else None
+    if vendor is None and candidate_vendor is not None:
+        candidate_signatures = {x.signature for x in base_signals}
+        if len(candidate_signatures) >= 2:
+            vendor = candidate_vendor
     new_signals = {}
     error_statuses = []
     error_values = [selected + "'", selected + '"']
@@ -234,8 +259,14 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
                 new_signals[key] = signal_sets[0][key]
     if new_signals:
         vendors = {x.vendor for x in new_signals.values()}
-        if vendor is None and not base_keys and len(vendors) == 1:
-            vendor = next(iter(vendors))
+        if vendor is None and len(vendors) == 1:
+            candidate_vendor = next(iter(vendors))
+            combined_signatures = {
+                signal.signature for signal in (*base_signals, *new_signals.values())
+                if signal.vendor == candidate_vendor
+            }
+            if len(combined_signatures) >= 2:
+                vendor = candidate_vendor
         findings.append(_finding(url, parameter, "Possible DBMS-specific error SQLi", "high", 75,
             "A DBMS error signature appeared repeatedly after quote probes and was absent from baseline.",
             {"method":"GET","detection":"active_error_signal","technique":"repeatable_quote_error_probe",
@@ -269,10 +300,14 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         expr = [f"'{_MARKER}'"] + ["NULL"] * (columns - 1)
         if vendor == "microsoft_sql_server":
             expr[0] = f"CAST('{_MARKER}' AS VARCHAR(64))"
-        observed = send(union_prefix + ",".join(expr) + "-- ", "union", columns)
-        if marker_absent_from_baseline and _MARKER.encode("ascii") in observed.body:
-            confirmation = send(union_prefix + ",".join(expr) + "-- ", "union", columns)
-            if _MARKER.encode("ascii") not in confirmation.body:
+        union_value = union_prefix + ",".join(expr) + "-- "
+        observed = send(union_value, "union", columns)
+        if (marker_absent_from_baseline
+            and observed.status_code == baseline.status_code
+            and _union_marker_is_query_result(observed, union_value)):
+            confirmation = send(union_value, "union", columns)
+            if (confirmation.status_code != baseline.status_code
+                or not _union_marker_is_query_result(confirmation, union_value)):
                 continue
             union_column_count = columns
             findings.append(_finding(url, parameter, f"UNION SQL injection ({columns} columns)", "high", 90,
@@ -331,16 +366,18 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             "statuses": sorted(filtered_statuses),
             "note": "One or more SQLi probes received a common filtering or rate-limit status; negative results are inconclusive.",
         })
+    fingerprint_vendor = vendor or candidate_vendor
     vendor_signatures = {
         signal.signature for signal in (*base_signals, *new_signals.values())
-        if signal.vendor == vendor
-    } if vendor else set()
+        if fingerprint_vendor and signal.vendor == fingerprint_vendor
+    }
     fingerprint_confidence = (
         "probable" if len(vendor_signatures) >= 2
         else "possible" if len(vendor_signatures) == 1
+        else "low" if base_vendors
         else "unknown"
     )
-    return SqlAssessmentResult(tuple(findings), vendor or "Not identified",
+    return SqlAssessmentResult(tuple(findings), fingerprint_vendor or "Not identified",
                                fingerprint_confidence, tuple(techniques), tuple(events))
 
 
