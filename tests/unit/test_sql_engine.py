@@ -272,6 +272,8 @@ def test_mysql_metadata_enumeration_is_explicit_repeatable_and_metadata_only():
     def request(candidate):
         calls.append(candidate)
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if "SWARM_UNION_7F3A91" in payload:
+            return response(candidate, b"SWARM_UNION_7F3A91")
         if "SWARM_SCHEMAS:" in payload:
             body = b"SWARM_SCHEMAS:696e666f726d6174696f6e5f736368656d61,6d7574696c6c69646165"
         elif "SWARM_TABLES:" in payload:
