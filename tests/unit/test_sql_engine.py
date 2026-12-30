@@ -648,10 +648,10 @@ def test_dual_query_endpoint_uses_repeatable_boolean_metadata_fallback():
         if "UNION" in payload.upper():
             return response(candidate, b"SQL error: different number of columns")
         if "LENGTH(DATABASE())>" in payload:
-            threshold = int(re.search(r"LENGTH\\(DATABASE\\(\\)\\)>(\\d+)", payload).group(1))
+            threshold = int(re.search(r"LENGTH\(DATABASE\(\)\)>(\d+)", payload).group(1))
             return response(candidate, baseline_body if len(database) > threshold else false_body)
         match = re.search(
-            r"ASCII\\(SUBSTRING\\(DATABASE\\(\\),(\\d+),1\\)\\)>(\\d+)",
+            r"ASCII\(SUBSTRING\(DATABASE\(\),(\d+),1\)\)>(\d+)",
             payload,
         )
         if match:
