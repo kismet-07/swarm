@@ -578,18 +578,12 @@ class MainWindow(QMainWindow):
         activity_page = QWidget()
         activity_layout = QVBoxLayout(activity_page)
         activity_layout.setContentsMargins(0, 0, 0, 0)
-        activity_header = QHBoxLayout()
-        activity_header.addStretch()
-        self.copy_sqli_activity_button = QPushButton("Copy all logs")
-        self.copy_sqli_activity_button.setObjectName("secondaryButton")
-        self.copy_sqli_activity_button.clicked.connect(
-            lambda: self._copy_activity_logs(self.sqli_activity)
-        )
-        activity_header.addWidget(self.copy_sqli_activity_button)
-        activity_layout.addLayout(activity_header)
-        self.sqli_activity = QListWidget()
+        self.sqli_activity = QTextEdit()
         self.sqli_activity.setObjectName("scanActivity")
-        self.sqli_activity.setAlternatingRowColors(True)
+        self.sqli_activity.setReadOnly(True)
+        self.sqli_activity.setAcceptRichText(False)
+        self.sqli_activity.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
+        self.sqli_activity.setPlaceholderText("Scan activity logs")
         self.sqli_activity.setMinimumHeight(110)
         activity_layout.addWidget(self.sqli_activity, 1)
         self.sqli_lower_tabs.addTab(activity_page, "Activity")
@@ -667,7 +661,7 @@ class MainWindow(QMainWindow):
         if self._scan_process.is_alive():
             self._scan_process.terminate()
         self._scan_process.join(timeout=2)
-        self.sqli_activity.addItem("Assessment cancelled by user.")
+        self.sqli_activity.append("Assessment cancelled by user.")
         self.sqli_result.setText("SQLi assessment cancelled. Partial results were not persisted.")
         self._cleanup_scan_worker()
 
@@ -1074,8 +1068,13 @@ class MainWindow(QMainWindow):
         safe = text.replace("\r", " ").replace("\n", " ")[:1000]
         if not safe:
             return
-        while self.sqli_activity.count() >= 500:
-            self.sqli_activity.takeItem(0)
+        while self.sqli_activity.document().blockCount() >= 500:
+            cursor = self.sqli_activity.textCursor()
+            cursor.movePosition(cursor.MoveOperation.Start)
+            cursor.select(cursor.SelectionType.BlockUnderCursor)
+            cursor.removeSelectedText()
+            cursor.deleteChar()
+            None
         self.sqli_activity.addItem(safe)
 
     def _format_sqli_report_summary(self, report: dict, parameter: str) -> str:
@@ -2120,7 +2119,7 @@ class MainWindow(QMainWindow):
                     
             elif event.get("type") == "assessment_notice":
                 message = event.get("message")
-                if isinstance(message, str) and len(message) <= 200 and self.sqli_activity.count() < 500:
+                if isinstance(message, str) and len(message) <= 200 and self.sqli_activity.document().blockCount() < 500:
                     self.sqli_activity.addItem(message)
             elif event.get("type") == "sqli_stage":
                 message = event.get("message")
@@ -2921,7 +2920,17 @@ class MainWindow(QMainWindow):
                             or (
                                 evidence.get("dbms") == "mysql"
                                 and (
-                                    evidence.get("metadata_marker") != "hex_delimited_result"
+                                    (
+                                        evidence.get("technique") == "error_based_metadata"
+                                        and evidence.get("metadata_marker") != "hex_delimited_result"
+                                    )
+                                    or (
+                                        evidence.get("technique") == "boolean_blind_metadata"
+                                        and evidence.get("metadata_marker") is not None
+                                    )
+                                    or evidence.get("technique") not in {
+                                        "error_based_metadata", "boolean_blind_metadata"
+                                    }
                                     or not re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database_name)
                                 )
                             )

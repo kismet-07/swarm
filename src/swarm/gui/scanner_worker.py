@@ -125,9 +125,33 @@ def scanner_process_entry(
                 if key in seen_inputs:
                     continue
                 seen_inputs.add(key)
+                # Empty query values are still real discovered inputs (for
+                # example, bookPerPub.php?pubid=). Preserve the parameter and
+                # seed a deterministic, non-sensitive value for active checks.
+                # The original URL remains the crawl evidence; only the Worker 2
+                # candidate URL receives this synthetic value.
+                candidate_value = value if value else (
+                    "1" if name.lower() == "id" or name.lower().endswith("_id")
+                    or name.lower() in {"pubid", "bookid", "userid", "productid"}
+                    else "swarmprobe"
+                )
+                if not value:
+                    parts = urlsplit(url)
+                    query = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=256)
+                    replaced = False
+                    updated = []
+                    for query_name, query_value in query:
+                        if query_name == name and not replaced:
+                            updated.append((query_name, candidate_value))
+                            replaced = True
+                        else:
+                            updated.append((query_name, query_value))
+                    if not replaced:
+                        updated.append((name, candidate_value))
+                    url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(updated), ""))
                 priority = parameter_priority(name)
-                value_priority = 0 if value.isdigit() else 1
-                enqueue_detection((priority, value_priority, "GET", url, baseline, name, value, (), None))
+                value_priority = 0 if candidate_value.isdigit() else 1
+                enqueue_detection((priority, value_priority, "GET", url, baseline, name, candidate_value, (), None))
 
         def publish_post_detection(url, page_observation, parameters) -> None:
             # Worker 1 inventories form fields without submitting them. After
