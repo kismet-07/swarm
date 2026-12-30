@@ -60,38 +60,13 @@ def test_safe_post_assessment_refuses_unknown_or_sensitive_fields():
     assert pairs == ()
     assert original == ""
 
-def test_operator_post_assessment_runs_boolean_probes_against_discovered_form(monkeypatch):
-    import json
+def test_operator_post_assessment_is_deferred_without_network_requests(monkeypatch):
     import queue
-    from urllib.parse import parse_qs
     from swarm.engines.scanner import engine
     from swarm.gui.scanner_worker import sqli_assessment_process_entry
 
     calls = []
-
-    def fake_fetch(target, url, settings, cookie_header=""):
-        return _response(
-            url,
-            b'<html><form method="post" action="/mutillidae/index.php">'
-            b'<input type="text" name="username">'
-            b'<input type="password" name="password">'
-            b'<input type="submit" name="submit" value="Login">'
-            b'</form></html>',
-        )
-
-    def fake_post(target, url, settings, method="GET", headers=(), body="", cookie_header=""):
-        calls.append((method, url, body))
-        value = parse_qs(body).get("username", [""])[0]
-        if value.endswith("' OR '1'='1"):
-            response = b"<html>matching user</html>"
-        elif value.endswith("' OR '1'='2"):
-            response = b"<html>no matching user</html>"
-        else:
-            response = b"<html>matching user</html>"
-        return _response(url, response)
-
-    monkeypatch.setattr(engine, "_fetch", fake_fetch)
-    monkeypatch.setattr(engine, "send_scanner_request", fake_post)
+    monkeypatch.setattr(engine, "_fetch", lambda *args, **kwargs: calls.append(args))
     events = queue.Queue()
     sqli_assessment_process_entry(
         events, Settings().model_dump(mode="python"),
@@ -105,23 +80,11 @@ def test_operator_post_assessment_runs_boolean_probes_against_discovered_form(mo
             received.append(events.get_nowait())
         except queue.Empty:
             break
-    completed = next(item for item in received if item.get("type") == "completed")
-    finding = next(item for item in completed["findings"]
-                   if item["parameter"] == "username")
-    evidence = json.loads(finding["evidence_json"])
-    assert evidence["method"] == "POST"
-    assert evidence["form_page_url"] == "http://127.0.0.1/mutillidae/search.php"
-    assert evidence["detection"] == "active_boolean_differential"
-    assert finding["severity"] == "high"
-    assert calls
-    assert all(method == "POST" for method, _url, _body in calls)
-    assert all("password=" in body for _method, _url, body in calls)
-    assert all("swarmprobe" in body or "OR" in body for _method, _url, body in calls)
-    assert all("answer=" not in body and "challenge" not in body
-               for _method, _url, body in calls)
-    payload_events = [item for item in received if item.get("type") == "sqli_payload_evidence"]
-    assert any(item.get("payload") == "<input>' OR '1'='1" for item in payload_events)
-    assert all("<redacted>" not in item.get("payload", "") for item in payload_events)
+    error = next(item for item in received if item.get("type") == "error")
+    assert error["error_type"] == "ValueError"
+    assert "POST SQLi assessment is temporarily deferred" in error["reason"]
+    assert calls == []
+    assert not any(item.get("type") == "sqli_payload_evidence" for item in received)
 
 
 

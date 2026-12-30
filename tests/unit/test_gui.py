@@ -969,18 +969,39 @@ def test_sqli_workbench_allows_direct_assessment_without_findings(window, monkey
         )) is not None
 
 
-def test_sqli_workbench_direct_post_does_not_require_findings(window, monkeypatch):
+def test_sqli_workbench_defers_post_assessment_with_clear_message(window, monkeypatch):
     window.target_input.setText("https://example.com/mutillidae/")
     window.sqli_method.setCurrentText("POST")
     window.sqli_url.setText("https://example.com/mutillidae/index.php")
     window.sqli_parameter.setText("username")
-    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
     captured = {}
-    monkeypatch.setattr(window, "_start_sqli_candidate_assessment", lambda candidate, *, authorization_confirmed=False: captured.update(candidate=candidate, confirmed=authorization_confirmed))
+    monkeypatch.setattr(
+        window, "_start_sqli_candidate_assessment",
+        lambda candidate, *, authorization_confirmed=False: captured.update(candidate=candidate),
+    )
     window._run_sqli_from_workspace()
-    assert captured["candidate"]["method"] == "POST"
-    assert captured["candidate"]["form_page_url"] == "https://example.com/mutillidae/index.php"
-    assert captured["confirmed"] is True
+    assert captured == {}
+    assert "GET-only assessment is active" in window.sqli_result.text()
+    assert "POST verification is deferred" in window.sqli_result.text()
+
+
+
+def test_post_candidate_assessment_is_deferred_before_database_or_network_work(window, monkeypatch):
+    notices = []
+    monkeypatch.setattr(
+        QMessageBox, "information",
+        lambda *args, **kwargs: notices.append((args, kwargs)),
+    )
+    window._start_sqli_candidate_assessment({
+        "target_id": "not-used",
+        "url": "https://example.com/search.php",
+        "parameter": "username",
+        "method": "POST",
+    })
+    assert notices
+    assert "POST verification deferred" in notices[0][0][1]
+    assert window._scan_process is None
+
 
 def test_sensitive_response_headers_can_be_revealed_in_memory(window):
     assert window.sqli_reveal_headers.isChecked()
@@ -1108,7 +1129,7 @@ def test_worker_event_poll_is_bounded_to_keep_navigation_responsive(window):
     window._scan_queue = events
     window._scan_process = None
     window._poll_scan_worker()
-    assert events.qsize() == 75
+    assert events.qsize() == 90
     window._scan_queue = None
 
 

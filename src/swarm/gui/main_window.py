@@ -807,6 +807,12 @@ class MainWindow(QMainWindow):
 
     def _run_sqli_from_workspace(self) -> None:
         method = self.sqli_method.currentText().upper()
+        if method != "GET":
+            self.sqli_result.setText(
+                "GET-only assessment is active in this build. POST inputs remain discovered, "
+                "but POST verification is deferred and no POST payloads will be sent."
+            )
+            return
         if not self._sqli_context:
             self._start_sqli_direct_assessment(method)
             return
@@ -1245,7 +1251,14 @@ class MainWindow(QMainWindow):
         parameter = candidate.get("parameter", "")
         endpoint = candidate.get("url", "")
         method = candidate.get("method", "GET").upper()
-        if not target_id or not parameter or not endpoint or method not in {"GET", "POST"}:
+        if method == "POST":
+            QMessageBox.information(
+                self, "POST verification deferred",
+                "This build is focused on GET SQLi verification. POST inputs remain inventoried, "
+                "but POST payloads are not sent until the GET engine is stable.",
+            )
+            return
+        if not target_id or not parameter or not endpoint or method != "GET":
             QMessageBox.warning(self, "Candidate unavailable", "The selected candidate is incomplete or unsupported.")
             return
         try:
@@ -1573,7 +1586,7 @@ class MainWindow(QMainWindow):
         processed_events = 0
         # Bound GUI work per tick so high-volume Worker 2 activity cannot
         # starve paint events, input handling, or sidebar navigation.
-        while processed_events < 25:
+        while processed_events < 10:
             try:
                 event = self._scan_queue.get_nowait()
             except Exception:
@@ -1594,7 +1607,7 @@ class MainWindow(QMainWindow):
                 name, confidence = event.get("name"), event.get("confidence")
                 if isinstance(name, str) and len(name) <= 80 and confidence in {"unknown", "low", "possible", "probable", "identified"}:
                     confidence_text = {
-                        "unknown": "unknown · no DBMS-specific evidence",
+                        "unknown": "unknown · no DBMS-specific error signature; SQLi result is separate",
                         "low": "low confidence",
                         "possible": "possible · one distinct DBMS error signature",
                         "probable": "probable · multiple distinct DBMS error signatures",
@@ -1631,7 +1644,6 @@ class MainWindow(QMainWindow):
                             if activity.count():
                                 activity.takeItem(0)
                     activity.addItem(f"WORKER 2 · PAYLOAD · {method} {parameter}={payload!r} [{condition.upper()}]")
-                    activity.scrollToBottom()
             elif event.get("type") == "sqli_payload":
                 method = event.get("method")
                 parameter = event.get("parameter")

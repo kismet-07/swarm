@@ -43,7 +43,8 @@ def scanner_process_entry(
     stats = {
         "total": 0, "processed": 0, "checked": 0, "checked_get": 0,
         "checked_post": 0, "skipped_unsupported": 0, "skipped_budget": 0,
-        "failed": 0, "total_get": 0, "total_post": 0, "timed_out": 0,
+        "failed": 0, "total_get": 0, "total_post": 0,
+        "post_deferred": 0, "timed_out": 0,
     }
     seen_inputs: set[tuple[str, str, str]] = set()
     max_detection_inputs = 10000
@@ -129,94 +130,13 @@ def scanner_process_entry(
                 enqueue_detection((priority, value_priority, "GET", url, baseline, name, value, (), None))
 
         def publish_post_detection(url, page_observation, parameters) -> None:
-            safe_parameters = tuple(parameters[:256])
-            parameter_names = {item.name.lower() for item in safe_parameters}
-            if not (
-                parameter_names & {
-                    "id", "user_id", "userid", "username", "search", "q", "query",
-                    "lookup", "product_id", "item_id", "isbn", "bookisbn",
-                }
-                or any(item.input_type.lower() == "search" for item in safe_parameters)
-            ):
-                return
-            if parameter_names & {
-                "delete", "delete_account", "purchase", "checkout", "transfer",
-                "confirm_purchase",
-            }:
-                return
-
-            base_pairs: list[tuple[str, str]] = []
-            testable = []
-            for item in safe_parameters:
-                name = item.name
-                input_type = item.input_type.lower()
-                if (
-                    not name or len(name) > 128
-                    or any(ord(char) < 0x20 or ord(char) == 0x7f for char in name)
-                    or item.location != "body" or name.lower() == "answer"
-                    or "challenge" in name.lower()
-                ):
-                    continue
-                if re.search(
-                    r"(?i)(pass(?:word)?|token|secret|session|auth|csrf|key|cookie|credential|email)",
-                    name,
-                ):
-                    if input_type == "hidden" and re.search(r"(?i)(csrf|_token$)", name):
-                        base_pairs.append((name, item.default_value))
-                    elif input_type == "password":
-                        base_pairs.append((name, ""))
-                    elif input_type == "email":
-                        base_pairs.append((name, "swarm@example.invalid"))
-                    continue
-                if input_type == "file":
-                    continue
-                if input_type in {"radio", "checkbox"} and not item.selected:
-                    continue
-                if input_type in {"hidden", "select", "submit", "radio", "checkbox"}:
-                    value = item.default_value or ("submit" if input_type == "submit" else "")
-                    base_pairs.append((name, value))
-                elif input_type in {"text", "search", "number", "textarea"}:
-                    base_pairs.append((name, ""))
-                    testable.append(item)
-
-            for item in testable:
-                key = ("POST", url, item.name)
-                if key in seen_inputs:
-                    continue
-                seen_inputs.add(key)
-                original = (
-                    "1" if item.input_type.lower() == "number"
-                    or item.name.lower() == "id"
-                    or item.name.lower().endswith("_id")
-                    else "swarmprobe"
-                )
-                pairs = tuple(
-                    (name, original if name == item.name else value)
-                    for name, value in base_pairs
-                )
-                page_parts = urlsplit(page_observation.url)
-                try:
-                    safe_page_query = [
-                        (name, value) for name, value in parse_qsl(
-                            page_parts.query, keep_blank_values=True, max_num_fields=128
-                        )
-                        if not re.search(
-                            r"(?i)(pass(?:word)?|token|secret|session|auth|csrf|key|cookie|credential|email)",
-                            name,
-                        )
-                        and value.isascii()
-                        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value)
-                    ]
-                except ValueError:
-                    safe_page_query = []
-                safe_page_url = urlunsplit((
-                    page_parts.scheme, page_parts.netloc, page_parts.path or "/",
-                    urlencode(safe_page_query), "",
-                ))
-                enqueue_detection((
-                    parameter_priority(item.name), 0 if original.isdigit() else 1,
-                    "POST", url, None, item.name, original, pairs, safe_page_url,
-                ))
+            # POST input discovery remains available in Worker 1 and Findings,
+            # but active POST SQLi checks are deliberately deferred while GET
+            # detection is the current supported Worker 2 scope.
+            safe_count = min(len(parameters), 256)
+            if safe_count:
+                stats["total_post"] += safe_count
+                stats["post_deferred"] += safe_count
 
         def detection_worker() -> None:
             deadline = time.monotonic() + 300.0
@@ -373,6 +293,7 @@ def scanner_process_entry(
                 "total": stats["total"], "checked": stats["checked"],
                 "checked_get": stats["checked_get"], "checked_post": stats["checked_post"],
                 "total_get": stats["total_get"], "total_post": stats["total_post"],
+                "post_deferred": stats["post_deferred"],
                 "skipped_unsupported": stats["skipped_unsupported"],
                 "skipped_budget": stats["skipped_budget"], "failed": stats["failed"],
                 "timed_out": stats["timed_out"],
@@ -541,6 +462,11 @@ def sqli_assessment_process_entry(
         method = method.upper() if isinstance(method, str) else ""
         if not start_url or not parameter or method not in {"GET", "POST"}:
             raise ValueError("Missing or unsupported selected SQLi request context.")
+        if method == "POST":
+            raise ValueError(
+                "POST SQLi assessment is temporarily deferred while the GET engine is being stabilized. "
+                "POST inputs remain inventoried, but no POST payloads are sent in this build."
+            )
         settings = Settings(**settings_data)
         target = ScannerTarget.from_url(target_url)
         from swarm.engines.scanner.engine import (

@@ -696,16 +696,15 @@ def test_worker_two_detects_repeatable_boolean_sqli_in_post_search_form(monkeypa
             received.append(events.get_nowait())
         except queue.Empty:
             break
-    candidate = next(item for item in received if item.get("type") == "detection_candidate")
-    evidence = json.loads(candidate["evidence_json"])
-    assert candidate["parameter"] == "username"
-    assert evidence["method"] == "POST"
-    assert evidence["form_page_url"] == "http://127.0.0.1/"
-    assert evidence["detection"] == "active_boolean_differential"
-    assert evidence["repeatable"] is True
+    assert not any(
+        item.get("type") == "detection_candidate"
+        and item.get("method") == "POST"
+        for item in received
+    )
     assert all("csrf-value" not in str(item) for item in received)
     summary = next(item for item in received if item.get("type") == "detection_summary")
-    assert summary["checked_post"] == 1
+    assert summary["checked_post"] == 0
+    assert summary["post_deferred"] > 0
 
 
 def test_worker_two_checks_more_than_five_get_inputs_within_budget(monkeypatch):
