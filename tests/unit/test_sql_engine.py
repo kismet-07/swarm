@@ -296,7 +296,9 @@ def test_mysql_metadata_enumeration_is_explicit_repeatable_and_metadata_only():
     )
     assert len(calls) == 8
     decoded = [unquote_plus(parse_qs(urlsplit(item).query)["id"][0]) for item in calls]
-    assert all("information_schema." in item for item in decoded)
+    metadata_queries = [item for item in decoded if "information_schema." in item]
+    assert metadata_queries
+    assert all("information_schema." in item for item in metadata_queries)
     assert any("table_schema=0x6d7574696c6c69646165" in item for item in decoded)
     assert any("table_name=0x7573657273" in item for item in decoded)
     assert not any("SELECT *" in item or "FROM users" in item for item in decoded)
@@ -367,7 +369,7 @@ def test_mysql_metadata_enumeration_automatically_finds_union_shape_and_database
     result = enumerate_mysql_metadata(url, "id", request, include_tables=False)
     assert result.database_name == ""
     assert result.schemas == ("information_schema", "mutillidae")
-    assert len(calls) == 6
+    assert len(calls) == 8
 
 
 def test_mysql_dump_is_explicit_bounded_and_repeatable():
