@@ -657,7 +657,7 @@ def test_dual_query_endpoint_uses_repeatable_boolean_metadata_fallback():
             return response(candidate, false_body)
         if "(1=1)" in payload:
             return response(candidate, baseline_body)
-        if "LENGTH(DATABASE())>" in payload:
+        if "LENGTH(DATABASE())" in payload:
             threshold = int(re.search(r"LENGTH\(DATABASE\(\)\)\)>(\d+)", payload).group(1))
             return response(candidate, baseline_body if len(database) > threshold else false_body)
         match = re.search(
