@@ -95,6 +95,29 @@ def test_top_vulnerability_navigation_contains_oswa_modules(window):
     assert window.pages.count() == 4  # Scanner, Findings, SQLi, Coming Soon
 
 
+def test_scan_activity_copy_button_copies_all_log_rows(window, qt_app):
+    window.scan_activity.addItems(["WORKER 1 · CRAWLING https://example.com/", "HTTP 200 https://example.com/"])
+    window.copy_scan_activity_button.click()
+    assert qt_app.clipboard().text() == (
+        "WORKER 1 · CRAWLING https://example.com/\\n"
+        "HTTP 200 https://example.com/"
+    )
+
+
+def test_sqli_activity_copy_button_copies_all_log_rows(window, qt_app):
+    window.sqli_activity.addItems(["TECHNIQUE · BOOLEAN · CONFIRMED", "FINAL SUMMARY · assessment complete"])
+    window.copy_sqli_activity_button.click()
+    assert qt_app.clipboard().text() == (
+        "TECHNIQUE · BOOLEAN · CONFIRMED\\n"
+        "FINAL SUMMARY · assessment complete"
+    )
+
+
+def test_copy_activity_logs_handles_empty_activity(window, qt_app):
+    window._copy_activity_logs(window.scan_activity)
+    assert qt_app.clipboard().text() == ""
+
+
 def test_sqli_payload_activity_stays_in_sqli_workspace(window):
     window._sqli_assessment_parameter = "id"
     window._record_scan_payload("GET", "id", "1 AND 1=1", "true", 1, 200)

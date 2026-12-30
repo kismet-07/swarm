@@ -369,6 +369,15 @@ class MainWindow(QMainWindow):
         self.navigation.currentRowChanged.connect(self._change_page)
         self.navigation.itemClicked.connect(self._navigation_item_clicked)
 
+    @staticmethod
+    def _copy_activity_logs(activity_widget: QListWidget) -> None:
+        """Copy every activity row, in display order, to the system clipboard."""
+        lines = [
+            activity_widget.item(index).text()
+            for index in range(activity_widget.count())
+        ]
+        QApplication.clipboard().setText("\n".join(lines))
+
     def _select_vulnerability_tool(self, tool_name: str) -> None:
         for name, button in self.tool_buttons.items():
             button.setChecked(name == tool_name)
@@ -431,9 +440,18 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(form_card)
 
+        activity_header = QHBoxLayout()
         activity_heading = QLabel("Scan activity")
         activity_heading.setObjectName("sectionTitle")
-        layout.addWidget(activity_heading)
+        activity_header.addWidget(activity_heading)
+        activity_header.addStretch()
+        self.copy_scan_activity_button = QPushButton("Copy all logs")
+        self.copy_scan_activity_button.setObjectName("secondaryButton")
+        self.copy_scan_activity_button.clicked.connect(
+            lambda: self._copy_activity_logs(self.scan_activity)
+        )
+        activity_header.addWidget(self.copy_scan_activity_button)
+        layout.addLayout(activity_header)
 
         self.scan_activity = QListWidget()
         self.scan_activity.setObjectName("scanActivity")
@@ -557,11 +575,24 @@ class MainWindow(QMainWindow):
         layout.addWidget(explorer_splitter, 1)
 
         self.sqli_lower_tabs = QTabWidget()
+        activity_page = QWidget()
+        activity_layout = QVBoxLayout(activity_page)
+        activity_layout.setContentsMargins(0, 0, 0, 0)
+        activity_header = QHBoxLayout()
+        activity_header.addStretch()
+        self.copy_sqli_activity_button = QPushButton("Copy all logs")
+        self.copy_sqli_activity_button.setObjectName("secondaryButton")
+        self.copy_sqli_activity_button.clicked.connect(
+            lambda: self._copy_activity_logs(self.sqli_activity)
+        )
+        activity_header.addWidget(self.copy_sqli_activity_button)
+        activity_layout.addLayout(activity_header)
         self.sqli_activity = QListWidget()
         self.sqli_activity.setObjectName("scanActivity")
         self.sqli_activity.setAlternatingRowColors(True)
         self.sqli_activity.setMinimumHeight(110)
-        self.sqli_lower_tabs.addTab(self.sqli_activity, "Activity")
+        activity_layout.addWidget(self.sqli_activity, 1)
+        self.sqli_lower_tabs.addTab(activity_page, "Activity")
         response_page = QWidget()
         response_layout = QVBoxLayout(response_page)
         self.sqli_response_tabs = QTabWidget()
