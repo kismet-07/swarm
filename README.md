@@ -437,7 +437,7 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 - [x] Query only MySQL `information_schema`; no application-table rows are selected unless the operator explicitly starts selected-column extraction.
 - [x] Replace manual database/table/UNION-count fields with a click-driven database explorer tree and Get Databases / Get Tables / Get Columns actions.
 - [x] Infer a repeatable UNION column count automatically within a fixed twenty-column probe ceiling and locate rendered result columns using distinct canaries.
-- [x] Add explicit confirmation for database metadata enumeration and selected-column data extraction; keep Get Databases disabled until the SQLi finding is marked Confirmed.
+- [x] Add explicit confirmation for database metadata enumeration and selected-column data extraction; keep Get Databases disabled until the SQLi finding is Confirmed and its persisted evidence includes a repeatable UNION result shape (Boolean/error/time detection alone is insufficient).
 - [x] Add a bounded Dump Data action for operator-selected columns (maximum five columns and 50 rows, repeatable responses).
 - [x] Restore the latest observed non-sensitive GET parameter value when handing a finding to the SQLi workbench.
 - [x] Accept both four-probe and six-probe MySQL error evidence when the DBMS fingerprint is first established during the active probe sequence.

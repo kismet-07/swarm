@@ -183,7 +183,7 @@ def test_medium_finding_loads_matching_discovered_parameter_into_sqli(window):
     assert window._sqli_context["parameter"] == "id"
 
 
-def test_sqli_database_explorer_requires_confirmed_sql_injection(window):
+def test_sqli_database_explorer_requires_confirmed_finding_and_verified_union_channel(window):
     candidate = {
         "id": "finding-1",
         "url": "https://example.com/item.php?id=7",
@@ -197,9 +197,26 @@ def test_sqli_database_explorer_requires_confirmed_sql_injection(window):
     assert window.sqli_url.text() == "https://example.com/item.php?id=7"
     assert window.sqli_parameter.text() == "id"
     assert not window.sqli_get_databases_button.isEnabled()
+
+    # Confirmation of SQL injection alone does not prove a metadata channel.
     candidate["status"] = "confirmed"
     window._load_sqli_request(candidate)
+    assert not window.sqli_get_databases_button.isEnabled()
+
+    # A persisted, repeatable UNION result shape is required as a second gate.
+    candidate["union_columns"] = "7"
+    window._load_sqli_request(candidate)
     assert window.sqli_get_databases_button.isEnabled()
+
+
+@pytest.mark.parametrize("value", [None, "", "0", "21", True, 7.0, "not-a-number"])
+def test_sqli_explorer_rejects_invalid_union_channel_evidence(window, value):
+    assert window._verified_union_column_count({"union_columns": value}) is None
+
+
+def test_sqli_explorer_accepts_bounded_verified_union_column_count(window):
+    assert window._verified_union_column_count({"union_columns": "20"}) == 20
+    assert window._verified_union_column_count({"union_columns": 7}) == 7
 
 
 def test_sqli_workbench_has_editable_get_post_request_context(window):

@@ -740,9 +740,13 @@ class MainWindow(QMainWindow):
         self.sqli_parameter.setText(parameter)
         self.sqli_metadata_tree.clear()
         self.sqli_metadata_table.setRowCount(0)
-        explorer_ready = (method == "GET" and finding.get("type") == "sql_injection"
-                          and finding.get("status") == "confirmed"
-                          and bool(finding.get("id") and parameter and request_url))
+        explorer_ready = (
+            method == "GET"
+            and finding.get("type") == "sql_injection"
+            and finding.get("status") == "confirmed"
+            and self._verified_union_column_count(finding) is not None
+            and bool(finding.get("id") and parameter and request_url)
+        )
         self.sqli_get_databases_button.setEnabled(explorer_ready)
         self.sqli_get_tables_button.setEnabled(False)
         self.sqli_get_columns_button.setEnabled(False)
@@ -770,12 +774,24 @@ class MainWindow(QMainWindow):
         for name, button in self.tool_buttons.items():
             button.setChecked(name == "SQLi")
 
+    @staticmethod
+    def _verified_union_column_count(context: dict) -> int | None:
+        """Return a bounded UNION shape only when persisted finding evidence supplied it."""
+        value = context.get("union_columns")
+        if isinstance(value, str) and value.isascii() and value.isdigit():
+            value = int(value)
+        if (isinstance(value, bool) or not isinstance(value, int)
+                or not 1 <= value <= 20):
+            return None
+        return value
+
     def _update_sqli_explorer_controls(self) -> None:
         context = self._sqli_context or {}
         ready = (
             self.sqli_method.currentText() == "GET"
             and context.get("type") == "sql_injection"
             and context.get("status") == "confirmed"
+            and self._verified_union_column_count(context) is not None
             and bool(context.get("id") and context.get("parameter"))
             and self._scan_process is None
         )
@@ -841,6 +857,11 @@ class MainWindow(QMainWindow):
                 raise ValueError("Select at least one column under the chosen table before dumping.")
             if not context.get("target_id") or not context.get("id") or not endpoint or not parameter:
                 raise ValueError("Load a SQLi candidate from Findings before using the database explorer.")
+            if self._verified_union_column_count(context) is None:
+                raise ValueError(
+                    "Database enumeration requires a confirmed SQLi finding with repeatable UNION result evidence. "
+                    "A Boolean, error, or time-based finding alone does not provide a metadata extraction channel."
+                )
             if self.sqli_method.currentText() != "GET":
                 raise ValueError("The database explorer currently requires a discovered GET query parameter.")
             parts = urlsplit(endpoint)
@@ -1630,12 +1651,12 @@ class MainWindow(QMainWindow):
                         and re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", value)
                     ):
                         database_name = value
-                    if (
+                            if (
                         evidence.get("detection") == "active_union_marker"
                         and evidence.get("marker_reflected") is True
                         and isinstance(evidence.get("column_count"), int)
                         and not isinstance(evidence.get("column_count"), bool)
-                        and 1 <= evidence["column_count"] <= 5
+                        and 1 <= evidence["column_count"] <= 20
                     ):
                         union_columns = evidence["column_count"]
         return {
