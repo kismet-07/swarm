@@ -941,7 +941,7 @@ class MainWindow(QMainWindow):
                   self._verified_union_column_count(context)),
             name="swarm-sqli-database-explorer", daemon=True,
         )
-        self.sqli_activity.addItem(f"EXPLORER · Starting {operation} enumeration for {scope}...")
+        self.sqli_activity.append(f"EXPLORER · Starting {operation} enumeration for {scope}...")
         self.sqli_metadata_tree.setEnabled(False)
         for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setEnabled(False)
@@ -1041,7 +1041,7 @@ class MainWindow(QMainWindow):
             selected.setExpanded(True)
             self.sqli_dump_button.setEnabled(bool(columns))
             self.sqli_result.setText(f"Column discovery complete: {len(columns)} columns in {table_name}.")
-        self.sqli_activity.addItem(f"EXPLORER · {operation}: {len(schemas)} databases, {len(tables)} tables, {len(columns)} columns returned.")
+        self.sqli_activity.append(f"EXPLORER · {operation}: {len(schemas)} databases, {len(tables)} tables, {len(columns)} columns returned.")
 
     def _display_sqli_dump_result(self, event: dict) -> None:
         columns, rows = event.get("columns"), event.get("rows")
@@ -1061,7 +1061,7 @@ class MainWindow(QMainWindow):
                     raise ValueError("Invalid dump cell size.")
                 self.sqli_metadata_table.setItem(row_index, column_index, QTableWidgetItem(value))
         self.sqli_result.setText(f"Dump completed: {len(rows)} rows from {len(columns)} selected columns. Treat this data as sensitive.")
-        self.sqli_activity.addItem(f"DUMP · Retrieved {len(rows)} bounded rows.")
+        self.sqli_activity.append(f"DUMP · Retrieved {len(rows)} bounded rows.")
 
     def _append_sqli_activity(self, text: str) -> None:
         """Keep the activity log bounded while retaining recent probe records."""
@@ -1074,8 +1074,7 @@ class MainWindow(QMainWindow):
             cursor.select(cursor.SelectionType.BlockUnderCursor)
             cursor.removeSelectedText()
             cursor.deleteChar()
-            None
-        self.sqli_activity.addItem(safe)
+        self.sqli_activity.append(safe)
 
     def _format_sqli_report_summary(self, report: dict, parameter: str) -> str:
         """Build an explicit completion summary from the bounded worker report."""
@@ -1259,7 +1258,7 @@ class MainWindow(QMainWindow):
         self.sqli_history.clear()
         self.sqli_history.addItems(self._request_history)
         self.sqli_result.setText(f"Manual request completed · HTTP {status}. Response remains in memory only.")
-        self.sqli_activity.addItem(f"MANUAL REQUEST · HTTP {status} · {result['duration_ms']} ms")
+        self.sqli_activity.append(f"MANUAL REQUEST · HTTP {status} · {result['duration_ms']} ms")
         self.sqli_activity.scrollToBottom()
 
     def _request_replay_failed(self, error_type: str) -> None:
@@ -1878,7 +1877,7 @@ class MainWindow(QMainWindow):
             + ("The POST form will be fetched again; only the selected field is fuzzed with synthetic values."
                if method == "POST" else "Maximum: bounded GET verification probes.")
         )
-        self.sqli_activity.addItem("Starting isolated SQLi assessment worker...")
+        self.sqli_activity.append("Starting isolated SQLi assessment worker...")
         self.sqli_assess_button.setText("CANCEL ASSESSMENT")
         self.sqli_assess_button.setEnabled(True)
         try:
@@ -2115,16 +2114,16 @@ class MainWindow(QMainWindow):
                         "probable": "probable · multiple distinct DBMS error signatures",
                         "identified": "identified",
                     }[confidence]
-                    self.sqli_activity.addItem(f"DBMS fingerprint: {name} ({confidence_text})")
+                    self.sqli_activity.append(f"DBMS fingerprint: {name} ({confidence_text})")
                     
             elif event.get("type") == "assessment_notice":
                 message = event.get("message")
                 if isinstance(message, str) and len(message) <= 200 and self.sqli_activity.document().blockCount() < 500:
-                    self.sqli_activity.addItem(message)
+                    self.sqli_activity.append(message)
             elif event.get("type") == "sqli_stage":
                 message = event.get("message")
                 if isinstance(message, str) and 0 < len(message) <= 160:
-                    self.sqli_activity.addItem(message)
+                    self.sqli_activity.append(message)
                     
             elif event.get("type") == "sqli_probe":
                 technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
@@ -2371,7 +2370,7 @@ class MainWindow(QMainWindow):
                 try:
                     self._display_sqli_metadata(event)
                     if getattr(self, "_sqli_explorer_operation", None) == "databases":
-                        self.sqli_activity.addItem(
+                        self.sqli_activity.append(
                             f"EXPLORER · Received {len(event.get('schemas', []))} database/schema names."
                         )
                 except ValueError as exc:
@@ -2380,7 +2379,7 @@ class MainWindow(QMainWindow):
             elif event.get("type") == "explorer_completed":
                 message = event.get("message")
                 if isinstance(message, str) and 0 < len(message) <= 240:
-                    self.sqli_activity.addItem(f"EXPLORER · {message}")
+                    self.sqli_activity.append(f"EXPLORER · {message}")
                     self.sqli_result.setText(message)
                 self.sqli_activity.scrollToBottom()
                 self._cleanup_scan_worker()
