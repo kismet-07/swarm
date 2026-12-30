@@ -1607,8 +1607,7 @@ def test_sqli_activity_renders_rich_probe_technique_and_explorer_progress(window
     })
     window._poll_scan_worker()
     texts = [
-        window.sqli_activity.item(index).text()
-        for index in range(window.sqli_activity.count())
+        window.sqli_activity.toPlainText()
     ]
     assert "UNION probe [7]" in texts[0]
     assert "HTTP 200" in texts[0] and "3949 B" in texts[0]
