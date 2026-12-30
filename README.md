@@ -168,7 +168,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 - [~] **Phase B — Sequential Worker 1 then Worker 2:** Worker 1 completes the crawl and collects GET baselines before Worker 2 starts. Current detection runs the native SQLi engine on up to 75 eligible GET inputs (3,600-request ceiling). GET begins with DBMS-neutral Boolean and error checks; supported dialect-specific time/stacked/metadata checks require DBMS evidence. Active POST checks are deferred until GET verification is stable. GET includes Boolean, error, time-based, UNION marker, inline scalar-expression, read-only stacked-constant, and metadata-only checks where the selected profile supports them. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
 - [~] **Phase C — Live Findings prioritization (partial):** repeatable boolean SQLi candidates are validated and persisted into Findings as soon as Worker 2 emits them; the list contains vulnerability findings only, is severity sorted, and uses Awaiting Verification status for initial Worker 2 results. Final-result persistence deduplicates the same evidence. Discovered endpoint/parameter inventory remains stored separately.
 - [ ] **Phase D — Verification handoff:** top-menu modules load the selected candidate context, run asynchronously, and return confirmed/false-positive/inconclusive outcomes.
-- [ ] **Phase E — SQLi verification expansion:** strengthen the native SQLi engine, DBMS fingerprinting, explicit enumeration and bounded operator-initiated extraction.
+- [~] **Phase E — SQLi verification expansion:** MySQL metadata-enumeration engine prototype added for bounded schema/table/column discovery; Workbench controls, operator confirmation, persistence/export, and Kali validation remain outstanding. Bounded operator-initiated extraction is not implemented.
 - [ ] **Phase F — Other specialized engines:** implement and test XSS, CSRF, CORS, traversal, XXE, SSTI, command injection, SSRF and IDOR verification.
 - [ ] **Phase G — Reliability and scale:** crash isolation, recovery, audit history, load tests, false-positive controls, and large Findings/candidate queues.
 
@@ -193,7 +193,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 | General-scan and Workbench POST form injection | [~] MySQL-focused coverage implemented | Selected read-oriented URL-encoded forms; all non-selected synthetic fields and safe CSRF defaults are preserved; JSON/XML adapters remain planned |
 | JSON/header/cookie injection locations | [ ] Not implemented | Cookie may be used as session context, not an injection point |
 | Stacked, out-of-band, second-order SQLi | [ ] Not implemented | Roadmap |
-| Schema/table/column enumeration | [ ] Not implemented | Current metadata checks do not enumerate schema objects |
+| Schema/table/column enumeration | [~] Engine prototype; GUI workflow and Kali validation pending | MySQL information_schema schemas/tables/columns with bounded limits and repeatable marker evidence; operator invocation is not yet wired into the Workbench |
 | Application-record extraction | [ ] Not implemented | No automatic record extraction |
 | XSS and other vulnerability modules | [~] UI handoff/placeholders | Dedicated active verification is not yet implemented for all categories |
 | Generic worker supervisor and versioned IPC | [ ] Not implemented | Current scanner/assessment workers are specialized |
@@ -409,6 +409,17 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 - [ ] Tests for encoding, escaping, duplicate keys, nested JSON, and content-type mismatches.
 
 **Acceptance criteria:** the user can choose which discovered request location to assess; SWARM changes only the selected parameter and preserves the rest of the request.
+
+### MySQL metadata enumeration implementation status
+
+- [x] Add a separate engine entry point for operator-triggered MySQL metadata enumeration after verification.
+- [x] Enumerate at most 50 visible schema names, 100 tables in the selected database, and 100 columns/types in a selected table.
+- [x] Encode selected database/table identifiers as hex literals rather than interpolating identifier text into SQL.
+- [x] Require two matching metadata responses for each query and reject payload-only reflection.
+- [x] Query only MySQL `information_schema`; no application-table rows are selected.
+- [ ] Add explicit Workbench controls and confirmation for schema/table/column enumeration.
+- [ ] Add cancellable worker execution, evidence display, and metadata export.
+- [ ] Validate against Mutillidae and a second authorized MySQL lab on Kali.
 
 ### Milestone D — Database metadata enumeration
 

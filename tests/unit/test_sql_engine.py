@@ -214,6 +214,70 @@ def test_mysql_get_runs_inline_and_read_only_stacked_checks():
     assert not any("INSERT" in candidate or "UPDATE" in candidate or "DELETE" in candidate for candidate in seen)
 
 
+def test_mysql_metadata_enumeration_is_explicit_repeatable_and_metadata_only():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import enumerate_mysql_metadata
+
+    url = "https://example.test/item?id=7"
+    calls = []
+
+    def request(candidate):
+        calls.append(candidate)
+        query = parse_qs(urlsplit(candidate).query)
+        payload = unquote_plus(query["id"][0])
+        if "SWARM_SCHEMAS:" in payload:
+            body = b"SWARM_SCHEMAS:information_schema,mutillidae"
+        elif "SWARM_TABLES:" in payload:
+            body = b"SWARM_TABLES:accounts,books,users"
+        elif "SWARM_COLUMNS:" in payload:
+            body = b"SWARM_COLUMNS:id:int,username:varchar(64),created_at:datetime"
+        else:
+            body = b""
+        return response(candidate, body)
+
+    result = enumerate_mysql_metadata(
+        url, "id", request, union_columns=3,
+        database_name="mutillidae", table_name="users",
+    )
+
+    assert result.schemas == ("information_schema", "mutillidae")
+    assert result.tables == ("accounts", "books", "users")
+    assert result.columns == (
+        ("id", "int"), ("username", "varchar(64)"), ("created_at", "datetime"),
+    )
+    assert len(calls) == 6
+    decoded = [unquote_plus(parse_qs(urlsplit(item).query)["id"][0]) for item in calls]
+    assert all("information_schema." in item for item in decoded)
+    assert any("table_schema=0x6d7574696c6c69646165" in item for item in decoded)
+    assert any("table_name=0x7573657273" in item for item in decoded)
+    assert not any("SELECT *" in item or "FROM users" in item for item in decoded)
+    assert all("LIMIT 50" in item or "LIMIT 100" in item for item in decoded)
+
+
+def test_mysql_metadata_enumeration_rejects_reflected_query_without_result_marker():
+    from swarm.engines.sql.engine import enumerate_mysql_metadata
+
+    url = "https://example.test/item?id=7"
+
+    def request(candidate):
+        return response(candidate, candidate.encode("utf-8"))
+
+    with pytest.raises(ValueError, match="metadata was not returned"):
+        enumerate_mysql_metadata(
+            url, "id", request, union_columns=2, database_name="mutillidae",
+        )
+
+
+def test_mysql_metadata_enumeration_validates_union_column_bound():
+    from swarm.engines.sql.engine import enumerate_mysql_metadata
+
+    with pytest.raises(ValueError, match="column count"):
+        enumerate_mysql_metadata(
+            "https://example.test/item?id=7", "id", lambda candidate: response(candidate),
+            union_columns=6, database_name="mutillidae",
+        )
+
+
 def test_mysql_post_runs_boolean_error_time_union_inline_and_stacked_read_only_checks():
     import json
     from urllib.parse import parse_qs
