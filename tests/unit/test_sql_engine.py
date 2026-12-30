@@ -312,7 +312,7 @@ def test_mysql_metadata_enumeration_automatically_finds_union_shape_and_database
         calls.append(candidate)
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
         if "SWARM_UNION_7F3A91" in payload:
-            body = b"SWARM_ENUM_7F3A91"
+            body = b"SWARM_UNION_7F3A91"
         elif "SWARM_DATABASE_BEGIN" in payload:
             body = b"SWARM_DATABASE_BEGIN:6d7574696c6c69646165:SWARM_DATABASE_END"
         elif "SWARM_SCHEMAS:" in payload:

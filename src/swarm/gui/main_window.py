@@ -32,7 +32,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QStackedWidget,
-    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QTreeWidget,
@@ -692,7 +691,7 @@ class MainWindow(QMainWindow):
         self.sqli_parameter.setText(parameter)
         self.sqli_metadata_tree.clear()
         self.sqli_metadata_table.setRowCount(0)
-        explorer_ready = method == "GET" and bool(finding.get("id") and parameter and request_url)
+        explorer_ready = (method == "GET" and finding.get("type") == "sql_injection"\n                          and finding.get("status") == "confirmed"\n                          and bool(finding.get("id") and parameter and request_url))
         self.sqli_get_databases_button.setEnabled(explorer_ready)
         self.sqli_get_tables_button.setEnabled(False)
         self.sqli_get_columns_button.setEnabled(False)
@@ -2944,7 +2943,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "sqli_get_databases_button"):
             self.sqli_metadata_tree.setEnabled(True)
             context = self._sqli_context or {}
-            ready = self.sqli_method.currentText() == "GET" and bool(context.get("id") and context.get("parameter"))
+            ready = (self.sqli_method.currentText() == "GET" and context.get("type") == "sql_injection"\n                     and context.get("status") == "confirmed"\n                     and bool(context.get("id") and context.get("parameter")))
             item, kind, _value = self._selected_sqli_tree_node()
             if kind == "column" and item is not None:
                 item = item.parent()
