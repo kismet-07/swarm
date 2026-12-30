@@ -588,6 +588,36 @@ class MainWindow(QMainWindow):
         self.sqli_result.setWordWrap(True)
         assessment_layout.addWidget(self.sqli_result)
 
+        metadata_card = QFrame()
+        metadata_card.setObjectName("metadataEnumerationCard")
+        metadata_layout = QVBoxLayout(metadata_card)
+        metadata_layout.addWidget(QLabel("MySQL metadata enumeration · operator initiated"))
+        metadata_fields = QFormLayout()
+        self.sqli_database_name = QLineEdit()
+        self.sqli_database_name.setReadOnly(True)
+        self.sqli_database_name.setPlaceholderText("Loaded from verified database metadata")
+        self.sqli_table_name = QLineEdit()
+        self.sqli_table_name.setPlaceholderText("Optional table name · leave blank to list tables")
+        self.sqli_union_columns = QLineEdit()
+        self.sqli_union_columns.setReadOnly(True)
+        self.sqli_union_columns.setPlaceholderText("Verified UNION column count")
+        self.sqli_union_columns.setMaximumWidth(150)
+        metadata_fields.addRow("Database", self.sqli_database_name)
+        metadata_fields.addRow("Table", self.sqli_table_name)
+        metadata_fields.addRow("UNION columns", self.sqli_union_columns)
+        metadata_layout.addLayout(metadata_fields)
+        self.sqli_metadata_button = QPushButton("Enumerate MySQL Metadata")
+        self.sqli_metadata_button.setObjectName("secondaryButton")
+        self.sqli_metadata_button.clicked.connect(self._start_sqli_metadata_enumeration)
+        metadata_layout.addWidget(self.sqli_metadata_button)
+        self.sqli_metadata_table = QTableWidget(0, 2)
+        self.sqli_metadata_table.setObjectName("sqliMetadataResults")
+        self.sqli_metadata_table.setHorizontalHeaderLabels(["Object", "Type / Details"])
+        self.sqli_metadata_table.horizontalHeader().setStretchLastSection(True)
+        self.sqli_metadata_table.setMinimumHeight(130)
+        metadata_layout.addWidget(self.sqli_metadata_table)
+        assessment_layout.addWidget(metadata_card)
+
         self.sqli_workspace_splitter.addWidget(response_panel)
         self.sqli_workspace_splitter.addWidget(assessment_panel)
         self.sqli_workspace_splitter.setStretchFactor(0, 3)
@@ -683,6 +713,10 @@ class MainWindow(QMainWindow):
         self.sqli_form_page_url.setText(form_page_url if isinstance(form_page_url, str) else "")
         self.sqli_url.setText(request_url)
         self.sqli_parameter.setText(parameter)
+        self.sqli_database_name.setText(finding.get("database_name", ""))
+        self.sqli_union_columns.setText(finding.get("union_columns", ""))
+        self.sqli_table_name.clear()
+        self.sqli_metadata_table.setRowCount(0)
         self.sqli_headers.clear()
         self.sqli_body.clear()
         self.sqli_cookie.clear()
@@ -706,6 +740,143 @@ class MainWindow(QMainWindow):
         for name, button in self.tool_buttons.items():
             button.setChecked(name == "SQLi")
 
+    def _start_sqli_metadata_enumeration(self) -> None:
+        """Start explicitly confirmed, bounded MySQL metadata-only enumeration."""
+        if self._scan_process is not None:
+            QMessageBox.warning(self, "Scanner busy", "Wait for the current assessment to finish.")
+            return
+        context = self._sqli_context or {}
+        endpoint = self.sqli_url.text().strip()
+        parameter = self.sqli_parameter.text().strip()
+        database_name = self.sqli_database_name.text().strip()
+        table_name = self.sqli_table_name.text().strip()
+        try:
+            union_columns = int(self.sqli_union_columns.text().strip())
+            if not context.get("target_id") or not endpoint or not parameter:
+                raise ValueError("Load a verified SQLi finding with an observed GET parameter first.")
+            if not context.get("id") or not database_name or len(database_name) > 128:
+                raise ValueError("Select a SQLi finding with a previously exposed current database name.")
+            if not 1 <= union_columns <= 5:
+                raise ValueError("No verified UNION column count is available for this finding.")
+            if table_name and len(table_name.encode("utf-8")) > 64:
+                raise ValueError("Table name exceeds 64 UTF-8 bytes.")
+            if table_name:
+                known_tables = {
+                    self.sqli_metadata_table.item(row, 0).text().removeprefix("TABLE · ")
+                    for row in range(self.sqli_metadata_table.rowCount())
+                    if self.sqli_metadata_table.item(row, 0)
+                    and self.sqli_metadata_table.item(row, 0).text().startswith("TABLE · ")
+                }
+                if table_name not in known_tables:
+                    raise ValueError("Select a table already listed by the metadata enumeration.")
+            parts = urlsplit(endpoint)
+            if parts.scheme not in {"http", "https"} or not parts.netloc:
+                raise ValueError("Enter a valid HTTP(S) endpoint.")
+            if not any(name == parameter for name, _value in parse_qsl(parts.query, keep_blank_values=True)):
+                raise ValueError("The selected GET parameter must be present in the endpoint URL.")
+            cookie = validate_cookie_header(self.sqli_cookie.text().strip())
+            with self.database.sessions() as session:
+                target_record = session.get(Target, context["target_id"])
+                authorization = session.scalar(
+                    select(AuthorizationGrant).where(
+                        AuthorizationGrant.target_id == context["target_id"],
+                        AuthorizationGrant.confirmed.is_(True),
+                    ).order_by(AuthorizationGrant.created_at.desc())
+                )
+                if target_record is None or authorization is None:
+                    raise ValueError("A confirmed authorization record is required.")
+                target = ScannerTarget.from_url(target_record.base_url)
+                self._validate_scanner_url(target, endpoint)
+                target_url = target_record.base_url
+                target_id = target_record.id
+                project_id = target_record.project_id
+                authorization_id = authorization.id
+        except (ValueError, ScopeViolation) as exc:
+            self.sqli_result.setText(f"Metadata enumeration unavailable: {exc}")
+            return
+
+        scope = f"database '{database_name}'" + (f", table '{table_name}'" if table_name else "")
+        answer = QMessageBox.question(
+            self, "Confirm MySQL metadata enumeration",
+            f"Enumerate schema metadata for {scope} at {endpoint}? "
+            "This performs bounded, repeatable SELECTs against information_schema only. "
+            "It does not retrieve application-table rows or modify data.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        from swarm.gui.scanner_worker import sqli_metadata_process_entry
+        worker_context = multiprocessing.get_context("spawn")
+        self._scan_queue = worker_context.Queue(maxsize=32)
+        credential_receiver, credential_sender = worker_context.Pipe(duplex=False)
+        self._scan_target = target
+        self._scan_target_id = target_id
+        self._scan_project_id = project_id
+        self._scan_authorization_id = authorization_id
+        self._sqli_assessment_parameter = parameter
+        self._scan_process = worker_context.Process(
+            target=sqli_metadata_process_entry,
+            args=(
+                self._scan_queue, self.settings.model_dump(mode="python"),
+                target_url, endpoint, parameter, union_columns, database_name,
+                table_name, credential_receiver,
+            ),
+            name="swarm-mysql-metadata-enumeration", daemon=True,
+        )
+        self.sqli_activity.addItem(f"METADATA · Starting bounded enumeration for {scope}...")
+        self.sqli_metadata_button.setEnabled(False)
+        try:
+            self._scan_process.start()
+            credential_receiver.close()
+            credential_sender.send(cookie)
+            credential_sender.close()
+            self.sqli_cookie.clear()
+        except Exception as exc:
+            try:
+                credential_receiver.close()
+                credential_sender.close()
+            except Exception:
+                pass
+            self.sqli_metadata_button.setEnabled(True)
+            self._finish_scan_error(type(exc).__name__)
+            return
+        self._scan_timer.start()
+
+    def _display_sqli_metadata(self, event: dict) -> None:
+        """Render only validated schema/table/column metadata returned by the worker."""
+        database = event.get("database_name")
+        schemas, tables, columns = event.get("schemas"), event.get("tables"), event.get("columns")
+        if (not isinstance(database, str) or not 1 <= len(database) <= 128
+                or not isinstance(schemas, list) or len(schemas) > 50
+                or not isinstance(tables, list) or len(tables) > 100
+                or not isinstance(columns, list) or len(columns) > 100):
+            raise ValueError("Invalid metadata result.")
+        rows = []
+        for label, values in (("SCHEMA", schemas), ("TABLE", tables)):
+            for value in values:
+                if not isinstance(value, str) or not value or len(value) > 128:
+                    raise ValueError("Invalid metadata object name.")
+                rows.append((f"{label} · {value}", ""))
+        for column in columns:
+            if (not isinstance(column, dict) or not isinstance(column.get("name"), str)
+                    or not isinstance(column.get("type"), str) or not column["name"]
+                    or not column["type"] or len(column["name"]) > 128 or len(column["type"]) > 128):
+                raise ValueError("Invalid metadata column.")
+            rows.append((f"COLUMN · {column['name']}", column["type"]))
+        self.sqli_metadata_table.setRowCount(len(rows))
+        for index, (name, details) in enumerate(rows):
+            self.sqli_metadata_table.setItem(index, 0, QTableWidgetItem(name))
+            self.sqli_metadata_table.setItem(index, 1, QTableWidgetItem(details))
+        self.sqli_activity.addItem(
+            f"METADATA · {database}: {len(schemas)} schemas, {len(tables)} tables, {len(columns)} columns."
+        )
+        self.sqli_result.setText(
+            f"MySQL metadata enumeration completed for '{database}'. "
+            "Only information_schema metadata was queried; application rows were not retrieved."
+        )
+
     def _clear_sqli_request(self) -> None:
         if self._request_replay_thread is not None and self._request_replay_thread.isRunning():
             self.sqli_result.setText("Wait for the current manual request to finish before clearing the request.")
@@ -719,6 +890,10 @@ class MainWindow(QMainWindow):
         self.sqli_cookie.clear()
         self.sqli_activity.clear()
         self.sqli_result.setText("Request cleared.")
+        self.sqli_database_name.clear()
+        self.sqli_table_name.clear()
+        self.sqli_union_columns.clear()
+        self.sqli_metadata_table.setRowCount(0)
         self.sqli_assess_button.setText("Start SQLi Assessment")
         self.sqli_assess_button.setEnabled(True)
 
@@ -1180,19 +1355,39 @@ class MainWindow(QMainWindow):
         target_id = ""
         method = "GET"
         form_page_url = ""
+        database_name = ""
+        union_columns = 0
         with self.database.sessions() as session:
             record = session.get(SecurityFinding, finding_id)
             if record is not None:
                 target_id = str(record.target_id)
-                try:
-                    evidence = json.loads(record.evidence_json or "{}")
-                    if isinstance(evidence, dict):
-                        if evidence.get("method") in {"GET", "POST"}:
-                            method = evidence["method"]
-                        if method == "POST" and isinstance(evidence.get("form_page_url"), str):
-                            form_page_url = evidence["form_page_url"]
-                except (TypeError, ValueError):
-                    pass
+                siblings = session.scalars(
+                    select(SecurityFinding).where(
+                        SecurityFinding.target_id == record.target_id,
+                        SecurityFinding.vulnerability_type == "sql_injection",
+                        SecurityFinding.parameter == record.parameter,
+                    ).order_by(SecurityFinding.created_at.desc()).limit(100)
+                ).all()
+                for sibling in siblings:
+                    try:
+                        evidence = json.loads(sibling.evidence_json or "{}")
+                    except (TypeError, ValueError):
+                        continue
+                    if not isinstance(evidence, dict):
+                        continue
+                    if evidence.get("method") in {"GET", "POST"}:
+                        method = evidence["method"]
+                    if method == "POST" and isinstance(evidence.get("form_page_url"), str):
+                        form_page_url = evidence["form_page_url"]
+                    if evidence.get("detection") == "dbms_database_metadata":
+                        value = evidence.get("database_name")
+                        if isinstance(value, str) and 0 < len(value) <= 128:
+                            database_name = value
+                    if (evidence.get("detection") == "active_union_marker"
+                            and isinstance(evidence.get("column_count"), int)
+                            and not isinstance(evidence.get("column_count"), bool)
+                            and 1 <= evidence["column_count"] <= 5):
+                        union_columns = evidence["column_count"]
         return {
             "id": str(finding_id),
             "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
@@ -1202,6 +1397,8 @@ class MainWindow(QMainWindow):
             "target_id": target_id,
             "method": method,
             "form_page_url": form_page_url,
+            "database_name": database_name,
+            "union_columns": str(union_columns) if union_columns else "",
         }
 
     def _show_finding_context_menu(self, position) -> None:
@@ -1805,6 +2002,12 @@ class MainWindow(QMainWindow):
                     else:
                         self.scan_progress.setValue(done)
                         self.scan_status.setText(f"Worker 1 · Crawled {done}/250 pages · HTTP {status}")
+            elif event.get("type") == "metadata_result":
+                try:
+                    self._display_sqli_metadata(event)
+                except ValueError:
+                    self._finish_scan_error("InvalidMetadataResult")
+                    return
             elif event.get("type") == "completed":
                 self._persist_scanner_result(event)
                 return
@@ -2654,6 +2857,8 @@ class MainWindow(QMainWindow):
         self._scan_authorization_id = None
         self._sqli_assessment_parameter = None
         self.sqli_assess_button.setText("Start SQLi Assessment")
+        if hasattr(self, "sqli_metadata_button"):
+            self.sqli_metadata_button.setEnabled(True)
         self.sqli_assess_button.setEnabled(True)
         self.start_button.setText("SWARM IT")
         self.start_button.setEnabled(True)

@@ -565,3 +565,66 @@ def sqli_assessment_process_entry(
                          "reason": str(exc)[:240] if isinstance(exc, ValueError) else ""})
     finally:
         cookie_header = ""
+
+def sqli_metadata_process_entry(
+    event_queue: Any, settings_data: dict[str, Any], target_url: str,
+    endpoint_url: str, parameter: str, union_columns: int,
+    database_name: str, table_name: str = "",
+    credential_receiver: Any = None,
+) -> None:
+    """Run explicitly requested, bounded MySQL information_schema enumeration."""
+    cookie_header = ""
+    try:
+        if credential_receiver is not None:
+            try:
+                cookie_header = credential_receiver.recv()
+            finally:
+                credential_receiver.close()
+        settings = Settings(**settings_data)
+        target = ScannerTarget.from_url(target_url)
+        from swarm.engines.scanner.engine import fetch_scanner_observation
+        from swarm.engines.sql.engine import enumerate_mysql_metadata
+
+        baseline = fetch_scanner_observation(target, endpoint_url, settings, cookie_header)
+
+        def request(candidate_url: str):
+            return fetch_scanner_observation(target, candidate_url, settings, cookie_header)
+
+        def report(technique: str, payload: str, repetition: int, status: int) -> None:
+            event_queue.put({
+                "type": "sqli_probe", "technique": technique,
+                "repetition": repetition, "status": status,
+            })
+
+        result = enumerate_mysql_metadata(
+            endpoint_url, parameter, request,
+            union_columns=union_columns, database_name=database_name,
+            table_name=table_name or None, payload_callback=report,
+        )
+        event_queue.put({
+            "type": "metadata_result",
+            "database_name": result.database_name,
+            "schemas": list(result.schemas),
+            "tables": list(result.tables),
+            "columns": [{"name": name, "type": data_type} for name, data_type in result.columns],
+            "evidence": list(result.evidence),
+        })
+        event_queue.put({
+            "type": "completed", "target_url": target.target_url,
+            "skipped_out_of_scope": 0,
+            "observations": [{
+                "url": baseline.url, "status_code": baseline.status_code,
+                "duration_ms": baseline.duration_ms, "response_bytes": baseline.response_bytes,
+                "body_sha256": baseline.body_sha256,
+            }],
+            "get_parameters": [], "post_parameters": [], "findings": [],
+        })
+    except Exception as exc:
+        event_queue.put({
+            "type": "error", "error_type": type(exc).__name__,
+            "stage": "mysql_metadata_enumeration",
+            "reason": str(exc)[:240] if isinstance(exc, ValueError) else "",
+        })
+    finally:
+        cookie_header = ""
+
