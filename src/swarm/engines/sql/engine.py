@@ -845,9 +845,9 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
 
         def boolean_predicate_result(predicate: str, repetition: int) -> bool | None:
             if "'1'='1" in boolean_true_suffix:
-                suffix = boolean_true_suffix.replace(
-                    "'1'='1", f"({predicate}) AND '1'='1", 1
-                )
+                suffix = boolean_true_suffix.replace("'1'='1", f"({predicate})", 1)
+            elif '"1"="1"' in boolean_true_suffix:
+                suffix = boolean_true_suffix.replace('"1"="1"', f"({predicate})", 1)
             elif "1=1" in boolean_true_suffix:
                 suffix = boolean_true_suffix.replace("1=1", f"({predicate})", 1)
             else:
