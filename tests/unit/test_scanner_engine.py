@@ -603,7 +603,7 @@ def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
     first_probe = next(i for i, item in enumerate(received)
                        if item.get("type") == "detection_probe")
     assert discovery_done < detection_started < first_probe
-    assert any("OR+1%3D1" in url for url in calls)
+    assert any("OR 1=1" in parse_qs(urlsplit(url).query).get("id", [""])[0] for url in calls if "/item?" in url)
 
     completed = next(item for item in received if item.get("type") == "completed")
     finding = next(item for item in completed["findings"] if item["parameter"] == "id")

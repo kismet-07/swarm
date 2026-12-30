@@ -120,7 +120,7 @@ def test_operator_post_assessment_runs_boolean_probes_against_discovered_form(mo
     assert all("answer=" not in body and "challenge" not in body
                for _method, _url, body in calls)
     payload_events = [item for item in received if item.get("type") == "sqli_payload_evidence"]
-    assert any(item.get("payload") == "<input>' OR '1'='1" for item in payload_events)
+    assert any(item.get("payload") == "<input> OR 1=1" for item in payload_events)
     assert all("<redacted>" not in item.get("payload", "") for item in payload_events)
 
 
@@ -133,7 +133,7 @@ def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
 
     order = []
     events = queue.Queue()
-    baseline = _response("http://127.0.0.1/mutillidae/index.php", b"<html></html>")
+    baseline = _response("http://127.0.0.1/mutillidae/index.php?id=1", b"<html></html>")
     result = ScannerResult(
         target_url="http://127.0.0.1/mutillidae/",
         observations=(baseline,), findings=(), discovered_urls=(baseline.url,),
