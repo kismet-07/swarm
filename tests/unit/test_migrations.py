@@ -66,7 +66,7 @@ def test_upgrade_adopts_existing_schema_without_losing_data(tmp_path) -> None:
             projects = session.scalars(select(Project)).all()
             assert [project.name for project in projects] == ["Existing lab history"]
         with database.engine.connect() as connection:
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0004_finding_status"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0005_refresh_finding_status_check"
     finally:
         database.close()
 
