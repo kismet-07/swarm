@@ -1008,6 +1008,9 @@ def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
     window._sqli_context = {
         "id": "finding-1", "type": "sql_injection",
         "status": "confirmed", "parameter": "id",
+        # This fixture represents a finding with a repeatably verified UNION
+        # result shape; confirmation alone must not enable metadata actions.
+        "union_columns": "3",
     }
     window._sqli_explorer_operation = "databases"
     window._display_sqli_metadata({
