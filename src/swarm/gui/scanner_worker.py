@@ -640,6 +640,7 @@ def sqli_metadata_process_entry(
     endpoint_url: str, parameter: str, operation: str,
     database_name: str = "", table_name: str = "",
     selected_columns: tuple[str, ...] = (), credential_receiver: Any = None,
+    union_columns: int | None = None,
 ) -> None:
     """Run explicitly requested, bounded MySQL information_schema enumeration."""
     cookie_header = ""
@@ -678,7 +679,7 @@ def sqli_metadata_process_entry(
             rows = dump_mysql_table_data(
                 endpoint_url, parameter, request, database_name=database_name,
                 table_name=table_name, columns=selected_columns,
-                probe_callback=report_probe,
+                union_columns=union_columns, probe_callback=report_probe,
             )
             event_queue.put({
                 "type": "dump_result", "columns": list(selected_columns),
@@ -689,7 +690,7 @@ def sqli_metadata_process_entry(
                 raise ValueError("Unsupported SQLi explorer operation.")
             result = enumerate_mysql_metadata(
                 endpoint_url, parameter, request,
-                union_columns=None, database_name=database_name or None,
+                union_columns=union_columns, database_name=database_name or None,
                 table_name=table_name or None, probe_callback=report_probe,
                 include_schemas=operation == "databases",
                 include_tables=operation == "tables",

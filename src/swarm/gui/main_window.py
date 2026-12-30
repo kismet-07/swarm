@@ -943,7 +943,8 @@ class MainWindow(QMainWindow):
         self._scan_process = worker_context.Process(
             target=sqli_metadata_process_entry,
             args=(self._scan_queue, self.settings.model_dump(mode="python"), target_url, endpoint, parameter,
-                  operation, database_name, table_name, selected_columns, credential_receiver),
+                  operation, database_name, table_name, selected_columns, credential_receiver,
+                  self._verified_union_column_count(context)),
             name="swarm-sqli-database-explorer", daemon=True,
         )
         self.sqli_activity.addItem(f"EXPLORER · Starting {operation} enumeration for {scope}...")
