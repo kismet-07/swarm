@@ -89,6 +89,64 @@ def test_operator_post_assessment_is_deferred_without_network_requests(monkeypat
 
 
 
+def test_worker_two_queues_safe_post_form_fields_after_worker_one(monkeypatch):
+    import queue
+    from types import SimpleNamespace
+    from swarm.engines.scanner import engine
+    from swarm.gui import scanner_worker
+
+    events = queue.Queue()
+    baseline = _response("http://127.0.0.1/mutillidae/login.php", b"<html>login</html>")
+    result = ScannerResult(
+        target_url="http://127.0.0.1/mutillidae/",
+        observations=(baseline,), findings=(), discovered_urls=(baseline.url,),
+        skipped_out_of_scope=0,
+    )
+    fields = (
+        SimpleNamespace(name="username", input_type="text", location="body",
+                        default_value="", selected=True),
+        SimpleNamespace(name="password", input_type="password", location="body",
+                        default_value="", selected=True),
+        SimpleNamespace(name="login", input_type="submit", location="body",
+                        default_value="Login", selected=True),
+    )
+    checked = []
+
+    def fake_scan(settings, target, **kwargs):
+        kwargs["post_detection_callback"](
+            "http://127.0.0.1/mutillidae/login.php", baseline, fields
+        )
+        return result
+
+    def fake_post(target, url, parameter, form_pairs, original, settings,
+                  cookie_header, **kwargs):
+        checked.append((url, parameter, form_pairs, original))
+        return ()
+
+    monkeypatch.setattr(scanner_worker, "run_website_scan", fake_scan)
+    monkeypatch.setattr(engine, "_active_post_findings", fake_post)
+    scanner_worker.scanner_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/mutillidae/", 10,
+    )
+
+    assert len(checked) == 1
+    assert checked[0][0].endswith("/login.php")
+    assert checked[0][1] == "username"
+    assert checked[0][3] == "swarmprobe"
+    assert ("password", "") in checked[0][2]
+    assert ("login", "Login") in checked[0][2]
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    summary = next(item for item in received if item.get("type") == "detection_summary")
+    assert summary["checked_post"] == 1
+    assert summary["post_deferred"] == 0
+
+
 def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
     import queue
     from swarm.engines.scanner import engine

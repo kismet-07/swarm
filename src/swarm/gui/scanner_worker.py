@@ -130,13 +130,27 @@ def scanner_process_entry(
                 enqueue_detection((priority, value_priority, "GET", url, baseline, name, value, (), None))
 
         def publish_post_detection(url, page_observation, parameters) -> None:
-            # POST input discovery remains available in Worker 1 and Findings,
-            # but active POST SQLi checks are deliberately deferred while GET
-            # detection is the current supported Worker 2 scope.
-            safe_count = min(len(parameters), 256)
-            if safe_count:
-                stats["total_post"] += safe_count
-                stats["post_deferred"] += safe_count
+            # Worker 1 inventories form fields without submitting them. After
+            # the crawl completes, Worker 2 tests only safe synthetic fields.
+            for field in tuple(parameters)[:256]:
+                name = getattr(field, "name", "")
+                if not isinstance(name, str) or not name:
+                    continue
+                key = ("POST", url, name)
+                if key in seen_inputs:
+                    continue
+                seen_inputs.add(key)
+                form_pairs, original = _safe_post_form_context(tuple(parameters), name)
+                if not form_pairs or not original:
+                    stats["total_post"] += 1
+                    stats["post_deferred"] += 1
+                    continue
+                priority = parameter_priority(name)
+                value_priority = 0 if original.isdigit() else 1
+                enqueue_detection((
+                    priority, value_priority, "POST", url, page_observation,
+                    name, original, form_pairs, url,
+                ))
 
         def detection_worker() -> None:
             deadline = time.monotonic() + 300.0
