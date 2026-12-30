@@ -301,6 +301,43 @@ def test_mysql_metadata_enumeration_is_explicit_repeatable_and_metadata_only():
     assert all("LIMIT 50" in item or "LIMIT 100" in item for item in decoded)
 
 
+def test_mysql_metadata_enumeration_finds_seven_quoted_columns_and_later_visible_column():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import enumerate_mysql_metadata
+
+    url = "http://192.168.107.111/store/bookPerPub.php?pubid=6"
+    seen = []
+
+    def request(candidate):
+        seen.append(candidate)
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["pubid"][0])
+        markers = ["SWARM_UNION_7F3A91", *(f"SWARM_UCOL_{index:02d}_7F3A91" for index in range(2, 8))]
+        if "' UNION ALL SELECT " in payload and all(marker in payload for marker in markers):
+            return response(candidate, markers[2].encode())
+        if "SWARM_SCHEMAS:" in payload:
+            return response(
+                candidate,
+                b"SWARM_SCHEMAS:696e666f726d6174696f6e5f736368656d61,73746f7265",
+            )
+        return response(candidate)
+
+    result = enumerate_mysql_metadata(
+        url, "pubid", request, include_tables=False,
+    )
+
+    assert result.schemas == ("information_schema", "store")
+    assert result.database_name == ""
+    assert any("SWARM_UCOL_07_7F3A91" in unquote_plus(parse_qs(urlsplit(item).query)["pubid"][0])
+               for item in seen)
+    metadata_payloads = [
+        unquote_plus(parse_qs(urlsplit(item).query)["pubid"][0])
+        for item in seen if "SWARM_SCHEMAS:" in item
+    ]
+    assert len(metadata_payloads) == 2
+    assert all("' UNION ALL SELECT " in item for item in metadata_payloads)
+    assert all(item.count("NULL") == 6 for item in metadata_payloads)
+
+
 def test_mysql_metadata_enumeration_automatically_finds_union_shape_and_database():
     from urllib.parse import parse_qs, unquote_plus, urlsplit
     from swarm.engines.sql.engine import enumerate_mysql_metadata
@@ -372,7 +409,7 @@ def test_mysql_metadata_enumeration_validates_union_column_bound():
     with pytest.raises(ValueError, match="column count"):
         enumerate_mysql_metadata(
             "https://example.test/item?id=7", "id", lambda candidate: response(candidate),
-            union_columns=6, database_name="mutillidae",
+            union_columns=21, database_name="mutillidae",
         )
 
 

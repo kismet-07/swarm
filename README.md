@@ -168,7 +168,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 - [~] **Phase B — Sequential Worker 1 then Worker 2:** Worker 1 completes the crawl and collects GET baselines before Worker 2 starts. Current detection runs the native SQLi engine on up to 75 eligible GET inputs (3,600-request ceiling). GET begins with DBMS-neutral Boolean and error checks; supported dialect-specific time/stacked/metadata checks require DBMS evidence. Active POST checks are deferred until GET verification is stable. GET includes Boolean, error, time-based, UNION marker, inline scalar-expression, read-only stacked-constant, and metadata-only checks where the selected profile supports them. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
 - [~] **Phase C — Live Findings prioritization (partial):** repeatable boolean SQLi candidates are validated and persisted into Findings as soon as Worker 2 emits them; the list contains vulnerability findings only, is severity sorted, and uses Awaiting Verification status for initial Worker 2 results. Final-result persistence deduplicates the same evidence. Discovered endpoint/parameter inventory remains stored separately.
 - [ ] **Phase D — Verification handoff:** top-menu modules load the selected candidate context, run asynchronously, and return confirmed/false-positive/inconclusive outcomes.
-- [~] **Phase E — SQLi verification expansion:** bounded MySQL metadata enumeration is integrated into the SQLi Workbench with explicit operator confirmation and verified-finding prerequisites. Metadata export/persistence and Kali validation remain outstanding. Bounded operator-initiated application-data extraction is not implemented.
+- [~] **Phase E — SQLi verification expansion:** bounded MySQL metadata enumeration is integrated into the SQLi Workbench with explicit operator confirmation and confirmed-finding prerequisites. The database-list action enumerates information_schema.schemata without requiring DATABASE(); the operator selects a database before table enumeration. Automatic UNION shape discovery tests 1–20 columns, supported quoting contexts, and rendered result positions. Live Kali validation remains outstanding. Bounded operator-initiated application-data extraction is not implemented.
 - [ ] **Phase F — Other specialized engines:** implement and test XSS, CSRF, CORS, traversal, XXE, SSTI, command injection, SSRF and IDOR verification.
 - [ ] **Phase G — Reliability and scale:** crash isolation, recovery, audit history, load tests, false-positive controls, and large Findings/candidate queues.
 
@@ -193,7 +193,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 | General-scan and Workbench POST form injection | [~] MySQL-focused coverage implemented | Selected read-oriented URL-encoded forms; all non-selected synthetic fields and safe CSRF defaults are preserved; JSON/XML adapters remain planned |
 | JSON/header/cookie injection locations | [ ] Not implemented | Cookie may be used as session context, not an injection point |
 | Stacked, out-of-band, second-order SQLi | [ ] Not implemented | Roadmap |
-| Schema/table/column enumeration | [~] GUI-integrated; Kali validation pending | Explicit Workbench action; requires a persisted current-database metadata finding and UNION column-count evidence; queries only information_schema with bounded, repeatable results |
+| Schema/table/column enumeration | [~] GUI-integrated; Kali validation pending | Explicit Workbench action; requires a confirmed SQLi finding; automatically discovers UNION width and visible result position; lists schemas first, then lets the operator select a database for table/column enumeration using bounded information_schema queries |
 | Application-record extraction | [ ] Not implemented | No automatic record extraction |
 | XSS and other vulnerability modules | [~] UI handoff/placeholders | Dedicated active verification is not yet implemented for all categories |
 | Generic worker supervisor and versioned IPC | [ ] Not implemented | Current scanner/assessment workers are specialized |
@@ -268,7 +268,7 @@ The SQLi Workbench is a separate selected-request assessment workflow. It does n
 - [x] Error-signal checks correlated against the baseline response. Error signals are candidates and are not automatically treated as confirmed vulnerabilities.
 - [x] Time-based blind checks for MySQL, PostgreSQL, Microsoft SQL Server, and Oracle when a supported DBMS profile is selected. Repeated controls and delay observations are used to reduce timing-noise false positives.
 - [x] GET assessments report HTTP 403/406/429/503 probe interference as an inconclusive filtering/rate-limit condition; SWARM does not attempt to evade the control or interpret blocked probes as proof of safety.
-- [x] UNION-based column-count probing bounded to five columns, using a unique SWARM marker and requiring repeatable marker reflection.
+- [x] UNION-based column-count probing bounded to twenty columns, using distinct per-column SWARM canaries, supported quoting contexts, and repeatable marker reflection.
 - [x] DBMS fingerprint profiles for MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2.
 - [x] GET Worker 2 no longer assumes MySQL when the baseline has no DBMS evidence; it runs generic bounded checks first and enables dialect-specific probes only when passive or repeatable error evidence identifies a profile. Fingerprint confidence is `possible` for one explicit vendor-specific signature and `probable` for two or more distinct signatures. A single signature may select that vendor's bounded verification profile, but does not upgrade the fingerprint beyond `possible`; SQLi confirmation still requires independent active evidence.
 - [x] Metadata-only version/banner and current-database-name checks for supported DBMS profiles.
@@ -416,12 +416,12 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 - [x] Enumerate at most 50 visible schema names, 100 tables in the selected database, and 100 columns/types in a selected table.
 - [x] Encode selected database/table identifiers as hex literals rather than interpolating identifier text into SQL.
 - [x] Require two matching metadata responses for each query and reject payload-only reflection.
-- [x] Require a verified UNION canary and column count before automatic version/current-database metadata probes.
+- [x] Require a repeatable UNION canary and discovered visible result column before metadata queries; do not require current DATABASE() to list available schemas.
 - [x] Decode current database names from a hex-delimited result marker; reject reflected SQL syntax errors and malformed identifiers.
 - [x] Query only MySQL `information_schema`; no application-table rows are selected.
 - [x] Replace manual database/table/UNION-count fields with a click-driven database explorer tree and Get Databases / Get Tables / Get Columns actions.
-- [x] Infer a repeatable UNION column count automatically within a fixed five-column probe ceiling.
-- [x] Add explicit confirmation for database metadata enumeration and selected-column data extraction.
+- [x] Infer a repeatable UNION column count automatically within a fixed twenty-column probe ceiling and locate rendered result columns using distinct canaries.
+- [x] Add explicit confirmation for database metadata enumeration and selected-column data extraction; keep Get Databases disabled until the SQLi finding is marked Confirmed.
 - [x] Add a bounded Dump Data action for operator-selected columns (maximum five columns and 50 rows, repeatable responses).
 - [x] Restore the latest observed non-sensitive GET parameter value when handing a finding to the SQLi workbench.
 - [x] Accept both four-probe and six-probe MySQL error evidence when the DBMS fingerprint is first established during the active probe sequence.

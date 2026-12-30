@@ -585,6 +585,10 @@ def sqli_metadata_process_entry(
         from swarm.engines.scanner.engine import fetch_scanner_observation
         from swarm.engines.sql.engine import enumerate_mysql_metadata
 
+        event_queue.put({
+            "type": "sqli_stage",
+            "message": "EXPLORER · Checking the selected endpoint and preparing MySQL metadata enumeration...",
+        })
         baseline = fetch_scanner_observation(target, endpoint_url, settings, cookie_header)
 
         def request(candidate_url: str):
@@ -615,7 +619,8 @@ def sqli_metadata_process_entry(
                 union_columns=None, database_name=database_name or None,
                 table_name=table_name or None, payload_callback=report,
                 include_schemas=operation == "databases",
-                include_tables=operation in {"databases", "tables"},
+                include_tables=operation == "tables",
+                baseline=baseline,
             )
             event_queue.put({
                 "type": "metadata_result",
@@ -625,15 +630,20 @@ def sqli_metadata_process_entry(
                 "columns": [{"name": name, "type": data_type} for name, data_type in result.columns],
                 "evidence": list(result.evidence),
             })
+        result_count = (
+            len(result.schemas) if operation == "databases" else
+            len(result.tables) if operation == "tables" else
+            len(result.columns) if operation == "columns" else
+            len(rows)
+        )
         event_queue.put({
-            "type": "completed", "target_url": target.target_url,
-            "skipped_out_of_scope": 0,
-            "observations": [{
-                "url": baseline.url, "status_code": baseline.status_code,
-                "duration_ms": baseline.duration_ms, "response_bytes": baseline.response_bytes,
-                "body_sha256": baseline.body_sha256,
-            }],
-            "get_parameters": [], "post_parameters": [], "findings": [],
+            "type": "explorer_completed",
+            "operation": operation,
+            "result_count": result_count,
+            "message": (
+                f"MySQL {operation} enumeration completed · {result_count} "
+                f"{'databases' if operation == 'databases' else 'tables' if operation == 'tables' else 'columns' if operation == 'columns' else 'rows'} returned."
+            ),
         })
     except Exception as exc:
         event_queue.put({

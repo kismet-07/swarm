@@ -183,8 +183,8 @@ def test_medium_finding_loads_matching_discovered_parameter_into_sqli(window):
     assert window._sqli_context["parameter"] == "id"
 
 
-def test_sqli_database_explorer_accepts_awaiting_verification_candidate(window):
-    window._load_sqli_request({
+def test_sqli_database_explorer_requires_confirmed_sql_injection(window):
+    candidate = {
         "id": "finding-1",
         "url": "https://example.com/item.php?id=7",
         "parameter": "id",
@@ -192,9 +192,13 @@ def test_sqli_database_explorer_accepts_awaiting_verification_candidate(window):
         "status": "awaiting_verification",
         "method": "GET",
         "target_id": "target-1",
-    })
+    }
+    window._load_sqli_request(candidate)
     assert window.sqli_url.text() == "https://example.com/item.php?id=7"
     assert window.sqli_parameter.text() == "id"
+    assert not window.sqli_get_databases_button.isEnabled()
+    candidate["status"] = "confirmed"
+    window._load_sqli_request(candidate)
     assert window.sqli_get_databases_button.isEnabled()
 
 
@@ -965,7 +969,7 @@ def test_sqli_workbench_exposes_click_driven_database_explorer(window):
 def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
     window._sqli_explorer_operation = "databases"
     window._display_sqli_metadata({
-        "database_name": "mutillidae",
+        "database_name": "",
         "schemas": ["information_schema", "mutillidae"],
         "tables": [], "columns": [], "evidence": [],
     })

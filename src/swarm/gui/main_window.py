@@ -735,7 +735,7 @@ class MainWindow(QMainWindow):
         self.sqli_metadata_tree.clear()
         self.sqli_metadata_table.setRowCount(0)
         explorer_ready = (method == "GET" and finding.get("type") == "sql_injection"
-                          and finding.get("status") in {"awaiting_verification", "confirmed"}
+                          and finding.get("status") == "confirmed"
                           and bool(finding.get("id") and parameter and request_url))
         self.sqli_get_databases_button.setEnabled(explorer_ready)
         self.sqli_get_tables_button.setEnabled(False)
@@ -885,11 +885,20 @@ class MainWindow(QMainWindow):
         """Update the tree from bounded, validated metadata results."""
         database = event.get("database_name")
         schemas, tables, columns = event.get("schemas"), event.get("tables"), event.get("columns")
-        if not isinstance(database, str) or not database or len(database.encode("utf-8")) > 64 or any(ord(char) < 32 for char in database):
-            raise ValueError("Invalid current database result.")
         if not isinstance(schemas, list) or len(schemas) > 50 or not isinstance(tables, list) or len(tables) > 100 or not isinstance(columns, list) or len(columns) > 100:
             raise ValueError("Invalid metadata result limits.")
         operation = getattr(self, "_sqli_explorer_operation", "databases")
+        if operation != "databases" and (
+            not isinstance(database, str) or not database
+            or len(database.encode("utf-8")) > 64
+            or any(ord(char) < 32 for char in database)
+        ):
+            raise ValueError("Invalid current database result.")
+        if operation == "databases" and database is not None and database != "" and (
+            not isinstance(database, str) or len(database.encode("utf-8")) > 64
+            or any(ord(char) < 32 for char in database)
+        ):
+            raise ValueError("Invalid current database result.")
         if operation == "databases":
             self.sqli_metadata_tree.clear()
             for name in schemas:
@@ -1930,8 +1939,21 @@ class MainWindow(QMainWindow):
                     
             elif event.get("type") == "sqli_probe":
                 technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
-                if technique in {"boolean", "error", "time", "union", "enumeration"} and isinstance(repetition, int) and not isinstance(repetition, bool) and repetition in {1, 2, 3, 4, 5} and isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
-                    self.sqli_activity.addItem(f"Testing {technique}-based technique [{repetition}] · HTTP {status}")
+                if (technique in {"boolean", "error", "time", "union", "enumeration"}
+                        and isinstance(repetition, int) and not isinstance(repetition, bool)
+                        and 1 <= repetition <= 100
+                        and isinstance(status, int) and not isinstance(status, bool)
+                        and 100 <= status <= 599):
+                    if getattr(self, "_sqli_explorer_operation", None):
+                        self.sqli_activity.addItem(
+                            f"EXPLORER · {technique.upper()} probe [{repetition}] · HTTP {status}"
+                        )
+                        self.sqli_result.setText(
+                            f"MySQL {self._sqli_explorer_operation} enumeration in progress · "
+                            f"probe {repetition} · HTTP {status}."
+                        )
+                    else:
+                        self.sqli_activity.addItem(f"Testing {technique}-based technique [{repetition}] · HTTP {status}")
                     
             elif event.get("type") == "sqli_payload_evidence":
                 method, parameter = event.get("method"), event.get("parameter")
@@ -2112,9 +2134,21 @@ class MainWindow(QMainWindow):
             elif event.get("type") == "metadata_result":
                 try:
                     self._display_sqli_metadata(event)
-                except ValueError:
-                    self._finish_scan_error("InvalidMetadataResult")
+                    if getattr(self, "_sqli_explorer_operation", None) == "databases":
+                        self.sqli_activity.addItem(
+                            f"EXPLORER · Received {len(event.get('schemas', []))} database/schema names."
+                        )
+                except ValueError as exc:
+                    self._finish_scan_error(f"InvalidMetadataResult: {exc}")
                     return
+            elif event.get("type") == "explorer_completed":
+                message = event.get("message")
+                if isinstance(message, str) and 0 < len(message) <= 240:
+                    self.sqli_activity.addItem(f"EXPLORER · {message}")
+                    self.sqli_result.setText(message)
+                self.sqli_activity.scrollToBottom()
+                self._cleanup_scan_worker()
+                return
             elif event.get("type") == "dump_result":
                 try:
                     self._display_sqli_dump_result(event)
@@ -2305,7 +2339,7 @@ class MainWindow(QMainWindow):
                     or evidence.get("payload_values_stored") is not False
                     or isinstance(evidence.get("column_count"), bool)
                     or not isinstance(evidence.get("column_count"), int)
-                    or not 1 <= evidence["column_count"] <= 5):
+                    or not 1 <= evidence["column_count"] <= 20):
                     return False
             elif detection_type == "mysql_stacked_constant_marker":
                 if (evidence.get("technique") != "stacked_read_only_select"
@@ -2965,6 +2999,13 @@ class MainWindow(QMainWindow):
             raise ValueError("Worker returned a URL outside authorized scope.")
 
     def _finish_scan_error(self, error_type: str) -> None:
+        if getattr(self, "_sqli_explorer_operation", None):
+            message = f"MySQL {self._sqli_explorer_operation} enumeration failed: {error_type}"
+            self.sqli_activity.addItem(f"EXPLORER · {message}")
+            self.sqli_result.setText(message)
+            self.sqli_activity.scrollToBottom()
+            self._cleanup_scan_worker()
+            return
         self.scan_progress.setRange(0, 100)
         self.scan_progress.setValue(0)
         self.scan_progress.setFormat("Scan failed")
@@ -2991,7 +3032,7 @@ class MainWindow(QMainWindow):
             self.sqli_metadata_tree.setEnabled(True)
             context = self._sqli_context or {}
             ready = (self.sqli_method.currentText() == "GET" and context.get("type") == "sql_injection"
-                     and context.get("status") in {"awaiting_verification", "confirmed"}
+                     and context.get("status") == "confirmed"
                      and bool(context.get("id") and context.get("parameter")))
             item, kind, _value = self._selected_sqli_tree_node()
             if kind == "column" and item is not None:
