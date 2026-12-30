@@ -18,6 +18,7 @@ from swarm.engines.scanner.engine import ScannerFinding, ScannerObservation
 from swarm.engines.sql.signals import analyze_sql_error_signals
 
 MAX_UNION_COLUMNS = 20
+MAX_BOOLEAN_METADATA_REQUESTS = 1200
 MIN_TIME_DELTA_MS = 1500
 _MARKER = "SWARM_UNION_7F3A91"
 _SENSITIVE = re.compile(r"(?:pass(?:word)?|secret|token|csrf|session|auth|cookie|api[_-]?key|credential)", re.I)
@@ -842,8 +843,14 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         boolean_extraction_attempted = True
         true_hash = _digest(baseline, selected, selected + boolean_true_suffix)
         false_hash = boolean_false_hash
+        request_counter = [0]
+        budget_exhausted = [False]
 
         def boolean_predicate_result(predicate: str, repetition: int) -> bool | None:
+            if request_counter[0] >= MAX_BOOLEAN_METADATA_REQUESTS:
+                budget_exhausted[0] = True
+                return None
+            request_counter[0] += 1
             if "'1'='1" in boolean_true_suffix:
                 suffix = boolean_true_suffix.replace("'1'='1", f"({predicate})", 1)
             elif '"1"="1"' in boolean_true_suffix:
@@ -867,6 +874,9 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
 
         def recover_integer(expression: str, low: int, high: int, counter: list[int]) -> int | None:
             while low < high:
+                if budget_exhausted[0] or counter[0] + 2 > MAX_BOOLEAN_METADATA_REQUESTS:
+                    budget_exhausted[0] = True
+                    return None
                 middle = (low + high) // 2
                 outcomes = [
                     boolean_predicate_result(f"({expression})>{middle}", counter[0] + index + 1)
@@ -884,7 +894,6 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         # Verify that the selected Boolean syntax is actually evaluated in
         # this request path. A page that ignores predicates must not turn a
         # constant response into fabricated metadata.
-        request_counter = [0]
         oracle_controls = [
             boolean_predicate_result("1=1", 1),
             boolean_predicate_result("1=1", 2),
@@ -892,6 +901,9 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             boolean_predicate_result("1=2", 4),
         ]
         def predicate_twice(predicate: str, counter: list[int]) -> bool | None:
+            if budget_exhausted[0] or counter[0] + 2 > MAX_BOOLEAN_METADATA_REQUESTS:
+                budget_exhausted[0] = True
+                return None
             first = boolean_predicate_result(predicate, counter[0] + 1)
             second = boolean_predicate_result(predicate, counter[0] + 2)
             counter[0] += 2
@@ -916,7 +928,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
                     recovered = []
                     break
                 recovered.append(chr(codepoint))
-        if length is not None and len(recovered) == length and recovered:
+        if length is not None and len(recovered) == length and recovered and not budget_exhausted[0]:
             boolean_database_name = "".join(recovered)
             enumeration_attempted = True
             enumeration_confirmed = True
@@ -931,6 +943,8 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             ))
         else:
             boolean_extraction_failure = (
+                "Boolean metadata request budget exhausted before a complete database identifier was recovered."
+                if budget_exhausted[0] else
                 "Boolean oracle was confirmed, but repeatable scalar metadata predicates did not produce a complete database identifier."
             )
     elif union_column_count is None and boolean_confirmed_pair:
@@ -963,6 +977,8 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         "" if enumeration_confirmed else enumeration_failure,
         version_banner=enumeration_version,
         database_name=enumeration_database,
+        boolean_metadata_request_budget=(MAX_BOOLEAN_METADATA_REQUESTS if boolean_extraction_attempted else 0),
+        boolean_metadata_requests_used=(request_counter[0] if boolean_extraction_attempted else 0),
     )
 
     if filtered_statuses:
