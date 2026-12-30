@@ -219,6 +219,27 @@ def test_sqli_explorer_accepts_bounded_verified_union_column_count(window):
     assert window._verified_union_column_count({"union_columns": 7}) == 7
 
 
+def test_selected_finding_context_reads_union_shape_from_persisted_evidence(window):
+    finding_id = _insert_finding(window)
+    evidence = {
+        "method": "GET",
+        "detection": "active_union_marker",
+        "technique": "union_column_probe",
+        "marker_reflected": True,
+        "payload_values_stored": False,
+        "column_count": 20,
+    }
+    with window.database.sessions.begin() as session:
+        finding = session.get(SecurityFinding, finding_id)
+        finding.evidence_json = json.dumps(evidence)
+        finding.status = "confirmed"
+    window._refresh_findings()
+
+    context = window._selected_finding_context(0)
+    assert context is not None
+    assert context["union_columns"] == "20"
+
+
 def test_sqli_workbench_has_editable_get_post_request_context(window):
     window._load_sqli_request({
         "url": "https://example.com/search?id=1",

@@ -778,7 +778,9 @@ class MainWindow(QMainWindow):
     def _verified_union_column_count(context: dict) -> int | None:
         """Return a bounded UNION shape only when persisted finding evidence supplied it."""
         value = context.get("union_columns")
-        if isinstance(value, str) and value.isascii() and value.isdigit():
+        if isinstance(value, str):
+            if not value.isascii() or not value.isdigit() or len(value) > 2:
+                return None
             value = int(value)
         if (isinstance(value, bool) or not isinstance(value, int)
                 or not 1 <= value <= 20):
