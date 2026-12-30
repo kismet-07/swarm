@@ -1756,7 +1756,7 @@ class MainWindow(QMainWindow):
             evidence = json.loads(evidence_json)
             if not isinstance(evidence, dict):
                 return False
-            if evidence.get("method") not in {"GET", "POST"} or evidence.get("repeatable") is not True or evidence.get("payload_values_stored") is not False:
+            if evidence.get("method") not in {"GET", "POST"} or evidence.get("payload_values_stored") is not False:
                 return False
             if evidence.get("method") == "POST":
                 form_page_url = evidence.get("form_page_url")
@@ -1765,6 +1765,8 @@ class MainWindow(QMainWindow):
                 self._validate_scanner_url(target, form_page_url)
             detection_type = evidence.get("detection")
             if detection_type == "active_boolean_differential":
+                if evidence.get("repeatable") is not True:
+                    return False
                 true_hashes = evidence.get("true_normalized_sha256")
                 false_hashes = evidence.get("false_normalized_sha256")
                 hashes = [evidence.get("baseline_normalized_sha256")]
@@ -1787,6 +1789,8 @@ class MainWindow(QMainWindow):
                         or any(isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 599 for value in statuses)):
                     return False
             elif detection_type == "active_error_signal":
+                if evidence.get("repeatable") is not True:
+                    return False
                 signals = evidence.get("dbms_signals")
                 statuses = evidence.get("probe_statuses")
                 if (not isinstance(signals, list) or not 1 <= len(signals) <= 8
@@ -1799,6 +1803,45 @@ class MainWindow(QMainWindow):
                         or any(isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 599 for value in statuses)
                         or evidence.get("technique") not in {"repeatable_quote_error_probe", "mysql_repeatable_error_probe"}
                         or evidence.get("confirmation") != "candidate_requires_independent_verification"):
+                    return False
+            elif detection_type == "active_time_delay":
+                controls = evidence.get("baseline_durations_ms")
+                probes = evidence.get("probe_durations_ms")
+                if (evidence.get("dbms") != "mysql"
+                    or evidence.get("technique") != "time_based_blind"
+                    or evidence.get("repeatable") is not True
+                    or not isinstance(controls, list) or len(controls) != 2
+                    or not isinstance(probes, list) or len(probes) != 2
+                    or any(isinstance(value, bool) or not isinstance(value, int)
+                           or not 0 <= value <= 120000 for value in controls + probes)
+                    or not isinstance(evidence.get("delta_ms"), int)
+                    or isinstance(evidence.get("delta_ms"), bool)
+                    or evidence["delta_ms"] < 1500):
+                    return False
+            elif detection_type == "active_union_marker":
+                if (evidence.get("technique") != "union_column_probe"
+                    or evidence.get("marker_reflected") is not True
+                    or evidence.get("payload_values_stored") is not False
+                    or isinstance(evidence.get("column_count"), bool)
+                    or not isinstance(evidence.get("column_count"), int)
+                    or not 1 <= evidence["column_count"] <= 5):
+                    return False
+            elif detection_type == "mysql_stacked_constant_marker":
+                if (evidence.get("technique") != "stacked_read_only_select"
+                    or evidence.get("marker_reflected") is not True
+                    or evidence.get("read_only") is not True):
+                    return False
+            elif detection_type == "dbms_version_metadata":
+                if (evidence.get("technique") != "version_banner"
+                    or evidence.get("dbms") != "mysql"
+                    or not isinstance(evidence.get("version_banner"), str)
+                    or not 1 <= len(evidence["version_banner"]) <= 160):
+                    return False
+            elif detection_type == "dbms_database_metadata":
+                if (evidence.get("technique") != "current_database"
+                    or evidence.get("dbms") != "mysql"
+                    or not isinstance(evidence.get("database_name"), str)
+                    or not 1 <= len(evidence["database_name"]) <= 128):
                     return False
             else:
                 return False
