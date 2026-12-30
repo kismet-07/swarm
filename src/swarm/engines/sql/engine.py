@@ -494,7 +494,7 @@ def _discover_mysql_union_shape(
             markers = (_MARKER, *(f"SWARM_UCOL_{index:02d}_7F3A91" for index in range(2, count + 1)))
             if any(marker in baseline_body for marker in markers):
                 continue
-            expressions = tuple(f"'{marker}'" for marker in markers)
+            expressions = tuple(f"CONVERT('{marker}' USING utf8mb4) COLLATE utf8mb4_bin" for marker in markers)
             payload = _mysql_metadata_union_value(
                 selected, context, expressions, count, quote_style=quote_style
             )
