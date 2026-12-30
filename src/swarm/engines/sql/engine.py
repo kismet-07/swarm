@@ -850,7 +850,6 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             if request_counter[0] >= MAX_BOOLEAN_METADATA_REQUESTS:
                 budget_exhausted[0] = True
                 return None
-            request_counter[0] += 1
             if "'1'='1" in boolean_true_suffix:
                 suffix = boolean_true_suffix.replace("'1'='1", f"({predicate})", 1)
             elif '"1"="1"' in boolean_true_suffix:
@@ -860,6 +859,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             else:
                 return None
             candidate = selected + suffix
+            request_counter[0] += 1
             observed = send(candidate, "enumeration", repetition)
             if observed.status_code != baseline.status_code or _body_has_sql_error(
                 observed.body.decode("utf-8", errors="replace")
@@ -882,7 +882,6 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
                     boolean_predicate_result(f"({expression})>{middle}", counter[0] + index + 1)
                     for index in (0, 1)
                 ]
-                counter[0] += 2
                 if outcomes[0] is None or outcomes[0] != outcomes[1]:
                     return None
                 if outcomes[0]:
@@ -904,9 +903,8 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             if budget_exhausted[0] or counter[0] + 2 > MAX_BOOLEAN_METADATA_REQUESTS:
                 budget_exhausted[0] = True
                 return None
-            first = boolean_predicate_result(predicate, counter[0] + 1)
-            second = boolean_predicate_result(predicate, counter[0] + 2)
-            counter[0] += 2
+            first = boolean_predicate_result(predicate, request_counter[0] + 1)
+            second = boolean_predicate_result(predicate, request_counter[0] + 1)
             return first if first is not None and first == second else None
 
         length = (
