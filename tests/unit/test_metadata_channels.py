@@ -81,3 +81,10 @@ def test_body_discovery_is_bounded_and_ignores_other_media_types():
     assert discover_body_fields("text/plain", b'{"name":"a"}') == ()
     assert discover_body_fields("application/json", b"x" * (256 * 1024 + 1)) == ()
     assert discover_body_fields("application/json", b'{"bad":') == ()
+
+
+def test_unsupported_adapter_is_distinct_from_not_tested_channel():
+    unsupported = channel_assessment("error", supported=False)
+    untouched = channel_assessment("boolean")
+    assert unsupported.state is ChannelState.UNSUPPORTED
+    assert untouched.state is ChannelState.NOT_TESTED

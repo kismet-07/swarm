@@ -150,7 +150,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 The SQLi assessment keeps injection confirmation and DBMS fingerprinting separate from metadata-channel availability. A confirmed Boolean, error, or time-based SQLi signal does not by itself establish that metadata can be extracted. The reporting/validation boundary is implemented in `src/swarm/engines/sql/metadata_channels.py`; it does not execute SQLi probes or retrieve database contents.
 
 - Channel states: `not_tested`, `unsupported`, `verification_failed`, `available`, `extraction_inconclusive`, and `extraction_completed`.
-- A channel is available only with verification evidence, an independent non-reflected result, and at least one validated result. HTTP 200 or a DBMS fingerprint is insufficient.
+- The SQLi assessment report now includes an `extraction_channels` list. A channel is available only with verification evidence, an independent non-reflected result, and at least one validated result. HTTP 200 or a DBMS fingerprint is insufficient.
 - Time-based detection is excluded from metadata-channel selection. Available channels are ordered error-based, Boolean-based, then UNION-based.
 - The module includes bounded JSON/XML body-field discovery that returns field paths only. It excludes sensitive field names, rejects XML DTD/entity declarations, and does not retain or return field values.
 - JSON/XML discovery is a tested utility and is **not yet wired into Worker 2 active checks**. Error-based and Boolean-based metadata extraction adapters are **not implemented**. This change adds no metadata extraction or application-record retrieval.
