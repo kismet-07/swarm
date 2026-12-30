@@ -294,7 +294,7 @@ def test_mysql_metadata_enumeration_is_explicit_repeatable_and_metadata_only():
     assert result.columns == (
         ("id", "int"), ("username", "varchar(64)"), ("created_at", "datetime"),
     )
-    assert len(calls) == 6
+    assert len(calls) == 8
     decoded = [unquote_plus(parse_qs(urlsplit(item).query)["id"][0]) for item in calls]
     assert all("information_schema." in item for item in decoded)
     assert any("table_schema=0x6d7574696c6c69646165" in item for item in decoded)
@@ -381,6 +381,8 @@ def test_mysql_dump_is_explicit_bounded_and_repeatable():
     def request(candidate):
         seen.append(candidate)
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if "SWARM_UNION_7F3A91" in payload:
+            return response(candidate, b"SWARM_UNION_7F3A91")
         if "SWARM_DUMP_BEGIN" in payload:
             return response(candidate, f"SWARM_DUMP_BEGIN:{encoded}:SWARM_DUMP_END".encode())
         return response(candidate)
@@ -403,7 +405,7 @@ def test_mysql_metadata_enumeration_rejects_reflected_query_without_result_marke
     def request(candidate):
         return response(candidate, candidate.encode("utf-8"))
 
-    with pytest.raises(ValueError, match="metadata was not returned"):
+    with pytest.raises(ValueError, match="worker-side verification"):
         enumerate_mysql_metadata(
             url, "id", request, union_columns=2, database_name="mutillidae",
         )
