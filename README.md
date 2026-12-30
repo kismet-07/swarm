@@ -419,9 +419,12 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 - [x] Require a verified UNION canary and column count before automatic version/current-database metadata probes.
 - [x] Decode current database names from a hex-delimited result marker; reject reflected SQL syntax errors and malformed identifiers.
 - [x] Query only MySQL `information_schema`; no application-table rows are selected.
-- [x] Add explicit Workbench controls and confirmation for schema/table/column enumeration.
+- [x] Replace manual database/table/UNION-count fields with a click-driven database explorer tree and Get Databases / Get Tables / Get Columns actions.
+- [x] Infer a repeatable UNION column count automatically within a fixed five-column probe ceiling.
+- [x] Add explicit confirmation for database metadata enumeration and selected-column data extraction.
+- [x] Add a bounded Dump Data action for operator-selected columns (maximum five columns and 50 rows, repeatable responses).
 - [x] Add isolated worker execution, cancellation through the existing worker lifecycle, and bounded metadata display.
-- [ ] Add metadata export/persistence.
+- [ ] Add metadata and dump export/persistence.
 - [ ] Validate against Mutillidae and a second authorized MySQL lab on Kali.
 
 ### Milestone D — Database metadata enumeration
@@ -434,7 +437,7 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 - [ ] Add DBMS-specific adapters and capability declarations.
 - [ ] Handle permission-denied and unsupported metadata paths as explicit outcomes.
 - [ ] Add pagination, cancellation, request budgets, and result caps.
-- [ ] Store structured metadata separately from vulnerability findings.
+- [ ] Store structured metadata and dump results separately from vulnerability findings.
 - [ ] Add exportable metadata results with evidence provenance.
 - [ ] Test supported DBMS versions and restricted database users.
 

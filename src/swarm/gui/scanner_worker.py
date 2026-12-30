@@ -568,9 +568,9 @@ def sqli_assessment_process_entry(
 
 def sqli_metadata_process_entry(
     event_queue: Any, settings_data: dict[str, Any], target_url: str,
-    endpoint_url: str, parameter: str, union_columns: int,
-    database_name: str, table_name: str = "",
-    credential_receiver: Any = None,
+    endpoint_url: str, parameter: str, operation: str,
+    database_name: str = "", table_name: str = "",
+    selected_columns: tuple[str, ...] = (), credential_receiver: Any = None,
 ) -> None:
     """Run explicitly requested, bounded MySQL information_schema enumeration."""
     cookie_header = ""
@@ -596,19 +596,35 @@ def sqli_metadata_process_entry(
                 "repetition": repetition, "status": status,
             })
 
-        result = enumerate_mysql_metadata(
-            endpoint_url, parameter, request,
-            union_columns=union_columns, database_name=database_name,
-            table_name=table_name or None, payload_callback=report,
-        )
-        event_queue.put({
-            "type": "metadata_result",
-            "database_name": result.database_name,
-            "schemas": list(result.schemas),
-            "tables": list(result.tables),
-            "columns": [{"name": name, "type": data_type} for name, data_type in result.columns],
-            "evidence": list(result.evidence),
-        })
+        if operation == "dump":
+            from swarm.engines.sql.engine import dump_mysql_table_data
+            rows = dump_mysql_table_data(
+                endpoint_url, parameter, request, database_name=database_name,
+                table_name=table_name, columns=selected_columns,
+                payload_callback=report,
+            )
+            event_queue.put({
+                "type": "dump_result", "columns": list(selected_columns),
+                "rows": [list(row) for row in rows],
+            })
+        else:
+            if operation not in {"databases", "tables", "columns"}:
+                raise ValueError("Unsupported SQLi explorer operation.")
+            result = enumerate_mysql_metadata(
+                endpoint_url, parameter, request,
+                union_columns=None, database_name=database_name or None,
+                table_name=table_name or None, payload_callback=report,
+                include_schemas=operation == "databases",
+                include_tables=operation in {"databases", "tables"},
+            )
+            event_queue.put({
+                "type": "metadata_result",
+                "database_name": result.database_name,
+                "schemas": list(result.schemas),
+                "tables": list(result.tables),
+                "columns": [{"name": name, "type": data_type} for name, data_type in result.columns],
+                "evidence": list(result.evidence),
+            })
         event_queue.put({
             "type": "completed", "target_url": target.target_url,
             "skipped_out_of_scope": 0,

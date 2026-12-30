@@ -34,6 +34,8 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QTabWidget,
     QTextEdit,
     QTextBrowser,
@@ -466,178 +468,151 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 8, 0, 0)
         title = QLabel("SQL Injection Workbench")
         title.setObjectName("sectionTitle")
-        intro = QLabel(
-            "Load a candidate from Findings or enter an authorized GET/POST endpoint and parameter directly. "
-            "SQLi assessment does not require a prior crawl."
-        )
+        intro = QLabel("Havij-style SQLi database explorer · SWARM discovers the injection shape and builds each query automatically.")
         intro.setWordWrap(True)
         intro.setObjectName("muted")
         layout.addWidget(title)
         layout.addWidget(intro)
 
-        request_card = QFrame()
-        request_card.setObjectName("contentCard")
-        request_layout = QVBoxLayout(request_card)
-        request_line = QHBoxLayout()
+        context_card = QFrame()
+        context_card.setObjectName("contentCard")
+        context_layout = QVBoxLayout(context_card)
+        context_line = QHBoxLayout()
         self.sqli_method = QComboBox()
         self.sqli_method.addItems(["GET", "POST"])
         self.sqli_url = QLineEdit()
-        self.sqli_url.setPlaceholderText("Selected endpoint URL")
-        request_line.addWidget(self.sqli_method)
-        request_line.addWidget(self.sqli_url, 1)
-        request_layout.addLayout(request_line)
-
+        self.sqli_url.setPlaceholderText("Authorized injection endpoint")
         self.sqli_parameter = QLineEdit()
-        self.sqli_parameter.setPlaceholderText("Parameter to assess")
-        request_layout.addWidget(self.sqli_parameter)
-        self.sqli_post_fields = QWidget()
-        post_layout = QVBoxLayout(self.sqli_post_fields)
-        post_layout.setContentsMargins(0, 0, 0, 0)
-        self.sqli_form_page_url = QLineEdit()
-        self.sqli_form_page_url.setPlaceholderText("POST form page URL (optional; defaults to endpoint)")
-        post_layout.addWidget(self.sqli_form_page_url)
-        self.sqli_headers = QTextEdit()
-        self.sqli_headers.setPlaceholderText("Request headers (one Header: value per line)")
-        self.sqli_headers.setMaximumHeight(90)
-        post_layout.addWidget(self.sqli_headers)
-        self.sqli_body = QTextEdit()
-        self.sqli_body.setPlaceholderText("POST request body (form or JSON)")
-        self.sqli_body.setMaximumHeight(110)
-        post_layout.addWidget(self.sqli_body)
-        request_layout.addWidget(self.sqli_post_fields)
-        self.sqli_method.currentTextChanged.connect(self._update_sqli_method_fields)
+        self.sqli_parameter.setPlaceholderText("Injection parameter")
+        context_line.addWidget(self.sqli_method)
+        context_line.addWidget(self.sqli_url, 4)
+        context_line.addWidget(self.sqli_parameter, 1)
+        context_layout.addLayout(context_line)
         self.sqli_cookie = QLineEdit()
-        self.sqli_cookie.setPlaceholderText("Optional Cookie header (not saved)")
-        request_layout.addWidget(self.sqli_cookie)
-        layout.addWidget(request_card)
+        self.sqli_cookie.setPlaceholderText("Optional session Cookie header · memory only")
+        context_layout.addWidget(self.sqli_cookie)
+        self.sqli_method.currentTextChanged.connect(self._update_sqli_method_fields)
+        layout.addWidget(context_card)
 
-        replay_actions = QHBoxLayout()
-        self.sqli_send_button = QPushButton("Send Request")
-        self.sqli_send_button.setObjectName("primaryButton")
-        self.sqli_send_button.clicked.connect(self._send_sqli_request)
-        replay_actions.addWidget(self.sqli_send_button)
-        replay_actions.addWidget(QLabel("Manual replay · no redirects · response not saved"))
-        replay_actions.addStretch()
-        layout.addLayout(replay_actions)
+        toolbar = QHBoxLayout()
+        self.sqli_assess_button = QPushButton("Detect SQLi")
+        self.sqli_assess_button.setObjectName("primaryButton")
+        self.sqli_assess_button.clicked.connect(self._handle_sqli_assess_button)
+        self.sqli_get_databases_button = QPushButton("Get Databases")
+        self.sqli_get_tables_button = QPushButton("Get Tables")
+        self.sqli_get_columns_button = QPushButton("Get Columns")
+        self.sqli_dump_button = QPushButton("Dump Data")
+        self.sqli_clear_button = QPushButton("Clear")
+        for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
+            button.setObjectName("secondaryButton")
+        toolbar.addWidget(self.sqli_assess_button)
+        toolbar.addWidget(self.sqli_get_databases_button)
+        toolbar.addWidget(self.sqli_get_tables_button)
+        toolbar.addWidget(self.sqli_get_columns_button)
+        toolbar.addWidget(self.sqli_dump_button)
+        toolbar.addStretch()
+        toolbar.addWidget(self.sqli_clear_button)
+        layout.addLayout(toolbar)
+        self.sqli_get_databases_button.clicked.connect(lambda: self._start_sqli_explorer("databases"))
+        self.sqli_get_tables_button.clicked.connect(lambda: self._start_sqli_explorer("tables"))
+        self.sqli_get_columns_button.clicked.connect(lambda: self._start_sqli_explorer("columns"))
+        self.sqli_dump_button.clicked.connect(lambda: self._start_sqli_explorer("dump"))
+        self.sqli_clear_button.clicked.connect(self._clear_sqli_request)
+        for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
+            button.setEnabled(False)
 
-        # Keep the response and assessment workspaces side by side. The
-        # splitter can be resized by the operator and collapses to a vertical
-        # arrangement on narrow windows without hiding either workflow.
-        from PySide6.QtWidgets import QSplitter
-        self.sqli_workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.sqli_workspace_splitter.setObjectName("sqliWorkspaceSplitter")
-        self.sqli_workspace_splitter.setChildrenCollapsible(False)
+        explorer_splitter = QSplitter(Qt.Orientation.Horizontal)
+        explorer_splitter.setObjectName("sqliWorkspaceSplitter")
+        explorer_splitter.setChildrenCollapsible(False)
+        tree_panel = QFrame()
+        tree_panel.setObjectName("contentCard")
+        tree_layout = QVBoxLayout(tree_panel)
+        tree_layout.addWidget(QLabel("DATABASES / TABLES / COLUMNS"))
+        self.sqli_metadata_tree = QTreeWidget()
+        self.sqli_metadata_tree.setObjectName("sqliMetadataTree")
+        self.sqli_metadata_tree.setHeaderLabels(["Database / Table / Column", "Details"])
+        self.sqli_metadata_tree.setAlternatingRowColors(True)
+        tree_layout.addWidget(self.sqli_metadata_tree, 1)
+        data_panel = QFrame()
+        data_panel.setObjectName("contentCard")
+        data_layout = QVBoxLayout(data_panel)
+        data_layout.addWidget(QLabel("RESULTS / DUMP DATA"))
+        self.sqli_metadata_table = QTableWidget(0, 0)
+        self.sqli_metadata_table.setObjectName("sqliMetadataResults")
+        self.sqli_metadata_table.setAlternatingRowColors(True)
+        self.sqli_metadata_table.horizontalHeader().setStretchLastSection(True)
+        data_layout.addWidget(self.sqli_metadata_table, 1)
+        explorer_splitter.addWidget(tree_panel)
+        explorer_splitter.addWidget(data_panel)
+        explorer_splitter.setStretchFactor(0, 2)
+        explorer_splitter.setStretchFactor(1, 3)
+        explorer_splitter.setSizes([380, 650])
+        layout.addWidget(explorer_splitter, 1)
 
-        response_panel = QWidget()
-        response_layout = QVBoxLayout(response_panel)
-        response_layout.setContentsMargins(0, 0, 6, 0)
-        response_layout.addWidget(QLabel("Response preview"))
+        self.sqli_lower_tabs = QTabWidget()
+        self.sqli_activity = QListWidget()
+        self.sqli_activity.setObjectName("scanActivity")
+        self.sqli_activity.setAlternatingRowColors(True)
+        self.sqli_activity.setMinimumHeight(110)
+        self.sqli_lower_tabs.addTab(self.sqli_activity, "Activity")
+        response_page = QWidget()
+        response_layout = QVBoxLayout(response_page)
         self.sqli_response_tabs = QTabWidget()
         self.sqli_response_tabs.setObjectName("sqliResponseTabs")
-        self.sqli_response_tabs.setMinimumHeight(260)
         self.sqli_response_headers = QTextEdit()
         self.sqli_response_headers.setObjectName("sqliResponseHeaders")
         self.sqli_response_headers.setReadOnly(True)
-        self.sqli_response_headers.setPlaceholderText("Response status and headers appear here.")
         self.sqli_response_body = QTextEdit()
         self.sqli_response_body.setObjectName("sqliResponseBody")
         self.sqli_response_body.setReadOnly(True)
-        self.sqli_response_body.setPlaceholderText("Response body appears here.")
         self.sqli_response_preview = QTextBrowser()
         self.sqli_response_preview.setObjectName("sqliResponsePreview")
         self.sqli_response_preview.setReadOnly(True)
         self.sqli_response_preview.setOpenLinks(False)
         self.sqli_response_preview.setOpenExternalLinks(False)
-        self.sqli_response_preview.setPlaceholderText("A safe visual rendering of the last HTML response appears here.")
         self.sqli_reveal_headers = QCheckBox("Reveal sensitive response header values (memory only)")
         self.sqli_reveal_headers.setChecked(True)
         response_layout.addWidget(self.sqli_reveal_headers)
         self.sqli_response_tabs.addTab(self.sqli_response_headers, "Headers")
         self.sqli_response_tabs.addTab(self.sqli_response_body, "Body")
         self.sqli_response_tabs.addTab(self.sqli_response_preview, "Preview")
-        response_layout.addWidget(self.sqli_response_tabs, 1)
-        response_layout.addWidget(QLabel("Recent request history (metadata only)"))
-        self.sqli_history = QListWidget()
-        self.sqli_history.setMinimumHeight(54)
-        self.sqli_history.setMaximumHeight(100)
-        response_layout.addWidget(self.sqli_history)
+        response_layout.addWidget(self.sqli_response_tabs)
+        self.sqli_lower_tabs.addTab(response_page, "HTTP Response")
 
-        assessment_panel = QWidget()
-        assessment_layout = QVBoxLayout(assessment_panel)
-        assessment_layout.setContentsMargins(6, 0, 0, 0)
-        actions = QHBoxLayout()
-        self.sqli_assess_button = QPushButton("Start SQLi Assessment")
-        self.sqli_assess_button.setObjectName("primaryButton")
-        self.sqli_assess_button.clicked.connect(self._handle_sqli_assess_button)
-        self.sqli_clear_button = QPushButton("Clear Request")
-        self.sqli_clear_button.clicked.connect(self._clear_sqli_request)
-        actions.addWidget(self.sqli_assess_button)
-        actions.addWidget(self.sqli_clear_button)
-        actions.addStretch()
-        assessment_layout.addLayout(actions)
-        assessment_layout.addWidget(QLabel("SQLi activity"))
-        self.sqli_activity = QListWidget()
-        self.sqli_activity.setObjectName("scanActivity")
-        self.sqli_activity.setAlternatingRowColors(True)
-        self.sqli_activity.setMinimumHeight(220)
-        assessment_layout.addWidget(self.sqli_activity, 1)
-        self.sqli_result = QLabel(
-            "Enter an authorized endpoint and parameter, or load a candidate from Findings."
-        )
+        advanced_page = QWidget()
+        advanced_layout = QVBoxLayout(advanced_page)
+        self.sqli_form_page_url = QLineEdit()
+        self.sqli_form_page_url.setPlaceholderText("POST form page URL (optional)")
+        self.sqli_headers = QTextEdit()
+        self.sqli_headers.setPlaceholderText("Advanced request headers · one Header: value per line")
+        self.sqli_headers.setMaximumHeight(70)
+        self.sqli_body = QTextEdit()
+        self.sqli_body.setPlaceholderText("Advanced POST body (form or JSON)")
+        self.sqli_body.setMaximumHeight(90)
+        self.sqli_post_fields = QWidget()
+        post_layout = QVBoxLayout(self.sqli_post_fields)
+        post_layout.setContentsMargins(0, 0, 0, 0)
+        post_layout.addWidget(self.sqli_form_page_url)
+        post_layout.addWidget(self.sqli_headers)
+        post_layout.addWidget(self.sqli_body)
+        advanced_layout.addWidget(self.sqli_post_fields)
+        self.sqli_send_button = QPushButton("Send Manual Request")
+        self.sqli_send_button.clicked.connect(self._send_sqli_request)
+        advanced_layout.addWidget(self.sqli_send_button)
+        self.sqli_history = QListWidget()
+        self.sqli_history.setMaximumHeight(70)
+        advanced_layout.addWidget(QLabel("Recent request history · metadata only"))
+        advanced_layout.addWidget(self.sqli_history)
+        self.sqli_lower_tabs.addTab(advanced_page, "Advanced Request")
+        layout.addWidget(self.sqli_lower_tabs)
+        self.sqli_result = QLabel("Load an authorized SQLi candidate from Findings, then click Detect SQLi or Get Databases.")
         self.sqli_result.setObjectName("statusPanel")
         self.sqli_result.setWordWrap(True)
-        assessment_layout.addWidget(self.sqli_result)
-
-        metadata_card = QFrame()
-        metadata_card.setObjectName("metadataEnumerationCard")
-        metadata_layout = QVBoxLayout(metadata_card)
-        metadata_layout.addWidget(QLabel("MySQL metadata enumeration · operator initiated"))
-        metadata_fields = QFormLayout()
-        self.sqli_database_name = QComboBox()
-        self.sqli_database_name.setPlaceholderText("Select an enumerated database/schema")
-        self.sqli_table_name = QComboBox()
-        self.sqli_table_name.setPlaceholderText("Select an enumerated table to inspect columns")
-        self.sqli_union_columns = QLineEdit()
-        self.sqli_union_columns.setReadOnly(True)
-        self.sqli_union_columns.setPlaceholderText("Verified UNION column count")
-        self.sqli_union_columns.setMaximumWidth(150)
-        metadata_fields.addRow("Database", self.sqli_database_name)
-        metadata_fields.addRow("Table", self.sqli_table_name)
-        metadata_fields.addRow("UNION columns", self.sqli_union_columns)
-        metadata_layout.addLayout(metadata_fields)
-        self.sqli_metadata_button = QPushButton("Enumerate MySQL Metadata")
-        self.sqli_metadata_button.setObjectName("secondaryButton")
-        self.sqli_metadata_button.clicked.connect(self._start_sqli_metadata_enumeration)
-        self.sqli_metadata_button.setEnabled(False)
-        metadata_layout.addWidget(self.sqli_metadata_button)
-        self.sqli_metadata_table = QTableWidget(0, 2)
-        self.sqli_metadata_table.setObjectName("sqliMetadataResults")
-        self.sqli_metadata_table.setHorizontalHeaderLabels(["Object", "Type / Details"])
-        self.sqli_metadata_table.horizontalHeader().setStretchLastSection(True)
-        self.sqli_metadata_table.setMinimumHeight(130)
-        metadata_layout.addWidget(self.sqli_metadata_table)
-        self.sqli_database_name.currentTextChanged.connect(self._on_sqli_database_changed)
-        assessment_layout.addWidget(metadata_card)
-
-        self.sqli_workspace_splitter.addWidget(response_panel)
-        self.sqli_workspace_splitter.addWidget(assessment_panel)
-        self.sqli_workspace_splitter.setStretchFactor(0, 3)
-        self.sqli_workspace_splitter.setStretchFactor(1, 2)
-        self.sqli_workspace_splitter.setSizes([600, 420])
-        layout.addWidget(self.sqli_workspace_splitter, 1)
+        layout.addWidget(self.sqli_result)
         self._sqli_context: dict[str, str] | None = None
+        self._sqli_explorer_operation = "databases"
         self._update_sqli_method_fields(self.sqli_method.currentText())
-
-        # The Workbench exceeds the height of common Kali laptop viewports.
-        # A scroll area keeps every control reachable instead of clipping content.
-        scroll = QScrollArea()
-        scroll.setObjectName("sqliWorkbenchScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(page)
-        return scroll
-
+        return page
     def _update_sqli_method_fields(self, method: str) -> None:
         self.sqli_post_fields.setVisible(method == "POST")
 
@@ -714,20 +689,13 @@ class MainWindow(QMainWindow):
         self.sqli_form_page_url.setText(form_page_url if isinstance(form_page_url, str) else "")
         self.sqli_url.setText(request_url)
         self.sqli_parameter.setText(parameter)
-        self.sqli_database_name.blockSignals(True)
-        self.sqli_database_name.clear()
-        if finding.get("database_name"):
-            self.sqli_database_name.addItem(finding["database_name"])
-        self.sqli_database_name.blockSignals(False)
-        self.sqli_union_columns.setText(finding.get("union_columns", ""))
-        metadata_ready = (
-            method == "GET" and bool(finding.get("id"))
-            and bool(finding.get("database_name"))
-            and bool(finding.get("union_columns"))
-        )
-        self.sqli_metadata_button.setEnabled(metadata_ready)
-        self.sqli_table_name.clear()
+        self.sqli_metadata_tree.clear()
         self.sqli_metadata_table.setRowCount(0)
+        explorer_ready = method == "GET" and bool(finding.get("id") and parameter and request_url)
+        self.sqli_get_databases_button.setEnabled(explorer_ready)
+        self.sqli_get_tables_button.setEnabled(False)
+        self.sqli_get_columns_button.setEnabled(False)
+        self.sqli_dump_button.setEnabled(False)
         self.sqli_headers.clear()
         self.sqli_body.clear()
         self.sqli_cookie.clear()
@@ -751,35 +719,54 @@ class MainWindow(QMainWindow):
         for name, button in self.tool_buttons.items():
             button.setChecked(name == "SQLi")
 
+    def _selected_sqli_tree_node(self):
+        item = self.sqli_metadata_tree.currentItem()
+        if item is None:
+            return None, "", ""
+        return item, str(item.data(0, Qt.ItemDataRole.UserRole) or ""), str(item.data(0, Qt.ItemDataRole.UserRole + 1) or "")
+
     def _start_sqli_metadata_enumeration(self) -> None:
-        """Start explicitly confirmed, bounded MySQL metadata-only enumeration."""
+        self._start_sqli_explorer("databases")
+
+    def _start_sqli_explorer(self, operation: str) -> None:
+        """Run one click-driven SQLi database explorer operation."""
         if self._scan_process is not None:
             QMessageBox.warning(self, "Scanner busy", "Wait for the current assessment to finish.")
             return
         context = self._sqli_context or {}
         endpoint = self.sqli_url.text().strip()
         parameter = self.sqli_parameter.text().strip()
-        database_name = self.sqli_database_name.currentText().strip()
-        table_name = self.sqli_table_name.currentText().strip() or None
+        item, node_kind, node_value = self._selected_sqli_tree_node()
+        if operation == "dump" and node_kind == "column" and item is not None:
+            item = item.parent()
+            node_kind = "table"
+            node_value = str(item.data(0, Qt.ItemDataRole.UserRole + 1) or "") if item else ""
+        database_name = node_value if node_kind == "database" else ""
+        table_name = node_value if node_kind == "table" else ""
+        if operation in {"columns", "dump"} and item is not None and node_kind == "table":
+            parent = item.parent()
+            database_name = str(parent.data(0, Qt.ItemDataRole.UserRole + 1) or "") if parent else ""
+        if operation == "tables" and node_kind != "database":
+            self.sqli_result.setText("Select a database in the explorer tree first.")
+            return
+        if operation in {"columns", "dump"} and node_kind != "table":
+            self.sqli_result.setText("Select a table in the explorer tree first.")
+            return
+        selected_columns = ()
+        if operation == "dump" and item is not None:
+            selected_columns = tuple(
+                str(item.child(index).data(0, Qt.ItemDataRole.UserRole + 1))
+                for index in range(item.childCount())
+                if item.child(index).data(0, Qt.ItemDataRole.UserRole) == "column"
+                and item.child(index).checkState(0) == Qt.CheckState.Checked
+            )
         try:
-            union_columns = int(self.sqli_union_columns.text().strip())
-            if not context.get("target_id") or not endpoint or not parameter:
-                raise ValueError("Load a verified SQLi finding with an observed GET parameter first.")
-            if (
-                not context.get("id")
-                or not re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database_name)
-            ):
-                raise ValueError("Select a SQLi finding with validated current-database metadata.")
-            if not 1 <= union_columns <= 5:
-                raise ValueError("No verified UNION column count is available for this finding.")
-            if table_name and (
-                len(table_name.encode("utf-8")) > 64
-                or table_name not in {
-                    self.sqli_table_name.itemText(index)
-                    for index in range(self.sqli_table_name.count())
-                }
-            ):
-                raise ValueError("Select a table already returned by metadata enumeration.")
+            if operation == "dump" and not selected_columns:
+                raise ValueError("Select at least one column under the chosen table before dumping.")
+            if not context.get("target_id") or not context.get("id") or not endpoint or not parameter:
+                raise ValueError("Load a SQLi candidate from Findings before using the database explorer.")
+            if self.sqli_method.currentText() != "GET":
+                raise ValueError("The database explorer currently requires a discovered GET query parameter.")
             parts = urlsplit(endpoint)
             if parts.scheme not in {"http", "https"} or not parts.netloc:
                 raise ValueError("Enter a valid HTTP(S) endpoint.")
@@ -798,46 +785,41 @@ class MainWindow(QMainWindow):
                     raise ValueError("A confirmed authorization record is required.")
                 target = ScannerTarget.from_url(target_record.base_url)
                 self._validate_scanner_url(target, endpoint)
-                target_url = target_record.base_url
-                target_id = target_record.id
-                project_id = target_record.project_id
-                authorization_id = authorization.id
+                target_url, target_id = target_record.base_url, target_record.id
+                project_id, authorization_id = target_record.project_id, authorization.id
         except (ValueError, ScopeViolation) as exc:
-            self.sqli_result.setText(f"Metadata enumeration unavailable: {exc}")
+            self.sqli_result.setText(f"Database explorer unavailable: {exc}")
             return
-
-        scope = f"database '{database_name}'" + (f", table '{table_name}'" if table_name else "")
+        scope = database_name if database_name else "all visible databases"
+        if operation == "columns":
+            scope += "." + table_name
         answer = QMessageBox.question(
-            self, "Confirm MySQL metadata enumeration",
-            f"Enumerate schema metadata for {scope} at {endpoint}? "
-            "This performs bounded, repeatable SELECTs against information_schema only. "
-            "It does not retrieve application-table rows or modify data.",
+            self, "Confirm SQLi database enumeration",
+            f"Run {operation} enumeration against {scope} at {endpoint}? "
+            "SWARM will infer the UNION shape automatically and use bounded read-only metadata queries.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-
         from swarm.gui.scanner_worker import sqli_metadata_process_entry
         worker_context = multiprocessing.get_context("spawn")
         self._scan_queue = worker_context.Queue(maxsize=32)
         credential_receiver, credential_sender = worker_context.Pipe(duplex=False)
-        self._scan_target = target
-        self._scan_target_id = target_id
-        self._scan_project_id = project_id
-        self._scan_authorization_id = authorization_id
+        self._scan_target, self._scan_target_id = target, target_id
+        self._scan_project_id, self._scan_authorization_id = project_id, authorization_id
         self._sqli_assessment_parameter = parameter
+        self._sqli_explorer_operation = operation
         self._scan_process = worker_context.Process(
             target=sqli_metadata_process_entry,
-            args=(
-                self._scan_queue, self.settings.model_dump(mode="python"),
-                target_url, endpoint, parameter, union_columns, database_name,
-                table_name, credential_receiver,
-            ),
-            name="swarm-mysql-metadata-enumeration", daemon=True,
+            args=(self._scan_queue, self.settings.model_dump(mode="python"), target_url, endpoint, parameter,
+                  operation, database_name, table_name, selected_columns, credential_receiver),
+            name="swarm-sqli-database-explorer", daemon=True,
         )
-        self.sqli_activity.addItem(f"METADATA · Starting bounded enumeration for {scope}...")
-        self.sqli_metadata_button.setEnabled(False)
+        self.sqli_activity.addItem(f"EXPLORER · Starting {operation} enumeration for {scope}...")
+        self.sqli_metadata_tree.setEnabled(False)
+        for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
+            button.setEnabled(False)
         try:
             self._scan_process.start()
             credential_receiver.close()
@@ -850,58 +832,102 @@ class MainWindow(QMainWindow):
                 credential_sender.close()
             except Exception:
                 pass
-            self.sqli_metadata_button.setEnabled(True)
             self._finish_scan_error(type(exc).__name__)
             return
         self._scan_timer.start()
 
     def _display_sqli_metadata(self, event: dict) -> None:
-        """Render only validated schema/table/column metadata returned by the worker."""
+        """Update the tree from bounded, validated metadata results."""
         database = event.get("database_name")
         schemas, tables, columns = event.get("schemas"), event.get("tables"), event.get("columns")
-        if (not isinstance(database, str) or not re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database)
-                or not isinstance(schemas, list) or len(schemas) > 50
-                or not isinstance(tables, list) or len(tables) > 100
-                or not isinstance(columns, list) or len(columns) > 100):
-            raise ValueError("Invalid metadata result.")
-        rows = []
-        for label, values in (("SCHEMA", schemas), ("TABLE", tables)):
-            for value in values:
-                if not isinstance(value, str) or not value or len(value) > 128:
-                    raise ValueError("Invalid metadata object name.")
-                rows.append((f"{label} · {value}", ""))
-        for column in columns:
-            if (not isinstance(column, dict) or not isinstance(column.get("name"), str)
-                    or not isinstance(column.get("type"), str) or not column["name"]
-                    or not column["type"] or len(column["name"]) > 128 or len(column["type"]) > 128):
-                raise ValueError("Invalid metadata column.")
-            rows.append((f"COLUMN · {column['name']}", column["type"]))
-        self.sqli_database_name.blockSignals(True)
-        selected_database = self.sqli_database_name.currentText()
-        self.sqli_database_name.clear()
-        self.sqli_database_name.addItems(schemas)
-        if database not in schemas:
-            self.sqli_database_name.addItem(database)
-        self.sqli_database_name.setCurrentText(selected_database if selected_database in schemas else database)
-        self.sqli_database_name.blockSignals(False)
-        self.sqli_table_name.clear()
-        self.sqli_table_name.addItems(tables)
-        self.sqli_metadata_table.setRowCount(len(rows))
-        for index, (name, details) in enumerate(rows):
-            self.sqli_metadata_table.setItem(index, 0, QTableWidgetItem(name))
-            self.sqli_metadata_table.setItem(index, 1, QTableWidgetItem(details))
-        self.sqli_activity.addItem(
-            f"METADATA · {database}: {len(schemas)} schemas, {len(tables)} tables, {len(columns)} columns."
-        )
-        self.sqli_result.setText(
-            f"MySQL metadata enumeration completed for '{database}'. "
-            "Only information_schema metadata was queried; application rows were not retrieved."
-        )
+        if not isinstance(database, str) or not database or len(database.encode("utf-8")) > 64 or any(ord(char) < 32 for char in database):
+            raise ValueError("Invalid current database result.")
+        if not isinstance(schemas, list) or len(schemas) > 50 or not isinstance(tables, list) or len(tables) > 100 or not isinstance(columns, list) or len(columns) > 100:
+            raise ValueError("Invalid metadata result limits.")
+        operation = getattr(self, "_sqli_explorer_operation", "databases")
+        if operation == "databases":
+            self.sqli_metadata_tree.clear()
+            for name in schemas:
+                if not isinstance(name, str) or not name or len(name) > 128:
+                    raise ValueError("Invalid database name.")
+                node = QTreeWidgetItem([name, "DATABASE / SCHEMA"])
+                node.setData(0, Qt.ItemDataRole.UserRole, "database")
+                node.setData(0, Qt.ItemDataRole.UserRole + 1, name)
+                self.sqli_metadata_tree.addTopLevelItem(node)
+            self.sqli_metadata_tree.expandAll()
+            self.sqli_get_tables_button.setEnabled(True)
+            self.sqli_result.setText(f"Database discovery complete: {len(schemas)} visible databases/schemas.")
+        elif operation == "tables":
+            selected, kind, selected_name = self._selected_sqli_tree_node()
+            database_name = selected_name if kind == "database" else database
+            parent = selected if kind == "database" else None
+            if parent is None:
+                matches = self.sqli_metadata_tree.findItems(database_name, Qt.MatchFlag.MatchExactly, 0)
+                parent = next((node for node in matches if node.data(0, Qt.ItemDataRole.UserRole) == "database"), None)
+            if parent is None:
+                parent = QTreeWidgetItem([database_name, "DATABASE / SCHEMA"])
+                parent.setData(0, Qt.ItemDataRole.UserRole, "database")
+                parent.setData(0, Qt.ItemDataRole.UserRole + 1, database_name)
+                self.sqli_metadata_tree.addTopLevelItem(parent)
+            for index in range(parent.childCount() - 1, -1, -1):
+                parent.removeChild(parent.child(index))
+            for name in tables:
+                if not isinstance(name, str) or not name or len(name) > 128:
+                    raise ValueError("Invalid table name.")
+                child = QTreeWidgetItem([name, "TABLE"])
+                child.setData(0, Qt.ItemDataRole.UserRole, "table")
+                child.setData(0, Qt.ItemDataRole.UserRole + 1, name)
+                parent.addChild(child)
+            parent.setExpanded(True)
+            self.sqli_get_columns_button.setEnabled(True)
+            self.sqli_result.setText(f"Table discovery complete: {len(tables)} tables in {database_name}.")
+        elif operation == "columns":
+            selected, kind, table_name = self._selected_sqli_tree_node()
+            if kind != "table" or selected is None:
+                raise ValueError("Selected table context changed during enumeration.")
+            for index in range(selected.childCount() - 1, -1, -1):
+                selected.removeChild(selected.child(index))
+            self.sqli_metadata_table.setColumnCount(2)
+            self.sqli_metadata_table.setHorizontalHeaderLabels(["Column", "Type"])
+            self.sqli_metadata_table.setRowCount(len(columns))
+            for index, column in enumerate(columns):
+                if not isinstance(column, dict) or not isinstance(column.get("name"), str) or not isinstance(column.get("type"), str):
+                    raise ValueError("Invalid column metadata.")
+                name, data_type = column["name"], column["type"]
+                if not name or len(name) > 128 or not data_type or len(data_type) > 128:
+                    raise ValueError("Invalid column metadata bounds.")
+                child = QTreeWidgetItem([name, data_type])
+                child.setData(0, Qt.ItemDataRole.UserRole, "column")
+                child.setData(0, Qt.ItemDataRole.UserRole + 1, name)
+                child.setFlags(child.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                child.setCheckState(0, Qt.CheckState.Checked)
+                selected.addChild(child)
+                self.sqli_metadata_table.setItem(index, 0, QTableWidgetItem(name))
+                self.sqli_metadata_table.setItem(index, 1, QTableWidgetItem(data_type))
+            selected.setExpanded(True)
+            self.sqli_dump_button.setEnabled(bool(columns))
+            self.sqli_result.setText(f"Column discovery complete: {len(columns)} columns in {table_name}.")
+        self.sqli_activity.addItem(f"EXPLORER · {operation}: {len(schemas)} databases, {len(tables)} tables, {len(columns)} columns returned.")
 
-    def _on_sqli_database_changed(self, _database: str) -> None:
-        """Changing schema invalidates the prior table list until it is enumerated."""
-        self.sqli_table_name.clear()
-        self.sqli_metadata_table.setRowCount(0)
+    def _display_sqli_dump_result(self, event: dict) -> None:
+        columns, rows = event.get("columns"), event.get("rows")
+        if not isinstance(columns, list) or not 1 <= len(columns) <= 5 or not isinstance(rows, list) or len(rows) > 50:
+            raise ValueError("Invalid bounded dump result.")
+        if any(not isinstance(name, str) or not name or len(name) > 128 for name in columns):
+            raise ValueError("Invalid dump column names.")
+        self.sqli_metadata_table.clear()
+        self.sqli_metadata_table.setColumnCount(len(columns))
+        self.sqli_metadata_table.setHorizontalHeaderLabels(columns)
+        self.sqli_metadata_table.setRowCount(len(rows))
+        for row_index, row in enumerate(rows):
+            if not isinstance(row, list) or len(row) != len(columns):
+                raise ValueError("Invalid dump row shape.")
+            for column_index, value in enumerate(row):
+                if not isinstance(value, str) or len(value) > 4096:
+                    raise ValueError("Invalid dump cell size.")
+                self.sqli_metadata_table.setItem(row_index, column_index, QTableWidgetItem(value))
+        self.sqli_result.setText(f"Dump completed: {len(rows)} rows from {len(columns)} selected columns. Treat this data as sensitive.")
+        self.sqli_activity.addItem(f"DUMP · Retrieved {len(rows)} bounded rows.")
 
     def _clear_sqli_request(self) -> None:
         if self._request_replay_thread is not None and self._request_replay_thread.isRunning():
@@ -916,11 +942,10 @@ class MainWindow(QMainWindow):
         self.sqli_cookie.clear()
         self.sqli_activity.clear()
         self.sqli_result.setText("Request cleared.")
-        self.sqli_database_name.clear()
-        self.sqli_table_name.clear()
-        self.sqli_union_columns.clear()
+        self.sqli_metadata_tree.clear()
         self.sqli_metadata_table.setRowCount(0)
-        self.sqli_metadata_button.setEnabled(False)
+        for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
+            button.setEnabled(False)
         self.sqli_assess_button.setText("Start SQLi Assessment")
         self.sqli_assess_button.setEnabled(True)
 
@@ -2045,6 +2070,12 @@ class MainWindow(QMainWindow):
                 except ValueError:
                     self._finish_scan_error("InvalidMetadataResult")
                     return
+            elif event.get("type") == "dump_result":
+                try:
+                    self._display_sqli_dump_result(event)
+                except ValueError:
+                    self._finish_scan_error("InvalidDumpResult")
+                    return
             elif event.get("type") == "completed":
                 self._persist_scanner_result(event)
                 return
@@ -2909,12 +2940,25 @@ class MainWindow(QMainWindow):
         self._scan_authorization_id = None
         self._sqli_assessment_parameter = None
         self.sqli_assess_button.setText("Start SQLi Assessment")
-        if hasattr(self, "sqli_metadata_button"):
+        if hasattr(self, "sqli_get_databases_button"):
+            self.sqli_metadata_tree.setEnabled(True)
             context = self._sqli_context or {}
-            self.sqli_metadata_button.setEnabled(
-                self.sqli_method.currentText() == "GET"
-                and bool(context.get("id") and context.get("database_name") and context.get("union_columns"))
+            ready = self.sqli_method.currentText() == "GET" and bool(context.get("id") and context.get("parameter"))
+            item, kind, _value = self._selected_sqli_tree_node()
+            if kind == "column" and item is not None:
+                item = item.parent()
+                kind = "table"
+            self.sqli_get_databases_button.setEnabled(ready)
+            self.sqli_get_tables_button.setEnabled(ready and kind == "database")
+            self.sqli_get_columns_button.setEnabled(ready and kind == "table")
+            has_checked_column = bool(
+                item is not None and any(
+                    item.child(index).data(0, Qt.ItemDataRole.UserRole) == "column"
+                    and item.child(index).checkState(0) == Qt.CheckState.Checked
+                    for index in range(item.childCount())
+                )
             )
+            self.sqli_dump_button.setEnabled(ready and kind == "table" and has_checked_column)
         self.sqli_assess_button.setEnabled(True)
         self.start_button.setText("SWARM IT")
         self.start_button.setEnabled(True)

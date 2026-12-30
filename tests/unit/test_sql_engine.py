@@ -301,6 +301,57 @@ def test_mysql_metadata_enumeration_is_explicit_repeatable_and_metadata_only():
     assert all("LIMIT 50" in item or "LIMIT 100" in item for item in decoded)
 
 
+def test_mysql_metadata_enumeration_automatically_finds_union_shape_and_database():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import enumerate_mysql_metadata
+
+    url = "https://example.test/item?id=7"
+    calls = []
+
+    def request(candidate):
+        calls.append(candidate)
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if "SWARM_UNION_7F3A91" in payload:
+            body = b"SWARM_ENUM_7F3A91"
+        elif "SWARM_DATABASE_BEGIN" in payload:
+            body = b"SWARM_DATABASE_BEGIN:6d7574696c6c69646165:SWARM_DATABASE_END"
+        elif "SWARM_SCHEMAS:" in payload:
+            body = b"SWARM_SCHEMAS:696e666f726d6174696f6e5f736368656d61,6d7574696c6c69646165"
+        else:
+            body = b""
+        return response(candidate, body)
+
+    result = enumerate_mysql_metadata(url, "id", request, include_tables=False)
+    assert result.database_name == "mutillidae"
+    assert result.schemas == ("information_schema", "mutillidae")
+    assert len(calls) == 6
+
+
+def test_mysql_dump_is_explicit_bounded_and_repeatable():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import dump_mysql_table_data
+
+    url = "https://example.test/item?id=7"
+    seen = []
+    encoded = (b"1\x1fadmin").hex()
+
+    def request(candidate):
+        seen.append(candidate)
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if "SWARM_DUMP_BEGIN" in payload:
+            return response(candidate, f"SWARM_DUMP_BEGIN:{encoded}:SWARM_DUMP_END".encode())
+        return response(candidate)
+
+    rows = dump_mysql_table_data(
+        url, "id", request, database_name="mutillidae", table_name="users",
+        columns=("id", "username"), union_columns=2, max_rows=1,
+    )
+    assert rows == (("1", "admin"),)
+    payload = unquote_plus(parse_qs(urlsplit(seen[-1]).query)["id"][0])
+    assert "LIMIT 0,1" in payload
+    assert "SELECT *" not in payload
+
+
 def test_mysql_metadata_enumeration_rejects_reflected_query_without_result_marker():
     from swarm.engines.sql.engine import enumerate_mysql_metadata
 

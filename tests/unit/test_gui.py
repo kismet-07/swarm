@@ -179,7 +179,7 @@ def test_medium_finding_loads_matching_discovered_parameter_into_sqli(window):
 
     assert window.sqli_parameter.text() == "id"
     assert window.sqli_url.text() == "https://example.com/search"
-    assert not window.sqli_metadata_button.isEnabled()
+    assert not window.sqli_get_databases_button.isEnabled()
     assert window._sqli_context["parameter"] == "id"
 
 
@@ -938,57 +938,66 @@ def test_active_boolean_sql_evidence_rejects_nonrepeatable_worker_payload(window
 
 
 
-def test_sqli_workbench_exposes_operator_initiated_mysql_metadata_controls(window):
-    assert window.sqli_database_name.placeholderText()
-    assert window.sqli_table_name.placeholderText()
-    assert window.sqli_union_columns.isReadOnly()
-    assert window.sqli_metadata_button.text() == "Enumerate MySQL Metadata"
-    assert window.sqli_metadata_table.columnCount() == 2
-    assert window.sqli_metadata_table.horizontalHeaderItem(0).text() == "Object"
-    assert not window.sqli_metadata_button.isEnabled()
-    assert not window.sqli_database_name.isEditable()
-    assert window.sqli_union_columns.isReadOnly()
+def test_sqli_workbench_exposes_click_driven_database_explorer(window):
+    assert window.sqli_get_databases_button.text() == "Get Databases"
+    assert window.sqli_get_tables_button.text() == "Get Tables"
+    assert window.sqli_get_columns_button.text() == "Get Columns"
+    assert window.sqli_dump_button.text() == "Dump Data"
+    assert window.sqli_metadata_tree.headerItem().text(0) == "Database / Table / Column"
+    assert not window.sqli_get_databases_button.isEnabled()
 
 
-def test_sqli_metadata_result_is_rendered_as_schema_table_and_column_rows(window):
+def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
+    window._sqli_explorer_operation = "databases"
     window._display_sqli_metadata({
         "database_name": "mutillidae",
         "schemas": ["information_schema", "mutillidae"],
-        "tables": ["accounts", "users"],
+        "tables": [], "columns": [], "evidence": [],
+    })
+    assert window.sqli_metadata_tree.topLevelItemCount() == 2
+    database = window.sqli_metadata_tree.topLevelItem(1)
+    assert database.text(0) == "mutillidae"
+    window.sqli_metadata_tree.setCurrentItem(database)
+    window._sqli_explorer_operation = "tables"
+    window._display_sqli_metadata({
+        "database_name": "mutillidae", "schemas": [],
+        "tables": ["accounts", "users"], "columns": [], "evidence": [],
+    })
+    assert database.childCount() == 2
+    table = database.child(0)
+    assert table.text(0) == "accounts"
+    window.sqli_metadata_tree.setCurrentItem(table)
+    window._sqli_explorer_operation = "columns"
+    window._display_sqli_metadata({
+        "database_name": "mutillidae", "schemas": [], "tables": [],
         "columns": [{"name": "id", "type": "int"}, {"name": "username", "type": "varchar(64)"}],
         "evidence": [],
     })
-    assert window.sqli_metadata_table.rowCount() == 6
-    assert window.sqli_metadata_table.item(0, 0).text() == "SCHEMA · information_schema"
-    assert window.sqli_metadata_table.item(4, 0).text() == "COLUMN · id"
-    assert window.sqli_metadata_table.item(4, 1).text() == "int"
-    assert window.sqli_database_name.currentText() == "mutillidae"
-    assert window.sqli_database_name.count() == 2
-    assert window.sqli_table_name.count() == 2
-    assert "application rows were not retrieved" in window.sqli_result.text()
+    assert table.childCount() == 2
+    assert table.child(0).text(0) == "id"
+    assert table.child(0).checkState(0) == Qt.CheckState.Checked
+    assert window.sqli_dump_button.isEnabled()
+    assert window.sqli_metadata_table.rowCount() == 2
 
 
-def test_changing_selected_database_invalidates_previous_table_results(window):
-    window._display_sqli_metadata({
-        "database_name": "mutillidae",
-        "schemas": ["information_schema", "mutillidae", "dvwa"],
-        "tables": ["users", "accounts"],
-        "columns": [],
-        "evidence": [],
+def test_sqli_dump_result_is_rendered_as_data_grid(window):
+    window._display_sqli_dump_result({
+        "columns": ["id", "username"],
+        "rows": [["1", "admin"], ["2", "alice"]],
     })
-    assert window.sqli_table_name.count() == 2
-    window.sqli_database_name.setCurrentText("dvwa")
-    assert window.sqli_table_name.count() == 0
-    assert window.sqli_metadata_table.rowCount() == 0
+    assert window.sqli_metadata_table.rowCount() == 2
+    assert window.sqli_metadata_table.columnCount() == 2
+    assert window.sqli_metadata_table.item(0, 1).text() == "admin"
+    assert "Treat this data as sensitive" in window.sqli_result.text()
 
 
 def test_sqli_metadata_result_rejects_unbounded_or_malformed_names(window):
-    with pytest.raises(ValueError, match="Invalid metadata object name"):
+    with pytest.raises(ValueError, match="Invalid database name"):
+        window._sqli_explorer_operation = "databases"
         window._display_sqli_metadata({
             "database_name": "mutillidae", "schemas": ["x" * 129],
             "tables": [], "columns": [], "evidence": [],
         })
-
 
 def test_sqli_response_preview_has_headers_body_and_visual_preview_tabs(window):
     assert window.sqli_response_tabs.count() == 3
