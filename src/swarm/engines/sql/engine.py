@@ -431,6 +431,8 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
 
     # Boolean differential across the parameter's inferred input context.
     boolean_confirmed_pair: str | None = None
+    boolean_true_suffix: str | None = None
+    boolean_false_hash: str | None = None
     boolean_pairs = _boolean_pairs(context, vendor)
     for pair_name, true_suffix, false_suffix in boolean_pairs:
         true_value, false_value = selected + true_suffix, selected + false_suffix
@@ -471,8 +473,6 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         confirmed_variant=boolean_confirmed_pair,
     )
 
-    boolean_true_suffix: str | None = None
-    boolean_false_hash: str | None = None
     # Correlate newly introduced, repeatable DBMS error signatures.
     base_body = baseline.body.decode("utf-8", errors="replace")
     base_signals = analyze_sql_error_signals(base_body).signals
