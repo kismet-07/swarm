@@ -329,6 +329,9 @@ The checklist below is the implementation plan. Items remain unchecked until cod
 - [ ] Record a tagged baseline release after user acceptance.
 
 ### Strict two-phase scan lifecycle
+- [x] Refresh the `ck_security_finding_status` constraint in migration `0005` for databases that applied an earlier development version of migration `0004`; preserve existing findings and allow the documented `awaiting_verification` lifecycle state.
+- [x] Stream redacted Boolean payload evidence as Worker 2 emits it instead of buffering all payload messages until detection completes; auto-scroll the Scan Activity list after each received event batch.
+
 - [x] Lifecycle regression test uses a real asynchronous thread with start-order instrumentation; a synchronous fake thread would deadlock because the worker consumes a stop sentinel queued after `start()` returns.
 
 

@@ -150,6 +150,9 @@ def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
 
     def fake_boolean(*args, **kwargs):
         order.append("worker2_probe")
+        kwargs["payload_callback"](
+            "GET", "id", "1 OR 1=1", "true", 1, 200
+        )
         return None
 
     import threading
@@ -193,3 +196,14 @@ def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
     ]
     assert stages.index(("discovery", "completed")) < stages.index(("detection", "running"))
     assert ("detection", "waiting") in stages
+    payload_index = next(
+        i for i, item in enumerate(received)
+        if item.get("type") == "sqli_payload_evidence"
+    )
+    detection_done = next(
+        i for i, item in enumerate(received)
+        if item.get("type") == "worker_stage"
+        and item.get("worker") == "detection"
+        and item.get("state") == "completed"
+    )
+    assert payload_index < detection_done

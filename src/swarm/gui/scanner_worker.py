@@ -38,7 +38,6 @@ def scanner_process_entry(
     detection_queue = queue.Queue(maxsize=10001)
     stop_detection = object()
     detection_findings: list[Any] = []
-    observed_payloads: list[dict[str, Any]] = []
     detection_limits = {"parameters": 0, "requests": 0}
     stats = {
         "total": 0, "processed": 0, "checked": 0, "checked_get": 0,
@@ -80,11 +79,13 @@ def scanner_process_entry(
                 " OR 1=1", " OR 1=2", "' OR '1'='1", "' OR '1'='2", "'", '"',
             )
             suffix = next((item for item in suffixes if payload.endswith(item)), "")
-            observed_payloads.append({
-                "method": method, "parameter": parameter,
-                "payload": "<redacted>" + suffix, "condition": condition,
-                "repetition": repetition, "status": status_code,
-            })
+            if condition in {"true", "false"}:
+                event_queue.put({
+                    "type": "sqli_payload_evidence",
+                    "method": method, "parameter": parameter,
+                    "payload": "<redacted>" + suffix, "condition": condition,
+                    "repetition": repetition, "status": status_code,
+                })
 
         def report_progress(done: int, maximum: int, url: str, status: int) -> None:
             event_queue.put({
@@ -369,10 +370,6 @@ def scanner_process_entry(
             skipped_out_of_scope=result.skipped_out_of_scope,
             get_parameters=result.get_parameters, post_parameters=result.post_parameters,
         )
-
-        for item in observed_payloads:
-            if item["condition"] in {"true", "false"}:
-                event_queue.put({"type": "sqli_payload_evidence", **item})
 
         stage = "serialize_scan_result"
         event_queue.put({

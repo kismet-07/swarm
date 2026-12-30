@@ -1644,6 +1644,10 @@ class MainWindow(QMainWindow):
                 self._finish_scan_error(detail)
                 return
 
+        if received and self.scan_activity.count():
+            # Keep the newest Worker 1/Worker 2 event visible after each queue batch.
+            self.scan_activity.scrollToBottom()
+
         if self._scan_process is not None and not self._scan_process.is_alive() and not received:
             self._finish_scan_error("WorkerExitedWithoutResult")
 
