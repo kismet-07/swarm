@@ -113,8 +113,8 @@ def test_sqli_activity_is_selectable_text_without_copy_button(window, qt_app):
     cursor.select(cursor.SelectionType.Document)
     window.sqli_activity.setTextCursor(cursor)
     qt_app.processEvents()
-    assert window.sqli_activity.textCursor().selectedText().replace("\\u2029", "\\n") == (
-        "TECHNIQUE · BOOLEAN · CONFIRMED\\nFINAL SUMMARY · assessment complete"
+    assert window.sqli_activity.textCursor().selectedText().replace("\u2029", "\n") == (
+        "TECHNIQUE · BOOLEAN · CONFIRMED\nFINAL SUMMARY · assessment complete"
     )
 
 
