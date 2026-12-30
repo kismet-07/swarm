@@ -1651,7 +1651,7 @@ class MainWindow(QMainWindow):
                         and re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", value)
                     ):
                         database_name = value
-                            if (
+                    if (
                         evidence.get("detection") == "active_union_marker"
                         and evidence.get("marker_reflected") is True
                         and isinstance(evidence.get("column_count"), int)
