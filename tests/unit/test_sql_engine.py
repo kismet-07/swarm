@@ -265,7 +265,7 @@ def test_mysql_error_metadata_accepts_repeatable_xpath_database_value():
     )
     assert result.report["enumeration"]["confirmed"] is True
     assert result.report["enumeration"]["database_name"] == "mutillidae"
-    assert result.report["enumeration"]["error_metadata_requests_used"] == 2
+    assert result.report["techniques"]["enumeration"]["error_metadata_requests_used"] == 2
     assert any(
         '"technique":"error_based_metadata"' in finding.evidence_json
         for finding in result.findings
