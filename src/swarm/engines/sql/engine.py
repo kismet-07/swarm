@@ -505,6 +505,11 @@ def enumerate_mysql_metadata(
     if selected is None:
         raise ValueError("Selected parameter is absent from URL.")
     context = classify_parameter_context(parameter, selected)
+    if union_columns is not None and (
+        not isinstance(union_columns, int) or isinstance(union_columns, bool)
+        or not 1 <= union_columns <= MAX_UNION_COLUMNS
+    ):
+        raise ValueError("UNION column count is outside the supported bound.")
 
     def report(value: str, repetition: int, observation: ScannerObservation) -> None:
         if payload_callback is not None:
