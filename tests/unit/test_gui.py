@@ -1266,7 +1266,7 @@ def test_worker_two_candidate_is_persisted_before_scan_completion(window):
         "method": "POST", "detection": "active_error_signal",
         "technique": "mysql_repeatable_error_probe",
         "dbms_signals": [{"vendor": "mysql", "signature": "mysql_xpath_error"}],
-        "baseline_dbms_signals": [], "probe_statuses": [200, 200, 200, 200] if method == "GET" else [200, 200, 200, 200, 200, 200],
+        "baseline_dbms_signals": [], "probe_statuses": [200, 200, 200, 200, 200, 200],
         "repeatable": True, "payload_values_stored": False,
         "form_page_url": "http://127.0.0.1/search.php",
         "confirmation": "candidate_requires_independent_verification",
@@ -1353,7 +1353,7 @@ def test_scan_result_accepts_mysql_error_evidence_with_three_repeat_pairs(
         "technique": technique,
         "dbms_signals": [{"vendor": "mysql", "signature": "mysql_xpath_error"}],
         "baseline_dbms_signals": [],
-        "probe_statuses": [200, 200, 200, 200, 200, 200],
+        "probe_statuses": [200, 200, 200, 200] if method == "GET" else [200, 200, 200, 200, 200, 200],
         "repeatable": True,
         "payload_values_stored": False,
     }
