@@ -895,14 +895,21 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             recover_integer("LENGTH(DATABASE())", 0, 64, request_counter)
             if oracle_controls == [True, True, False, False] else None
         )
+        length_over_limit = (
+            boolean_predicate_result("LENGTH(DATABASE())>64", request_counter[0] + 1)
+            if length == 64 else False
+        )
+        request_counter[0] += 1 if length == 64 else 0
         recovered = []
-        if length is not None:
+        if length is not None and not length_over_limit:
             for position in range(1, length + 1):
-                codepoint = recover_integer(
-                    f"ASCII(SUBSTRING(DATABASE(),{position},1))",
-                    32, 126, request_counter,
-                )
-                if codepoint is None:
+                expression = f"ASCII(SUBSTRING(DATABASE(),{position},1))"
+                codepoint = recover_integer(expression, 32, 126, request_counter)
+                below_ascii = boolean_predicate_result(f"{expression}<32", request_counter[0] + 1)
+                request_counter[0] += 1
+                above_ascii = boolean_predicate_result(f"{expression}>126", request_counter[0] + 1)
+                request_counter[0] += 1
+                if codepoint is None or below_ascii is not False or above_ascii is not False:
                     recovered = []
                     break
                 recovered.append(chr(codepoint))
@@ -945,7 +952,10 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
     finish_technique(
         "enumeration",
         "confirmed" if enumeration_confirmed else
-        "inconclusive" if enumeration_attempted and "enumeration" in filtered_techniques else
+        "inconclusive" if (
+            (enumeration_attempted and "enumeration" in filtered_techniques)
+            or (boolean_extraction_attempted and not enumeration_confirmed)
+        ) else
         "skipped" if not enumeration_attempted else "negative",
         "" if enumeration_confirmed else enumeration_failure,
         version_banner=enumeration_version,
@@ -1014,7 +1024,10 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
     final_confidence = max((finding.confidence for finding in findings), default=0)
     from swarm.engines.sql.metadata_channels import channel_assessment, channel_report
 
-    union_valid_results = int(enumeration_version is not None) + int(enumeration_database is not None)
+    union_valid_results = (
+        int(enumeration_version is not None)
+        + int(enumeration_database is not None and boolean_database_name is None)
+    )
     channel_assessments = [
         channel_assessment(
             "error", tested=True, supported=False,
@@ -1034,7 +1047,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             tested=technique_records.get("union", {}).get("requests", 0) > 0,
             supported=True,
             verification_passed=union_column_count is not None,
-            independent_result=enumeration_confirmed,
+            independent_result=enumeration_confirmed and boolean_database_name is None,
             valid_result_count=union_valid_results,
             reason=enumeration_failure,
         ),
