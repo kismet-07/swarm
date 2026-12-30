@@ -1962,6 +1962,8 @@ class MainWindow(QMainWindow):
                 if vulnerability_type == "sql_injection":
                     if not parameter or evidence.get("method") not in {"GET", "POST"}:
                         raise ValueError("Invalid SQL injection evidence.")
+                    if evidence.get("method") == "POST":
+                        self._validate_scanner_url(target, evidence.get("form_page_url"))
                     if evidence.get("detection") == "passive_database_error_signal":
                         if (
                             evidence.get("vendor") not in {
@@ -1984,8 +1986,6 @@ class MainWindow(QMainWindow):
                         signals = evidence.get("dbms_signals")
                         valid_vendors = {"mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2", "firebird", "sap_maxdb", "sybase_ase", "microsoft_access", "hsqldb", "h2", "apache_derby", "informix", "monetdb", "vertica", "cockroachdb", "tidb", "presto", "trino", "clickhouse", "redshift", "snowflake", "sap_hana", "cubrid", "altibase", "mimer", "crate", "interbase", "frontbase", "ingres", "teradata", "exasol"}
                         statuses = evidence.get("probe_statuses")
-                        if evidence.get("method") == "POST":
-                            self._validate_scanner_url(target, evidence.get("form_page_url"))
                         technique = evidence.get("technique")
                         expected_status_count = 6 if isinstance(signals, list) and any(
                             isinstance(signal, dict) and signal.get("vendor") == "mysql"
@@ -2016,10 +2016,18 @@ class MainWindow(QMainWindow):
                         technique = evidence.get("technique")
                         context = evidence.get("context")
                         valid_context = (
-                            (technique == "numeric_boolean_pair" and context in (None, "numeric"))
+                            (technique in {"numeric_boolean_pair", "numeric_and"} and context in (None, "numeric"))
                             or (
-                                technique in {"single_quoted_string_boolean_pair", "double_quoted_string_boolean_pair", "unquoted_token_boolean_pair", "other_boolean_pair"}
-                                and context in {"single_quoted_string", "double_quoted_string", "unquoted_token", "other"}
+                                technique in {
+                                    "single_quoted_string_boolean_pair", "double_quoted_string_boolean_pair",
+                                    "unquoted_token_boolean_pair", "other_boolean_pair",
+                                    "mysql_or_boolean_pair", "mysql_hash_comment",
+                                    "mysql_inline_scalar_subquery", "mysql_inline_comment_separator",
+                                }
+                                and context in {
+                                    "single_quoted_string", "double_quoted_string",
+                                    "unquoted_token", "other", "numeric",
+                                }
                             )
                         )
                         values_not_stored = (
@@ -2071,7 +2079,7 @@ class MainWindow(QMainWindow):
                             or isinstance(evidence.get("delta_ms"), bool) or not isinstance(evidence.get("delta_ms"), int)
                             or evidence["delta_ms"] < 1500):
                             raise ValueError("Invalid time-based SQLi evidence.")
-                        status = "confirmed"
+                        status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
                     elif evidence.get("detection") == "active_union_marker":
                         if (evidence.get("technique") != "union_column_probe"
                             or evidence.get("marker_reflected") is not True
@@ -2080,7 +2088,14 @@ class MainWindow(QMainWindow):
                             or not isinstance(evidence.get("column_count"), int)
                             or not 1 <= evidence["column_count"] <= 5):
                             raise ValueError("Invalid UNION SQLi evidence.")
-                        status = "confirmed"
+                        status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
+                    elif evidence.get("detection") == "mysql_stacked_constant_marker":
+                        if (evidence.get("technique") != "stacked_read_only_select"
+                            or evidence.get("marker_reflected") is not True
+                            or evidence.get("read_only") is not True
+                            or evidence.get("payload_values_stored") is not False):
+                            raise ValueError("Invalid read-only stacked SQLi evidence.")
+                        status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
                     elif evidence.get("detection") == "dbms_version_metadata":
                         if (evidence.get("technique") != "version_banner"
                             or evidence.get("dbms") not in {"mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2"}
@@ -2088,7 +2103,7 @@ class MainWindow(QMainWindow):
                             or not 1 <= len(evidence["version_banner"]) <= 160
                             or evidence.get("payload_values_stored") is not False):
                             raise ValueError("Invalid DBMS metadata evidence.")
-                        status = "confirmed"
+                        status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
                     elif evidence.get("detection") == "dbms_database_metadata":
                         if (evidence.get("technique") != "current_database"
                             or evidence.get("dbms") not in {"mysql", "postgresql", "microsoft_sql_server", "oracle", "ibm_db2"}
@@ -2096,7 +2111,7 @@ class MainWindow(QMainWindow):
                             or not 1 <= len(evidence["database_name"]) <= 128
                             or evidence.get("payload_values_stored") is not False):
                             raise ValueError("Invalid current-database metadata evidence.")
-                        status = "confirmed"
+                        status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
                     else:
                         raise ValueError("Unsupported SQL injection evidence type.")
                     item = dict(item)

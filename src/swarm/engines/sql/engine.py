@@ -438,7 +438,7 @@ def assess_post_parameter(
             "high", 85, "Two bounded MySQL delay probes exceeded paired baseline latency by the configured threshold.",
             {"method":"POST","form_page_url":form_page_url or url,
                      "content_type":"application/x-www-form-urlencoded",
-             "detection":"active_time_delay","technique":"mysql_time_based_blind",
+             "detection":"active_time_delay","technique":"time_based_blind","dbms":"mysql",
              "baseline_durations_ms":controls,"probe_durations_ms":[x.duration_ms for x in delayed],
              "delta_ms":round(delta),"threshold_ms":MIN_TIME_DELTA_MS,
              "repeatable":True,"payload_values_stored":False}))
@@ -463,7 +463,7 @@ def assess_post_parameter(
                     "high", 90, "A unique SWARM marker was reflected twice through a bounded UNION SELECT containing no application table references.",
                     {"method":"POST","form_page_url":form_page_url or url,
                      "content_type":"application/x-www-form-urlencoded",
-                     "detection":"active_union_marker","technique":"mysql_union_marker",
+                     "detection":"active_union_marker","technique":"union_column_probe",
                      "column_count":columns,"marker_reflected":True,
                      "application_data_accessed":False,"payload_values_stored":False}))
                 break
@@ -502,9 +502,13 @@ def assess_post_parameter(
                 value = " ".join(match.group(1).split())[:160]
                 findings.append(_finding(url, parameter, f"MySQL {label} metadata exposed (POST)",
                     "info", 80, f"The MySQL {label} metadata expression was reflected; no application rows were queried.",
-                    {"method":"POST","content_type":"application/x-www-form-urlencoded",
-                     "detection":f"mysql_{label}_metadata","technique":f"mysql_{label}_metadata",
-                     label:value,"payload_values_stored":False}))
+                    {"method":"POST","form_page_url":form_page_url or url,
+                     "content_type":"application/x-www-form-urlencoded",
+                     "detection":"dbms_version_metadata" if label == "version" else "dbms_database_metadata",
+                     "technique":"version_banner" if label == "version" else "current_database",
+                     "dbms":"mysql",
+                     "version_banner" if label == "version" else "database_name":value,
+                     "payload_values_stored":False}))
     techniques.append("enumeration")
 
     return SqlAssessmentResult(tuple(findings), "mysql", "preferred" if dbms != "mysql" else "fingerprinted",

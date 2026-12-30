@@ -165,8 +165,8 @@ def test_mysql_post_runs_boolean_error_time_union_inline_and_stacked_read_only_c
     assert "active_time_delay" in detections
     assert "active_union_marker" in detections
     assert "mysql_stacked_constant_marker" in detections
-    assert "mysql_version_metadata" in detections
-    assert "mysql_database_metadata" in detections
+    assert "dbms_version_metadata" in detections
+    assert "dbms_database_metadata" in detections
     assert all("submit=Search" in body for body in calls)
     assert not any("FROM+users" in body or "INTO+OUTFILE" in body for body in calls)
 
