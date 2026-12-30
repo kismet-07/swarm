@@ -2446,11 +2446,17 @@ class MainWindow(QMainWindow):
             or not 100 <= status <= 599
         ):
             return
-        activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
-        activity.addItem(
-            f"SQLI PAYLOAD  {method} {parameter} = {payload!r}  [{condition.upper()} #{repetition}]  HTTP {status}"
+        line = (
+            f"SQLI PAYLOAD  {method} {parameter} = {payload!r}  "
+            f"[{condition.upper()} #{repetition}]  HTTP {status}"
         )
-        activity.scrollToBottom()
+        if self._sqli_assessment_parameter:
+            self._append_sqli_activity(line)
+            bar = self.sqli_activity.verticalScrollBar()
+            bar.setValue(bar.maximum())
+        else:
+            self.scan_activity.addItem(line)
+            self.scan_activity.scrollToBottom()
 
     def _record_scan_candidate(self, method: str, url: str, parameters: list[str]) -> None:
         """Show discovered endpoints, including methods intentionally not submitted."""
