@@ -1392,3 +1392,191 @@ def test_scan_result_accepts_mysql_error_evidence_with_three_repeat_pairs(
         finding = session.query(SecurityFinding).one()
         assert finding.status == "awaiting_verification"
         assert finding.vulnerability_type == "sql_injection"
+
+
+def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_seven_column_union(window):
+    with window.database.sessions.begin() as session:
+        project = Project(name="SQLi report summary test")
+        session.add(project)
+        session.flush()
+        target_record = Target(
+            project_id=project.id, base_url="http://127.0.0.1/store/",
+        )
+        session.add(target_record)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target_record.id,
+            authorization_note="Authorized local fixture SQLi test",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_project_id = project.id
+        window._scan_target_id = target_record.id
+        window._scan_authorization_id = authorization.id
+
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1/store/")
+    window._sqli_assessment_parameter = "bookisbn"
+    digest = "a" * 64
+    evidence = json.dumps({
+        "method": "GET",
+        "detection": "active_union_marker",
+        "technique": "union_column_probe",
+        "column_count": 7,
+        "visible_columns": [1, 2, 3, 4, 5, 6],
+        "quote_style": "single",
+        "marker_reflected": True,
+        "payload_values_stored": False,
+    }, separators=(",", ":"))
+    report = {
+        "method": "GET",
+        "endpoint": "http://127.0.0.1/store/book.php",
+        "parameter": "bookisbn",
+        "context": "unquoted_token",
+        "dbms": "mysql",
+        "dbms_confidence": "probable",
+        "techniques_run": [
+            "boolean", "error", "time", "union", "stacked", "inline", "enumeration",
+        ],
+        "techniques": {
+            "boolean": {"status": "confirmed", "requests": 8, "failure_reason": ""},
+            "error": {"status": "confirmed", "requests": 4, "failure_reason": ""},
+            "time": {"status": "confirmed", "requests": 4, "failure_reason": ""},
+            "union": {"status": "confirmed", "requests": 8, "failure_reason": ""},
+            "stacked": {"status": "negative", "requests": 1,
+                        "failure_reason": "A read-only stacked marker was not returned."},
+            "inline": {"status": "skipped", "requests": 0,
+                       "failure_reason": "Skipped: inline variants unavailable."},
+            "enumeration": {"status": "confirmed", "requests": 4, "failure_reason": ""},
+        },
+        "requests": 29,
+        "duration_ms": 7764,
+        "union": {
+            "column_count": 7,
+            "visible_columns": [1, 2, 3, 4, 5, 6],
+            "quote_style": "single",
+        },
+        "enumeration": {
+            "attempted": True,
+            "confirmed": True,
+            "version_banner": "8.0.21-0ubuntu0.20.04.3",
+            "database_name": "store",
+            "failure_reason": "",
+        },
+        "final_status": "confirmed",
+        "confidence": 90,
+        "severity": "high",
+    }
+    window._persist_scanner_result({
+        "type": "completed",
+        "target_url": "http://127.0.0.1/store",
+        "skipped_out_of_scope": 0,
+        "sqli_report": report,
+        "observations": [{
+            "url": "http://127.0.0.1/store/book.php?bookisbn=978-1-44937-075-6",
+            "status_code": 200, "duration_ms": 42,
+            "response_bytes": 3949, "body_sha256": digest,
+        }],
+        "get_parameters": [],
+        "post_parameters": [],
+        "findings": [{
+            "vulnerability_type": "sql_injection",
+            "title": "UNION SQL injection (7 columns)",
+            "severity": "high",
+            "confidence": 90,
+            "endpoint": "http://127.0.0.1/store/book.php",
+            "parameter": "bookisbn",
+            "summary": "A repeatable canary was returned through rendered UNION columns.",
+            "evidence_json": evidence,
+        }],
+    })
+
+    with window.database.sessions() as session:
+        finding = session.query(SecurityFinding).one()
+        assert finding.status == "confirmed"
+        assert json.loads(finding.evidence_json)["column_count"] == 7
+
+    summary = window.sqli_result.text()
+    for expected in (
+        "CONFIRMED", "severity high", "confidence 90",
+        "DBMS mysql (probable)", "29 requests", "7764 ms",
+        "UNION 7 columns; visible [1, 2, 3, 4, 5, 6]; quote style single",
+        "enumeration confirmed (version 8.0.21-0ubuntu0.20.04.3, database store)",
+        "confirmed [boolean, error, time, union, enumeration]",
+        "failed/negative [stacked]", "skipped [inline]",
+    ):
+        assert expected in summary
+    activity_text = "\n".join(
+        window.sqli_activity.item(index).text()
+        for index in range(window.sqli_activity.count())
+    )
+    assert "FINAL SUMMARY" in activity_text
+    assert window._sqli_assessment_parameter is None
+    assert window._sqli_explorer_operation is None
+
+
+def test_sqli_activity_renders_rich_probe_technique_and_explorer_progress(window):
+    import queue
+
+    events = queue.Queue()
+    window._sqli_assessment_parameter = "bookisbn"
+    window._scan_queue = events
+    window._scan_process = None
+    events.put({
+        "type": "sqli_probe", "technique": "union", "repetition": 7,
+        "status": 200, "duration_ms": 321, "response_bytes": 3949,
+        "outcome": "response_captured_with_reflection", "failure_reason": "",
+    })
+    events.put({
+        "type": "sqli_probe", "technique": "union", "repetition": 8,
+        "status": 500, "duration_ms": 12, "response_bytes": 81,
+        "outcome": "http_error", "failure_reason": "HTTP status 500",
+    })
+    events.put({
+        "type": "sqli_technique_result", "technique": "stacked",
+        "status": "negative", "requests": 1,
+        "failure_reason": "A read-only stacked marker was not returned.",
+    })
+    window._poll_scan_worker()
+    texts = [
+        window.sqli_activity.item(index).text()
+        for index in range(window.sqli_activity.count())
+    ]
+    assert "UNION probe [7]" in texts[0]
+    assert "HTTP 200" in texts[0] and "3949 B" in texts[0]
+    assert "321 ms" in texts[0] and "response_captured_with_reflection" in texts[0]
+    assert "UNION probe [8]" in texts[1] and "HTTP status 500" in texts[1]
+    assert "TECHNIQUE · STACKED · NEGATIVE · 1 request(s)" in texts[2]
+    assert "A read-only stacked marker was not returned." in texts[2]
+
+    window._sqli_explorer_operation = "databases"
+    events.put({
+        "type": "sqli_probe", "technique": "enumeration", "repetition": 0,
+        "status": 200, "duration_ms": 15, "response_bytes": 500,
+        "outcome": "response_captured", "failure_reason": "",
+    })
+    window._poll_scan_worker()
+    explorer_text = window.sqli_activity.item(window.sqli_activity.count() - 1).text()
+    assert explorer_text.startswith("EXPLORER ·")
+    assert "ENUMERATION probe [control]" in explorer_text
+    assert "MySQL databases enumeration in progress" in window.sqli_result.text()
+    window._scan_queue = None
+
+
+def test_sqli_finish_scan_error_is_explicit_and_resets_explorer_state(window):
+    window._sqli_assessment_parameter = "id"
+    window._finish_scan_error("HTTPError")
+    assert "SQLi assessment failed for 'id': HTTPError" in window.sqli_result.text()
+    activity = "\n".join(
+        window.sqli_activity.item(index).text()
+        for index in range(window.sqli_activity.count())
+    )
+    assert "FINAL SUMMARY" in activity
+    assert window._sqli_assessment_parameter is None
+
+    window._sqli_assessment_parameter = "id"
+    window._sqli_explorer_operation = "databases"
+    window._finish_scan_error("ValueError")
+    assert "MySQL databases enumeration failed: ValueError" in window.sqli_result.text()
+    assert window._sqli_explorer_operation is None
+    assert window._sqli_assessment_parameter is None

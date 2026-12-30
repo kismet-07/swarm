@@ -2,7 +2,7 @@
 
 SWARM (Security Workflow and Assessment Research Management) is an independent modular desktop platform for authorized web application, API, and database security assessments. The current development target is Linux/Kali Linux.
 
-> **Repository status:** The desktop GUI, Findings workflow, same-origin crawler, two-phase Worker 1/Worker 2 scan lifecycle, and dedicated native SQL Injection Workbench are implemented. Worker 1 completes the authorized crawl and input inventory before Worker 2 begins bounded GET query checks; POST input discovery remains inventory-only while POST verification is deferred. The SQLi workbench remains operator-controlled. Other advanced SQLi capabilities remain partial or planned. The broader advanced SQLi capabilities listed in the roadmap are **not implemented** until their checkboxes are completed and verified. Do not infer support from a planned item.
+> **Repository status:** The desktop GUI, Findings workflow, same-origin crawler, two-phase Worker 1/Worker 2 scan lifecycle, and dedicated native SQL Injection Workbench are implemented. Worker 1 completes the authorized crawl and input inventory before Worker 2 begins bounded GET query checks; POST input discovery remains inventory-only while POST verification is deferred. The SQLi workbench remains operator-controlled and reports structured per-technique evidence, per-probe Activity progress, and an explicit final summary. For confirmed MySQL UNION findings, the operator-triggered database explorer enumerates schemas, tables, and columns and performs bounded, explicitly selected column extraction. Other advanced SQLi capabilities remain partial or planned. The broader advanced SQLi capabilities listed in the roadmap are **not implemented** until their checkboxes are completed and verified. Do not infer support from a planned item.
 
 ## Target Architecture — Product Baseline
 
@@ -168,7 +168,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 - [~] **Phase B — Sequential Worker 1 then Worker 2:** Worker 1 completes the crawl and collects GET baselines before Worker 2 starts. Current detection runs the native SQLi engine on up to 75 eligible GET inputs (3,600-request ceiling). GET begins with DBMS-neutral Boolean and error checks; supported dialect-specific time/stacked/metadata checks require DBMS evidence. Active POST checks are deferred until GET verification is stable. GET includes Boolean, error, time-based, UNION marker, inline scalar-expression, read-only stacked-constant, and metadata-only checks where the selected profile supports them. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
 - [~] **Phase C — Live Findings prioritization (partial):** repeatable boolean SQLi candidates are validated and persisted into Findings as soon as Worker 2 emits them; the list contains vulnerability findings only, is severity sorted, and uses Awaiting Verification status for initial Worker 2 results. Final-result persistence deduplicates the same evidence. Discovered endpoint/parameter inventory remains stored separately.
 - [ ] **Phase D — Verification handoff:** top-menu modules load the selected candidate context, run asynchronously, and return confirmed/false-positive/inconclusive outcomes.
-- [~] **Phase E — SQLi verification expansion:** bounded MySQL metadata enumeration is integrated into the SQLi Workbench with explicit operator confirmation and confirmed-finding prerequisites. The database-list action enumerates information_schema.schemata without requiring DATABASE(); the operator selects a database before table enumeration. Automatic UNION shape discovery tests 1–20 columns, supported quoting contexts, and rendered result positions. Live Kali validation remains outstanding. Bounded operator-initiated application-data extraction is not implemented.
+- [~] **Phase E — SQLi verification expansion:** bounded MySQL metadata enumeration is integrated into the SQLi Workbench with explicit operator confirmation and confirmed-finding prerequisites. The database-list action enumerates information_schema.schemata without requiring DATABASE(); the operator selects a database before table enumeration. Automatic UNION shape discovery tests 1–20 columns, supported quoting contexts, and rendered result positions, suppressing original rows for first-row-only pages. Bounded operator-initiated extraction of explicitly selected columns (maximum five columns and 50 rows) is implemented; key metadata, export, and non-MySQL adapters remain open. Controlled MariaDB/PHP fixture and authorized MySQL lab validation passed; GUI acceptance on Kali remains pending.
 - [ ] **Phase F — Other specialized engines:** implement and test XSS, CSRF, CORS, traversal, XXE, SSTI, command injection, SSRF and IDOR verification.
 - [ ] **Phase G — Reliability and scale:** crash isolation, recovery, audit history, load tests, false-positive controls, and large Findings/candidate queues.
 
@@ -193,8 +193,8 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 | General-scan and Workbench POST form injection | [~] MySQL-focused coverage implemented | Selected read-oriented URL-encoded forms; all non-selected synthetic fields and safe CSRF defaults are preserved; JSON/XML adapters remain planned |
 | JSON/header/cookie injection locations | [ ] Not implemented | Cookie may be used as session context, not an injection point |
 | Stacked, out-of-band, second-order SQLi | [ ] Not implemented | Roadmap |
-| Schema/table/column enumeration | [~] GUI-integrated; Kali validation pending | Explicit Workbench action; requires a confirmed SQLi finding; automatically discovers UNION width and visible result position; lists schemas first, then lets the operator select a database for table/column enumeration using bounded information_schema queries |
-| Application-record extraction | [ ] Not implemented | No automatic record extraction |
+| Schema/table/column enumeration | [~] GUI-integrated; controlled fixture and authorized MySQL lab validated | Explicit Workbench action; requires a confirmed SQLi finding; automatically discovers UNION width and visible result position; lists schemas first, then lets the operator select a database for table/column enumeration using bounded information_schema queries; UNION-less dual-query endpoints report an explicit limitation |
+| Application-record extraction | [~] Operator-selected, bounded | Explicit confirmation after metadata enumeration; maximum five columns and 50 rows; repeatable responses; no automatic record dump or background extraction |
 | XSS and other vulnerability modules | [~] UI handoff/placeholders | Dedicated active verification is not yet implemented for all categories |
 | Generic worker supervisor and versioned IPC | [ ] Not implemented | Current scanner/assessment workers are specialized |
 | Reporting and export | [ ] Not implemented | Future milestone |
@@ -268,7 +268,10 @@ The SQLi Workbench is a separate selected-request assessment workflow. It does n
 - [x] Error-signal checks correlated against the baseline response. Error signals are candidates and are not automatically treated as confirmed vulnerabilities.
 - [x] Time-based blind checks for MySQL, PostgreSQL, Microsoft SQL Server, and Oracle when a supported DBMS profile is selected. Repeated controls and delay observations are used to reduce timing-noise false positives.
 - [x] GET assessments report HTTP 403/406/429/503 probe interference as an inconclusive filtering/rate-limit condition; SWARM does not attempt to evade the control or interpret blocked probes as proof of safety.
-- [x] UNION-based column-count probing bounded to twenty columns, using distinct per-column SWARM canaries, supported quoting contexts, and repeatable marker reflection.
+- [x] UNION-based column-count probing bounded to twenty columns, using distinct per-column SWARM canaries, supported quoting contexts, and repeatable marker reflection. MySQL shape discovery suppresses the original row with a false predicate so first-row-only pages render the canary row instead of hiding it behind application data.
+- [x] UNION and metadata marker extraction rejects SQL-error bodies and payload-only reflections, strips complete reflected input, and requires two matching metadata responses before reporting version, database, schema, table, column, or extracted values.
+- [x] Structured SQLi assessment reports record endpoint, parameter, method, context, DBMS confidence, per-technique status and request counts, response status/size/duration characteristics, UNION width and visible columns, timing baseline/delay, error signatures, failure/skip reasons, total duration, and final confidence/severity.
+- [x] SQLi Activity displays bounded per-probe progress (technique, probe number/control, HTTP status, response size, duration, outcome, and failure explanation) plus explicit per-technique and final-summary events so completion is unambiguous.
 - [x] DBMS fingerprint profiles for MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2.
 - [x] GET Worker 2 no longer assumes MySQL when the baseline has no DBMS evidence; it runs generic bounded checks first and enables dialect-specific probes only when passive or repeatable error evidence identifies a profile. Fingerprint confidence is `possible` for one explicit vendor-specific signature and `probable` for two or more distinct signatures. A single signature may select that vendor's bounded verification profile, but does not upgrade the fingerprint beyond `possible`; SQLi confirmation still requires independent active evidence.
 - [x] Metadata-only version/banner and current-database-name checks for supported DBMS profiles.
@@ -288,11 +291,12 @@ The SQLi Workbench is a separate selected-request assessment workflow. It does n
 - Scan Activity displays the generated SQL fragment for each probe. The original parameter value is represented as `<input>` rather than copied into activity history; credentials, session cookies, CSRF tokens and raw request values remain excluded from persisted evidence.
 - The Workbench cookie field supplies session context; it does not mean cookie values are actively fuzzed.
 - POST form checks are limited to eligible read-oriented forms and use synthetic values plus safe ephemeral form defaults. JSON/XML bodies, custom headers, and cookie parameters are not yet active injection locations. POST Boolean confirmation compares repeatable true and false response classes directly; it does not require the successful true condition to match the unauthenticated baseline, which is important for login forms such as Mutillidae's username/password handler. MySQL POST also includes explicit comment-terminated Boolean variants for trailing login predicates.
-- UNION testing confirms a reflected canary; it does not retrieve application records.
-- Metadata enumeration is currently limited to version/banner and current database name for supported profiles. It does not enumerate schemas, tables, columns, users, or data.
+- UNION testing during assessment confirms a reflected canary; it does not retrieve application records. Application data extraction is a separate, explicitly confirmed operator action in the database explorer and is limited to selected columns (maximum five columns and 50 rows, with repeatable responses).
+- Automatic assessment metadata is limited to version/banner and current database name for supported profiles. Schema, table, and column enumeration is an operator-triggered MySQL explorer action available only after a UNION-based SQLi finding is confirmed.
+- The explorer requires a repeatable UNION result shape. Endpoints where the same parameter feeds queries with different column counts (for example a publisher lookup plus a books query) can independently confirm Boolean, error, or time-based SQLi but report UNION negative and skip metadata enumeration. Error-based metadata fallback for those endpoints is not implemented.
 - Only a read-only constant-SELECT stacked-query capability marker is implemented for MySQL. Data-changing stacked queries, out-of-band SQLi, and second-order SQLi are not implemented.
-- Automated application-record extraction is not implemented.
 - The general crawler's SQLi triage remains narrower than the dedicated Workbench.
+- Automated background extraction is not implemented; there is no automatic data dump.
 
 ## Development phases
 
@@ -302,7 +306,7 @@ The following three phases consolidate the detailed milestones below. They are t
 |---|---|---|
 | **Phase 1 — Injection coverage and DBMS syntax** | URL-encoded POST, JSON/XML, selected custom headers and cookie parameters; context-aware encoding; broader DBMS syntax/payload families; evidence validation | [~] In progress — MySQL GET and URL-encoded POST technique suite implemented; JSON/XML/header/cookie injection adapters remain open; other DBMS profiles need equivalent depth |
 | **Phase 2 — Advanced SQLi techniques** | Carefully controlled stacked-query assessment, second-order and out-of-band assessment; stronger timing and blind inference | [~] Partial — read-only MySQL stacked constant-marker check exists; higher-impact techniques remain unimplemented |
-| **Phase 3 — Database enumeration and controlled extraction** | Schema/database, table, column and key metadata; explicit bounded application-record extraction | [ ] Not started |
+| **Phase 3 — Database enumeration and controlled extraction** | Schema/database, table, column and key metadata; explicit bounded application-record extraction | [~] Partial — MySQL schema/table/column enumeration and bounded explicitly selected extraction are implemented for confirmed UNION findings; key metadata, restricted-user handling, export, and non-MySQL adapters remain open |
 
 ### Phase 1 delivery checklist
 
@@ -418,14 +422,17 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 - [x] Require two matching metadata responses for each query and reject payload-only reflection.
 - [x] Require a repeatable UNION canary and discovered visible result column before metadata queries; do not require current DATABASE() to list available schemas.
 - [x] Decode current database names from a hex-delimited result marker; reject reflected SQL syntax errors and malformed identifiers.
-- [x] Query only MySQL `information_schema`; no application-table rows are selected.
+- [x] Prepend a false predicate before UNION metadata SELECTs so first-row-only pages render the metadata canary rather than the original row.
+- [x] Reject SQL-error bodies and stripped reflected input when extracting canaries or metadata, and require two matching responses for each metadata query.
+- [x] Query only MySQL `information_schema`; no application-table rows are selected unless the operator explicitly starts selected-column extraction.
 - [x] Replace manual database/table/UNION-count fields with a click-driven database explorer tree and Get Databases / Get Tables / Get Columns actions.
 - [x] Infer a repeatable UNION column count automatically within a fixed twenty-column probe ceiling and locate rendered result columns using distinct canaries.
 - [x] Add explicit confirmation for database metadata enumeration and selected-column data extraction; keep Get Databases disabled until the SQLi finding is marked Confirmed.
 - [x] Add a bounded Dump Data action for operator-selected columns (maximum five columns and 50 rows, repeatable responses).
 - [x] Restore the latest observed non-sensitive GET parameter value when handing a finding to the SQLi workbench.
 - [x] Accept both four-probe and six-probe MySQL error evidence when the DBMS fingerprint is first established during the active probe sequence.
-- [x] Add isolated worker execution, cancellation through the existing worker lifecycle, and bounded metadata display.
+- [x] Add isolated worker execution, cancellation through the existing worker lifecycle, bounded metadata display, rich explorer probe progress, and request/duration completion reporting.
+- [x] Regression-test a controlled local MariaDB/PHP fixture with a first-row-only page and a dual-query same-parameter page, plus the authorized MySQL `store` lab (`book.php` 7-column UNION metadata/explorer and `bookPerPub.php?pubid=6` dual-query limitation).
 - [ ] Add metadata and dump export/persistence.
 - [ ] Validate against Mutillidae and a second authorized MySQL lab on Kali.
 
@@ -591,9 +598,10 @@ git pull --ff-only origin feature/gui-sqli-payload-evidence
 ## Current baseline
 
 - Development branch: `feature/gui-sqli-payload-evidence`
-- Latest implementation commit: `9aa67bf678b8fea41c98941c5d2d29f4cc649660`
+- Latest implementation commit: branch tip after the SQLi metadata/first-row/dual-query hardening commit; see `git log`.
 - Strict two-phase lifecycle is the current scan contract; older concurrent Worker 1/Worker 2 descriptions are superseded.
-- Latest user-provided Kali test run: 234 passed before interruption; two stale assertions failed and are being corrected. Do not treat that interrupted run as a passing full suite.
-- Kali VM validation of that latest SQLi build: pending user confirmation.
+- Latest automated full-suite result: `352 passed in 62.78s`, including the controlled MariaDB/PHP SQLi integration fixture (`book.php` first-row-only UNION metadata and `bookPerPub.php` dual-query limitation) and GUI/worker regression tests.
+- Authorized MySQL `store` lab validation: `book.php?bookisbn=...` confirms Boolean/error/time/UNION 7 columns, version/database metadata, and schema/table explorer; `bookPerPub.php?pubid=6` confirms Boolean/error/time while reporting UNION negative and skipping enumeration.
+- Kali VM GUI acceptance confirmation of this latest SQLi build: pending user confirmation.
 
 Update this section whenever the branch baseline or verified test status changes.

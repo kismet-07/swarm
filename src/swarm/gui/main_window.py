@@ -1014,6 +1014,109 @@ class MainWindow(QMainWindow):
         self.sqli_result.setText(f"Dump completed: {len(rows)} rows from {len(columns)} selected columns. Treat this data as sensitive.")
         self.sqli_activity.addItem(f"DUMP · Retrieved {len(rows)} bounded rows.")
 
+    def _append_sqli_activity(self, text: str) -> None:
+        """Keep the activity log bounded while retaining recent probe records."""
+        safe = text.replace("\r", " ").replace("\n", " ")[:1000]
+        if not safe:
+            return
+        while self.sqli_activity.count() >= 500:
+            self.sqli_activity.takeItem(0)
+        self.sqli_activity.addItem(safe)
+
+    def _format_sqli_report_summary(self, report: dict, parameter: str) -> str:
+        """Build an explicit completion summary from the bounded worker report."""
+        def clean(value: object, limit: int = 80) -> str:
+            if not isinstance(value, str):
+                return "unknown"
+            return " ".join(value.split())[:limit]
+
+        final_status = clean(report.get("final_status"), 16)
+        if final_status not in {"confirmed", "inconclusive", "negative", "failed"}:
+            final_status = "unknown"
+        severity = clean(report.get("severity"), 16)
+        if severity not in {"none", "info", "low", "medium", "high", "critical"}:
+            severity = "unknown"
+        confidence = report.get("confidence")
+        if isinstance(confidence, bool) or not isinstance(confidence, int) or not 0 <= confidence <= 100:
+            confidence = 0
+        dbms = clean(report.get("dbms"))
+        dbms_confidence = clean(report.get("dbms_confidence"), 24)
+        requests = report.get("requests")
+        if isinstance(requests, bool) or not isinstance(requests, int) or not 0 <= requests <= 10000:
+            requests = 0
+        duration = report.get("duration_ms")
+        if isinstance(duration, bool) or not isinstance(duration, int) or not 0 <= duration <= 3600000:
+            duration = 0
+
+        groups: dict[str, list[str]] = {
+            "confirmed": [], "inconclusive": [], "negative": [], "skipped": [],
+        }
+        techniques = report.get("techniques")
+        if isinstance(techniques, dict):
+            for name, item in list(techniques.items())[:32]:
+                if (not isinstance(name, str) or not re.fullmatch(r"[a-z0-9_]{1,32}", name)
+                        or not isinstance(item, dict)):
+                    continue
+                status = item.get("status")
+                if status == "failed":
+                    groups["negative"].append(name)
+                elif status in groups:
+                    groups[status].append(name)
+        group_text = " · ".join(
+            f"{label} [{', '.join(names) if names else 'none'}]"
+            for label, names in (
+                ("confirmed", groups["confirmed"]),
+                ("inconclusive", groups["inconclusive"]),
+                ("failed/negative", groups["negative"]),
+                ("skipped", groups["skipped"]),
+            )
+        )
+
+        union = report.get("union")
+        union_text = "not confirmed"
+        if isinstance(union, dict):
+            columns = union.get("column_count")
+            visible = union.get("visible_columns")
+            quote_style = clean(union.get("quote_style"), 16)
+            if (isinstance(columns, int) and not isinstance(columns, bool)
+                    and 1 <= columns <= 20 and isinstance(visible, list)
+                    and len(visible) <= 20
+                    and all(isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= 20 for x in visible)):
+                union_text = (
+                    f"{columns} columns; visible {visible}; quote style {quote_style}"
+                )
+
+        enumeration = report.get("enumeration")
+        if isinstance(enumeration, dict):
+            if enumeration.get("confirmed") is True:
+                details = []
+                if isinstance(enumeration.get("version_banner"), str):
+                    details.append(f"version {clean(enumeration['version_banner'])}")
+                if isinstance(enumeration.get("database_name"), str):
+                    details.append(f"database {clean(enumeration['database_name'])}")
+                enumeration_text = "confirmed" + (
+                    " (" + ", ".join(details) + ")" if details else ""
+                )
+            elif enumeration.get("attempted") is True:
+                enumeration_text = "not confirmed: " + clean(
+                    enumeration.get("failure_reason") or "metadata was not returned", 120
+                )
+            else:
+                enumeration_text = "skipped: " + clean(
+                    enumeration.get("failure_reason") or "not attempted", 120
+                )
+        else:
+            enumeration_text = "not attempted"
+
+        summary = (
+            f"SQLi assessment complete for '{clean(parameter, 128)}': {final_status.upper()} · "
+            f"severity {severity} · confidence {confidence} · "
+            f"DBMS {dbms} ({dbms_confidence}) · "
+            f"{requests} requests · {duration} ms · "
+            f"UNION {union_text} · enumeration {enumeration_text} · {group_text}"
+        )
+        return summary[:1400]
+
     def _clear_sqli_request(self) -> None:
         if self._request_replay_thread is not None and self._request_replay_thread.isRunning():
             self.sqli_result.setText("Wait for the current manual request to finish before clearing the request.")
@@ -1672,6 +1775,7 @@ class MainWindow(QMainWindow):
                 self._scan_project_id = target_record.project_id
                 self._scan_authorization_id = authorization.id
                 self._sqli_assessment_parameter = parameter
+                self._sqli_explorer_operation = None
         except (ValueError, ScopeViolation) as exc:
             QMessageBox.warning(self, "SQL Injection assessment unavailable", str(exc))
             return
@@ -1970,21 +2074,68 @@ class MainWindow(QMainWindow):
                     
             elif event.get("type") == "sqli_probe":
                 technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
-                if (technique in {"boolean", "error", "time", "union", "enumeration"}
+                if (technique in {
+                        "boolean", "error", "time", "union", "stacked", "inline",
+                        "enumeration", "dump",
+                    }
                         and isinstance(repetition, int) and not isinstance(repetition, bool)
-                        and 1 <= repetition <= 100
+                        and 0 <= repetition <= 10000
                         and isinstance(status, int) and not isinstance(status, bool)
                         and 100 <= status <= 599):
-                    if getattr(self, "_sqli_explorer_operation", None):
-                        self.sqli_activity.addItem(
-                            f"EXPLORER · {technique.upper()} probe [{repetition}] · HTTP {status}"
-                        )
+                    duration = event.get("duration_ms")
+                    size = event.get("response_bytes")
+                    outcome = event.get("outcome")
+                    failure = event.get("failure_reason", "")
+                    if isinstance(duration, bool) or not isinstance(duration, int) or not 0 <= duration <= 120000:
+                        duration = None
+                    if isinstance(size, bool) or not isinstance(size, int) or not 0 <= size <= 20 * 1024 * 1024:
+                        size = None
+                    if not isinstance(outcome, str) or not re.fullmatch(r"[a-z0-9_]{1,48}", outcome):
+                        outcome = "response_recorded"
+                    if (not isinstance(failure, str) or len(failure) > 240
+                            or any(ord(char) < 0x20 or ord(char) == 0x7f for char in failure)):
+                        failure = ""
+                    label = "control" if repetition == 0 else str(repetition)
+                    parts = [
+                        f"{technique.upper()} probe [{label}]",
+                        f"HTTP {status}",
+                    ]
+                    if size is not None:
+                        parts.append(f"{size} B")
+                    if duration is not None:
+                        parts.append(f"{duration} ms")
+                    parts.append(outcome)
+                    if failure:
+                        parts.append(f"failure: {failure}")
+                    detail = " · ".join(parts)
+                    operation = getattr(self, "_sqli_explorer_operation", None)
+                    if operation:
+                        self._append_sqli_activity(f"EXPLORER · {detail}")
                         self.sqli_result.setText(
-                            f"MySQL {self._sqli_explorer_operation} enumeration in progress · "
-                            f"probe {repetition} · HTTP {status}."
+                            f"MySQL {operation} enumeration in progress · {detail}"
                         )
                     else:
-                        self.sqli_activity.addItem(f"Testing {technique}-based technique [{repetition}] · HTTP {status}")
+                        self._append_sqli_activity(f"TESTING · {detail}")
+                        self.sqli_result.setText(f"SQLi assessment in progress · {detail}")
+            elif event.get("type") == "sqli_technique_result":
+                technique = event.get("technique")
+                technique_status = event.get("status")
+                requests = event.get("requests")
+                failure = event.get("failure_reason", "")
+                if (isinstance(technique, str) and re.fullmatch(r"[a-z0-9_]{1,32}", technique)
+                        and technique_status in {"confirmed", "inconclusive", "negative", "skipped", "failed"}
+                        and isinstance(requests, int) and not isinstance(requests, bool)
+                        and 0 <= requests <= 10000):
+                    if (not isinstance(failure, str) or len(failure) > 240
+                            or any(ord(char) < 0x20 or ord(char) == 0x7f for char in failure)):
+                        failure = ""
+                    line = (
+                        f"TECHNIQUE · {technique.upper()} · {technique_status.upper()} · "
+                        f"{requests} request(s)"
+                    )
+                    if failure:
+                        line += f" · {failure}"
+                    self._append_sqli_activity(line)
                     
             elif event.get("type") == "sqli_payload_evidence":
                 method, parameter = event.get("method"), event.get("parameter")
@@ -2686,7 +2837,7 @@ class MainWindow(QMainWindow):
                             or evidence.get("payload_values_stored") is not False
                             or isinstance(evidence.get("column_count"), bool)
                             or not isinstance(evidence.get("column_count"), int)
-                            or not 1 <= evidence["column_count"] <= 5):
+                            or not 1 <= evidence["column_count"] <= 20):
                             raise ValueError("Invalid UNION SQLi evidence.")
                         status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
                     elif evidence.get("detection") == "mysql_stacked_constant_marker":
@@ -2974,29 +3125,34 @@ class MainWindow(QMainWindow):
             self.scan_progress.setValue(100)
             self.scan_progress.setFormat("Scan complete")
             if self._sqli_assessment_parameter:
-                sqli_results = [
-                    item for item in checked_findings
-                    if item.get("vulnerability_type") == "sql_injection"
-                    and item.get("parameter") == self._sqli_assessment_parameter
-                ]
-                pending_results = [
-                    item for item in sqli_results
-                    if item.get("_status") == "awaiting_verification"
-                ]
-                confirmed_results = len(sqli_results) - len(pending_results)
-                if confirmed_results:
-                    outcome = f"{confirmed_results} confirmed finding(s)"
-                    if pending_results:
-                        outcome += f", {len(pending_results)} candidate(s) awaiting verification"
-                elif pending_results:
-                    outcome = f"{len(pending_results)} candidate(s) awaiting verification"
+                report = payload.get("sqli_report")
+                if isinstance(report, dict) and report:
+                    assessment_summary = self._format_sqli_report_summary(
+                        report, self._sqli_assessment_parameter
+                    )
                 else:
-                    outcome = "no boolean- or error-based SQLi evidence detected by the current probes"
-                assessment_summary = (
-                    f"SQLi assessment complete for '{self._sqli_assessment_parameter}': {outcome}."
-                )
-                # Keep the completion summary in the dedicated result label.
-                # The activity list is reserved for individual probe events.
+                    sqli_results = [
+                        item for item in checked_findings
+                        if item.get("vulnerability_type") == "sql_injection"
+                        and item.get("parameter") == self._sqli_assessment_parameter
+                    ]
+                    pending_results = [
+                        item for item in sqli_results
+                        if item.get("_status") == "awaiting_verification"
+                    ]
+                    confirmed_results = len(sqli_results) - len(pending_results)
+                    if confirmed_results:
+                        outcome = f"{confirmed_results} confirmed finding(s)"
+                        if pending_results:
+                            outcome += f", {len(pending_results)} candidate(s) awaiting verification"
+                    elif pending_results:
+                        outcome = f"{len(pending_results)} candidate(s) awaiting verification"
+                    else:
+                        outcome = "no boolean- or error-based SQLi evidence detected by the current probes"
+                    assessment_summary = (
+                        f"SQLi assessment complete for '{self._sqli_assessment_parameter}': {outcome}."
+                    )
+                self._append_sqli_activity(f"FINAL SUMMARY · {assessment_summary}")
                 self.sqli_result.setText(assessment_summary)
                 self.sqli_activity.scrollToBottom()
             else:
@@ -3036,9 +3192,18 @@ class MainWindow(QMainWindow):
             raise ValueError("Worker returned a URL outside authorized scope.")
 
     def _finish_scan_error(self, error_type: str) -> None:
-        if getattr(self, "_sqli_explorer_operation", None):
-            message = f"MySQL {self._sqli_explorer_operation} enumeration failed: {error_type}"
-            self.sqli_activity.addItem(f"EXPLORER · {message}")
+        operation = getattr(self, "_sqli_explorer_operation", None)
+        if operation:
+            message = f"MySQL {operation} enumeration failed: {error_type}"
+            self._append_sqli_activity(f"EXPLORER · {message}")
+            self.sqli_result.setText(message)
+            self.sqli_activity.scrollToBottom()
+            self._cleanup_scan_worker()
+            return
+        if getattr(self, "_sqli_assessment_parameter", None):
+            parameter = self._sqli_assessment_parameter
+            message = f"SQLi assessment failed for '{parameter}': {error_type}"
+            self._append_sqli_activity(f"FINAL SUMMARY · {message}")
             self.sqli_result.setText(message)
             self.sqli_activity.scrollToBottom()
             self._cleanup_scan_worker()
@@ -3064,6 +3229,7 @@ class MainWindow(QMainWindow):
         self._scan_target_id = None
         self._scan_authorization_id = None
         self._sqli_assessment_parameter = None
+        self._sqli_explorer_operation = None
         self.sqli_assess_button.setText("Start SQLi Assessment")
         if hasattr(self, "sqli_get_databases_button"):
             self.sqli_metadata_tree.setEnabled(True)

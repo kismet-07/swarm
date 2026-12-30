@@ -82,6 +82,7 @@ def test_operator_post_assessment_is_deferred_without_network_requests(monkeypat
             break
     error = next(item for item in received if item.get("type") == "error")
     assert error["error_type"] == "ValueError"
+    assert error["stage"] == "sqli_assessment"
     assert "POST SQLi assessment is temporarily deferred" in error["reason"]
     assert calls == []
     assert not any(item.get("type") == "sqli_payload_evidence" for item in received)
@@ -112,13 +113,20 @@ def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
         order.append("worker1_completed")
         return result
 
-    def fake_assessment(url, parameter, baseline, request, *, dbms=None, payload_callback=None):
+    def fake_assessment(url, parameter, baseline, request, *, dbms=None,
+                        payload_callback=None, probe_callback=None):
         order.append("worker2_probe")
         observed_dbms_profiles.append(dbms)
         if payload_callback is not None:
             payload_callback("boolean", "1 OR 1=1", 1, 200)
+        if probe_callback is not None:
+            probe_callback({
+                "phase": "probe", "technique": "boolean", "repetition": 1,
+                "status": 200, "duration_ms": 5, "response_bytes": len(baseline.body),
+                "outcome": "response_captured", "failure_reason": "",
+            })
         from types import SimpleNamespace
-        return SimpleNamespace(findings=())
+        return SimpleNamespace(findings=(), report={})
 
 
     import threading
@@ -173,3 +181,155 @@ def test_worker_two_starts_only_after_worker_one_crawl_completes(monkeypatch):
         and item.get("state") == "completed"
     )
     assert payload_index < detection_done
+
+
+def test_sqli_assessment_worker_emits_rich_probe_technique_and_report_events(monkeypatch):
+    import queue
+    from swarm.engines.scanner import engine as scanner_engine
+    from swarm.engines.sql import engine as sql_engine
+    from swarm.engines.sql.engine import SqlAssessmentResult
+    from swarm.gui import scanner_worker
+
+    baseline_url = "http://127.0.0.1/store/book.php?bookisbn=978-1-44937-075-6"
+    baseline = _response(baseline_url, b"<html>book</html>")
+    monkeypatch.setattr(
+        scanner_engine, "fetch_scanner_observation",
+        lambda target, url, settings, cookie=None: baseline,
+    )
+    report = {
+        "method": "GET",
+        "endpoint": "http://127.0.0.1/store/book.php",
+        "parameter": "bookisbn",
+        "context": "unquoted_token",
+        "dbms": "mysql",
+        "dbms_confidence": "probable",
+        "techniques_run": ["boolean", "error", "time", "union", "stacked", "inline", "enumeration"],
+        "techniques": {
+            "union": {
+                "status": "confirmed", "requests": 2,
+                "failure_reason": "",
+            },
+            "stacked": {
+                "status": "negative", "requests": 1,
+                "failure_reason": "A read-only stacked constant SELECT marker was not returned.",
+            },
+        },
+        "requests": 3,
+        "duration_ms": 1234,
+        "union": {"column_count": 7, "visible_columns": [1, 2, 3], "quote_style": "single"},
+        "enumeration": {"attempted": True, "confirmed": True,
+                        "version_banner": "8.0.21", "database_name": "store",
+                        "failure_reason": ""},
+        "final_status": "confirmed",
+        "confidence": 90,
+        "severity": "high",
+    }
+
+    def fake_assessment(url, parameter, baseline, request, *, dbms=None,
+                        payload_callback=None, probe_callback=None):
+        assert callable(probe_callback)
+        probe_callback({
+            "phase": "probe", "technique": "union", "repetition": 7,
+            "status": 200, "duration_ms": 321, "response_bytes": 3949,
+            "outcome": "response_captured_with_reflection", "failure_reason": "",
+        })
+        probe_callback({
+            "phase": "probe", "technique": "union", "repetition": 8,
+            "status": 500, "duration_ms": 50, "response_bytes": 81,
+            "outcome": "http_error", "failure_reason": "HTTP status 500",
+        })
+        if payload_callback is not None:
+            payload_callback("union", "978-1-44937-075-6' AND 1=2 UNION ALL SELECT 'X'-- ", 7, 200)
+        return SqlAssessmentResult(
+            (), "mysql", "probable", ("union",), (), report=report,
+        )
+
+    monkeypatch.setattr(sql_engine, "assess_get_parameter", fake_assessment)
+    events = queue.Queue()
+    scanner_worker.sqli_assessment_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/store/", 1, None, baseline_url, "bookisbn", "GET",
+    )
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    probe_events = [item for item in received if item.get("type") == "sqli_probe"]
+    assert len(probe_events) == 2
+    assert probe_events[0]["technique"] == "union"
+    assert probe_events[0]["repetition"] == 7
+    assert probe_events[0]["status"] == 200
+    assert probe_events[0]["duration_ms"] == 321
+    assert probe_events[0]["response_bytes"] == 3949
+    assert probe_events[0]["outcome"] == "response_captured_with_reflection"
+    assert probe_events[1]["failure_reason"] == "HTTP status 500"
+    technique_events = [
+        item for item in received if item.get("type") == "sqli_technique_result"
+    ]
+    assert {(item["technique"], item["status"], item["requests"]) for item in technique_events} == {
+        ("union", "confirmed", 2), ("stacked", "negative", 1),
+    }
+    completion = next(item for item in received if item.get("type") == "completed")
+    assert completion["sqli_report"] == report
+    payload_event = next(
+        item for item in received if item.get("type") == "sqli_payload_evidence"
+    )
+    assert payload_event["payload"].startswith("<input>")
+
+
+def test_sqli_metadata_worker_emits_rich_probes_and_timed_completion(monkeypatch):
+    import queue
+    from swarm.engines.scanner import engine as scanner_engine
+    from swarm.engines.sql import engine as sql_engine
+    from swarm.engines.sql.engine import MySQLMetadataResult
+    from swarm.gui import scanner_worker
+
+    endpoint = "http://127.0.0.1/store/book.php?bookisbn=978-1-44937-075-6"
+    baseline = _response(endpoint, b"<html>book</html>")
+    monkeypatch.setattr(
+        scanner_engine, "fetch_scanner_observation",
+        lambda target, url, settings, cookie=None: baseline,
+    )
+
+    def fake_enumerate(url, parameter, request, *, probe_callback=None,
+                       union_columns=None, database_name=None, table_name=None,
+                       payload_callback=None, include_schemas=True,
+                       include_tables=True, baseline=None):
+        assert callable(probe_callback)
+        probe_callback({
+            "phase": "probe", "technique": "enumeration", "repetition": 1,
+            "status": 200, "duration_ms": 42, "response_bytes": 1234,
+            "outcome": "response_captured_with_reflection", "failure_reason": "",
+        })
+        return MySQLMetadataResult(
+            database_name="", schemas=("information_schema", "store"),
+            tables=(), columns=(), evidence=({"source": "information_schema.schemata", "limit": 50},),
+        )
+
+    monkeypatch.setattr(sql_engine, "enumerate_mysql_metadata", fake_enumerate)
+    events = queue.Queue()
+    scanner_worker.sqli_metadata_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/store/", endpoint, "bookisbn", "databases",
+    )
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    probe = next(item for item in received if item.get("type") == "sqli_probe")
+    assert probe["technique"] == "enumeration"
+    assert probe["status"] == 200
+    assert probe["duration_ms"] == 42
+    assert probe["response_bytes"] == 1234
+    metadata = next(item for item in received if item.get("type") == "metadata_result")
+    assert metadata["schemas"] == ["information_schema", "store"]
+    completed = next(item for item in received if item.get("type") == "explorer_completed")
+    assert completed["operation"] == "databases"
+    assert completed["result_count"] == 2
+    assert completed["requests"] >= 1
+    assert completed["duration_ms"] >= 0
+    assert "requests" in completed["message"] and "ms" in completed["message"]

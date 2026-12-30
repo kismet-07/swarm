@@ -445,6 +445,41 @@ def _safe_post_form_context(parameters, selected_parameter: str):
     return (tuple(pairs), original) if selected else ((), "")
 
 
+def _safe_probe_event(event: Any) -> dict[str, Any] | None:
+    """Validate bounded, body-free probe metadata before crossing IPC."""
+    if not isinstance(event, dict):
+        return None
+    technique = event.get("technique")
+    repetition = event.get("repetition")
+    status = event.get("status")
+    duration_ms = event.get("duration_ms")
+    response_bytes = event.get("response_bytes")
+    outcome = event.get("outcome")
+    failure_reason = event.get("failure_reason", "")
+    if (
+        not isinstance(technique, str) or not re.fullmatch(r"[a-z0-9_]{1,32}", technique)
+        or isinstance(repetition, bool) or not isinstance(repetition, int) or not 0 <= repetition <= 10000
+        or isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599
+        or isinstance(duration_ms, bool) or not isinstance(duration_ms, int) or not 0 <= duration_ms <= 120000
+        or isinstance(response_bytes, bool) or not isinstance(response_bytes, int)
+        or not 0 <= response_bytes <= 20 * 1024 * 1024
+        or not isinstance(outcome, str) or not re.fullmatch(r"[a-z0-9_]{1,48}", outcome)
+        or not isinstance(failure_reason, str) or len(failure_reason) > 240
+        or any(ord(char) < 0x20 or ord(char) == 0x7f for char in failure_reason)
+    ):
+        return None
+    return {
+        "type": "sqli_probe",
+        "technique": technique,
+        "repetition": repetition,
+        "status": status,
+        "duration_ms": duration_ms,
+        "response_bytes": response_bytes,
+        "outcome": outcome,
+        "failure_reason": failure_reason,
+    }
+
+
 def sqli_assessment_process_entry(
     event_queue: Any, settings_data: dict[str, Any], target_url: str,
     max_pages: int = 1, credential_receiver: Any = None,
@@ -485,8 +520,6 @@ def sqli_assessment_process_entry(
         def report(probe_method: str, name: str, payload: str, condition: str,
                    repetition: int, status: int) -> None:
             technique = condition.removesuffix("_probe")
-            event_queue.put({"type": "sqli_probe", "technique": technique,
-                             "repetition": repetition, "status": status})
             base_value = original if method == "POST" else next(
                 (item_value for item_name, item_value in parse_qsl(
                     urlsplit(start_url).query, keep_blank_values=True
@@ -501,6 +534,11 @@ def sqli_assessment_process_entry(
                 "condition": technique, "repetition": repetition, "status": status,
             })
 
+        def report_probe(event: dict) -> None:
+            safe = _safe_probe_event(event)
+            if safe is not None:
+                event_queue.put(safe)
+
         if method == "GET":
             from swarm.engines.sql.engine import assess_get_parameter
 
@@ -509,16 +547,30 @@ def sqli_assessment_process_entry(
 
             result = assess_get_parameter(
                 start_url, parameter, baseline, request,
-                dbms=fingerprint.key, payload_callback=lambda technique, payload, repetition, status:
+                dbms=fingerprint.key,
+                payload_callback=lambda technique, payload, repetition, status:
                     report("GET", parameter, payload, technique, repetition, status),
+                probe_callback=report_probe,
             )
             findings = result.findings
-            result_fingerprint = result.fingerprint
-            result_confidence = result.fingerprint_confidence
+            result_fingerprint = getattr(result, "fingerprint", "Not identified")
+            result_confidence = getattr(result, "fingerprint_confidence", "unknown")
             if "request_filter_interference" in result.techniques_run:
                 event_queue.put({
                     "type": "assessment_notice",
                     "message": "HTTP filtering/rate limiting interfered with one or more probes; a negative result is inconclusive.",
+                })
+            raw_report = getattr(result, "report", None)
+            report_data = raw_report if isinstance(raw_report, dict) else {}
+            for technique_name, technique_data in report_data.get("techniques", {}).items():
+                if not isinstance(technique_data, dict):
+                    continue
+                event_queue.put({
+                    "type": "sqli_technique_result",
+                    "technique": technique_name,
+                    "status": technique_data.get("status", "negative"),
+                    "requests": technique_data.get("requests", 0),
+                    "failure_reason": str(technique_data.get("failure_reason", ""))[:240],
                 })
         else:
             from swarm.engines.discovery import parse_html_document
@@ -545,12 +597,14 @@ def sqli_assessment_process_entry(
             )
             result_fingerprint = fingerprint.display_name
             result_confidence = fingerprint.confidence
+            report_data = {}
 
         event_queue.put({"type": "sqli_dbms",
                          "name": result_fingerprint if result_fingerprint != "Not identified" else fingerprint.display_name,
                          "confidence": result_confidence if result_confidence != "unknown" else fingerprint.confidence})
         event_queue.put({
             "type": "completed", "target_url": target.target_url, "skipped_out_of_scope": 0,
+            "sqli_report": report_data if isinstance(report_data, dict) else {},
             "observations": [{"url": baseline.url, "status_code": baseline.status_code,
                 "duration_ms": baseline.duration_ms, "response_bytes": baseline.response_bytes,
                 "body_sha256": baseline.body_sha256}],
@@ -561,7 +615,7 @@ def sqli_assessment_process_entry(
                 for item in findings],
         })
     except Exception as exc:
-        event_queue.put({"type": "error", "error_type": type(exc).__name__,
+        event_queue.put({"type": "error", "error_type": type(exc).__name__, "stage": "sqli_assessment",
                          "reason": str(exc)[:240] if isinstance(exc, ValueError) else ""})
     finally:
         cookie_header = ""
@@ -589,23 +643,27 @@ def sqli_metadata_process_entry(
             "type": "sqli_stage",
             "message": "EXPLORER · Checking the selected endpoint and preparing MySQL metadata enumeration...",
         })
+        explorer_started = time.monotonic()
+        explorer_requests = 0
         baseline = fetch_scanner_observation(target, endpoint_url, settings, cookie_header)
+        explorer_requests += 1
 
         def request(candidate_url: str):
+            nonlocal explorer_requests
+            explorer_requests += 1
             return fetch_scanner_observation(target, candidate_url, settings, cookie_header)
 
-        def report(technique: str, payload: str, repetition: int, status: int) -> None:
-            event_queue.put({
-                "type": "sqli_probe", "technique": technique,
-                "repetition": repetition, "status": status,
-            })
+        def report_probe(event: dict) -> None:
+            safe = _safe_probe_event(event)
+            if safe is not None:
+                event_queue.put(safe)
 
         if operation == "dump":
             from swarm.engines.sql.engine import dump_mysql_table_data
             rows = dump_mysql_table_data(
                 endpoint_url, parameter, request, database_name=database_name,
                 table_name=table_name, columns=selected_columns,
-                payload_callback=report,
+                probe_callback=report_probe,
             )
             event_queue.put({
                 "type": "dump_result", "columns": list(selected_columns),
@@ -617,7 +675,7 @@ def sqli_metadata_process_entry(
             result = enumerate_mysql_metadata(
                 endpoint_url, parameter, request,
                 union_columns=None, database_name=database_name or None,
-                table_name=table_name or None, payload_callback=report,
+                table_name=table_name or None, probe_callback=report_probe,
                 include_schemas=operation == "databases",
                 include_tables=operation == "tables",
                 baseline=baseline,
@@ -629,6 +687,7 @@ def sqli_metadata_process_entry(
                 "tables": list(result.tables),
                 "columns": [{"name": name, "type": data_type} for name, data_type in result.columns],
                 "evidence": list(result.evidence),
+                "extraction_mode": getattr(result, "extraction_mode", "union"),
             })
         result_count = (
             len(result.schemas) if operation == "databases" else
@@ -636,13 +695,17 @@ def sqli_metadata_process_entry(
             len(result.columns) if operation == "columns" else
             len(rows)
         )
+        explorer_duration = max(0, int(round((time.monotonic() - explorer_started) * 1000)))
         event_queue.put({
             "type": "explorer_completed",
             "operation": operation,
             "result_count": result_count,
+            "requests": explorer_requests,
+            "duration_ms": explorer_duration,
             "message": (
                 f"MySQL {operation} enumeration completed · {result_count} "
-                f"{'databases' if operation == 'databases' else 'tables' if operation == 'tables' else 'columns' if operation == 'columns' else 'rows'} returned."
+                f"{'databases' if operation == 'databases' else 'tables' if operation == 'tables' else 'columns' if operation == 'columns' else 'rows'} returned"
+                f" · {explorer_requests} requests · {explorer_duration} ms."
             ),
         })
     except Exception as exc:
