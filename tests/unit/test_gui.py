@@ -99,7 +99,7 @@ def test_scan_activity_copy_button_copies_all_log_rows(window, qt_app):
     window.scan_activity.addItems(["WORKER 1 · CRAWLING https://example.com/", "HTTP 200 https://example.com/"])
     window.copy_scan_activity_button.click()
     assert qt_app.clipboard().text() == (
-        "WORKER 1 · CRAWLING https://example.com/\\n"
+        "WORKER 1 · CRAWLING https://example.com/\n"
         "HTTP 200 https://example.com/"
     )
 
@@ -108,7 +108,7 @@ def test_sqli_activity_copy_button_copies_all_log_rows(window, qt_app):
     window.sqli_activity.addItems(["TECHNIQUE · BOOLEAN · CONFIRMED", "FINAL SUMMARY · assessment complete"])
     window.copy_sqli_activity_button.click()
     assert qt_app.clipboard().text() == (
-        "TECHNIQUE · BOOLEAN · CONFIRMED\\n"
+        "TECHNIQUE · BOOLEAN · CONFIRMED\n"
         "FINAL SUMMARY · assessment complete"
     )
 
