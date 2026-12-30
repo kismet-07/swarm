@@ -1259,7 +1259,7 @@ class MainWindow(QMainWindow):
         self.sqli_history.addItems(self._request_history)
         self.sqli_result.setText(f"Manual request completed · HTTP {status}. Response remains in memory only.")
         self.sqli_activity.append(f"MANUAL REQUEST · HTTP {status} · {result['duration_ms']} ms")
-        self.sqli_activity.scrollToBottom()
+        self.sqli_activity.verticalScrollBar().setValue(self.sqli_activity.verticalScrollBar().maximum())
 
     def _request_replay_failed(self, error_type: str) -> None:
         safe_type = error_type if re.fullmatch(r"[A-Za-z0-9_]{1,80}", error_type) else "RequestError"
@@ -2381,7 +2381,7 @@ class MainWindow(QMainWindow):
                 if isinstance(message, str) and 0 < len(message) <= 240:
                     self.sqli_activity.append(f"EXPLORER · {message}")
                     self.sqli_result.setText(message)
-                self.sqli_activity.scrollToBottom()
+                self.sqli_activity.verticalScrollBar().setValue(self.sqli_activity.verticalScrollBar().maximum())
                 self._cleanup_scan_worker()
                 return
             elif event.get("type") == "dump_result":
@@ -2409,7 +2409,7 @@ class MainWindow(QMainWindow):
         if received:
             # Scroll once per bounded batch, not once per individual probe.
             if self._sqli_assessment_parameter:
-                self.sqli_activity.scrollToBottom()
+                self.sqli_activity.verticalScrollBar().setValue(self.sqli_activity.verticalScrollBar().maximum())
             elif self.scan_activity.count():
                 self.scan_activity.scrollToBottom()
 
@@ -3217,7 +3217,7 @@ class MainWindow(QMainWindow):
                     )
                 self._append_sqli_activity(f"FINAL SUMMARY · {assessment_summary}")
                 self.sqli_result.setText(assessment_summary)
-                self.sqli_activity.scrollToBottom()
+                self.sqli_activity.verticalScrollBar().setValue(self.sqli_activity.verticalScrollBar().maximum())
             else:
                 self.scan_status.setText(
                     f"Scan complete. {page_count} pages checked, {finding_count} findings recorded; "
@@ -3260,7 +3260,7 @@ class MainWindow(QMainWindow):
             message = f"MySQL {operation} enumeration failed: {error_type}"
             self._append_sqli_activity(f"EXPLORER · {message}")
             self.sqli_result.setText(message)
-            self.sqli_activity.scrollToBottom()
+            self.sqli_activity.verticalScrollBar().setValue(self.sqli_activity.verticalScrollBar().maximum())
             self._cleanup_scan_worker()
             return
         if getattr(self, "_sqli_assessment_parameter", None):
@@ -3268,7 +3268,7 @@ class MainWindow(QMainWindow):
             message = f"SQLi assessment failed for '{parameter}': {error_type}"
             self._append_sqli_activity(f"FINAL SUMMARY · {message}")
             self.sqli_result.setText(message)
-            self.sqli_activity.scrollToBottom()
+            self.sqli_activity.verticalScrollBar().setValue(self.sqli_activity.verticalScrollBar().maximum())
             self._cleanup_scan_worker()
             return
         self.scan_progress.setRange(0, 100)
