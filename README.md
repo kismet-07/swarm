@@ -278,6 +278,7 @@ The SQLi Workbench is a separate selected-request assessment workflow. It does n
 **Current SQLi limitations:**
 
 - Active injection locations currently include GET query parameters and selected read-oriented URL-encoded POST form fields. MySQL is the first profile with a shared expanded technique suite across both methods.
+- SQLmap-compatible --level and --risk controls are not implemented. The current 75-input / 3,600-request cap is SWARM's own bounded scan budget, not level=1 or risk=1. Worker 2 also has a five-minute execution ceiling to prevent indefinite scans.
 - The Workbench cookie field supplies session context; it does not mean cookie values are actively fuzzed.
 - POST form checks are limited to eligible read-oriented forms and use synthetic values plus safe ephemeral form defaults. JSON/XML bodies, custom headers, and cookie parameters are not yet active injection locations.
 - UNION testing confirms a reflected canary; it does not retrieve application records.

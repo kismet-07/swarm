@@ -1471,11 +1471,18 @@ class MainWindow(QMainWindow):
             elif event.get("type") == "sqli_payload_evidence":
                 method, parameter = event.get("method"), event.get("parameter")
                 payload, condition = event.get("payload"), event.get("condition")
-                if method in {"GET", "POST"} and isinstance(parameter, str) and 0 < len(parameter) <= 128 and isinstance(payload, str) and 0 < len(payload) <= 256 and condition in {"true", "false", "boolean", "error", "time", "union", "enumeration"}:
-                    # This event is emitted only by Worker 2 during a general scan.
-                    # Keep background detection activity out of the operator workbench.
-                    activity = self.scan_activity
-                    activity.addItem(f"WORKER 2 · PAYLOAD EVIDENCE · {method} {parameter}={payload!r} [{condition.upper()}]")
+                if (method in {"GET", "POST"} and isinstance(parameter, str)
+                        and 0 < len(parameter) <= 128 and isinstance(payload, str)
+                        and 0 < len(payload) <= 256 and isinstance(condition, str)
+                        and re.fullmatch(r"[a-z0-9_]{1,48}", condition)):
+                    # SQL fragments are visible; the original application input is
+                    # represented by <input> so user-entered values are not logged.
+                    activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
+                    if activity.count() >= 2000:
+                        for _ in range(100):
+                            if activity.count():
+                                activity.takeItem(0)
+                    activity.addItem(f"WORKER 2 · PAYLOAD · {method} {parameter}={payload!r} [{condition.upper()}]")
                     activity.scrollToBottom()
             elif event.get("type") == "sqli_payload":
                 method = event.get("method")
@@ -1540,8 +1547,12 @@ class MainWindow(QMainWindow):
                     self.scan_activity.addItem(f"WORKER 2 · Testing {method} parameter {parameter}")
             elif event.get("type") == "detection_probe":
                 technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
-                if technique in {"boolean", "error"} and isinstance(repetition, int) and not isinstance(repetition, bool) and repetition in {1, 2} and isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599 and self.scan_activity.count() < 2000:
-                    self.scan_activity.addItem(f"WORKER 2 · {technique.title()} probe [{repetition}] · HTTP {status}")
+                if (isinstance(technique, str) and re.fullmatch(r"[a-z0-9_]{1,48}", technique)
+                        and isinstance(repetition, int) and not isinstance(repetition, bool)
+                        and 1 <= repetition <= 20 and isinstance(status, int)
+                        and not isinstance(status, bool) and 100 <= status <= 599
+                        and self.scan_activity.count() < 2000):
+                    self.scan_activity.addItem(f"WORKER 2 · {technique.replace('_', ' ').title()} probe [{repetition}] · HTTP {status}")
             elif event.get("type") == "detection_progress":
                 done, total = event.get("done"), event.get("total")
                 if (isinstance(done, int) and not isinstance(done, bool)
@@ -1579,14 +1590,20 @@ class MainWindow(QMainWindow):
                 total_get = event.get("total_get", 0)
                 checked_post = event.get("checked_post", 0)
                 total_post = event.get("total_post", 0)
+                timed_out = event.get("timed_out", 0)
                 if all(isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10000
                        for value in (checked, total, skipped_budget, skipped_unsupported, failed,
-                                     checked_get, total_get, checked_post, total_post)):
+                                     checked_get, total_get, checked_post, total_post, timed_out)):
+                    timeout_note = " Worker 2 reached its 5-minute execution limit; remaining inputs were not tested." if timed_out else ""
                     self.scan_activity.addItem(
                         f"WORKER 2 · GET {checked_get}/{total_get}, "
                         f"POST {checked_post}/{total_post}; "
                         f"{skipped_budget} skipped by safety budget, {skipped_unsupported} unsupported, {failed} failed."
+                        f"{timeout_note}"
                     )
+            elif event.get("type") == "detection_timeout":
+                if self.scan_activity.count() < 2000:
+                    self.scan_activity.addItem("WORKER 2 · TIME LIMIT · stopping additional probes safely.")
             elif event.get("type") == "detection_skipped":
                 reason = event.get("reason")
                 if reason in {"unsupported_or_sensitive_input", "active_probe_budget_exhausted", "detection_queue_full", "discovery_input_limit"} and self.scan_activity.count() < 2000:
@@ -1777,8 +1794,10 @@ class MainWindow(QMainWindow):
                                or not isinstance(item.get("vendor"), str) or not 1 <= len(item["vendor"]) <= 80
                                or not isinstance(item.get("signature"), str) or not 1 <= len(item["signature"]) <= 160
                                for item in signals)
-                        or not isinstance(statuses, list) or len(statuses) != 4
+                        or not isinstance(statuses, list)
+                        or len(statuses) != (6 if any(item.get("vendor") == "mysql" for item in signals if isinstance(item, dict)) else 4)
                         or any(isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 599 for value in statuses)
+                        or evidence.get("technique") not in {"repeatable_quote_error_probe", "mysql_repeatable_error_probe"}
                         or evidence.get("confirmation") != "candidate_requires_independent_verification"):
                     return False
             else:
@@ -1964,20 +1983,31 @@ class MainWindow(QMainWindow):
                     elif evidence.get("detection") == "active_error_signal":
                         signals = evidence.get("dbms_signals")
                         valid_vendors = {"mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2", "firebird", "sap_maxdb", "sybase_ase", "microsoft_access", "hsqldb", "h2", "apache_derby", "informix", "monetdb", "vertica", "cockroachdb", "tidb", "presto", "trino", "clickhouse", "redshift", "snowflake", "sap_hana", "cubrid", "altibase", "mimer", "crate", "interbase", "frontbase", "ingres", "teradata", "exasol"}
+                        statuses = evidence.get("probe_statuses")
+                        if evidence.get("method") == "POST":
+                            self._validate_scanner_url(target, evidence.get("form_page_url"))
+                        technique = evidence.get("technique")
+                        expected_status_count = 6 if isinstance(signals, list) and any(
+                            isinstance(signal, dict) and signal.get("vendor") == "mysql"
+                            for signal in signals
+                        ) else 4
                         if (
-                            evidence.get("technique") != "repeatable_quote_error_probe"
+                            technique not in {"repeatable_quote_error_probe", "mysql_repeatable_error_probe"}
                             or evidence.get("repeatable") is not True
                             or evidence.get("payload_values_stored") is not False
-                            or not isinstance(signals, list) or not signals or len(signals) > 7
+                            or not isinstance(signals, list) or not signals or len(signals) > 8
                             or any(not isinstance(signal, dict)
                                    or signal.get("vendor") not in valid_vendors
                                    or not isinstance(signal.get("signature"), str)
                                    or not re.fullmatch(r"[a-z0-9_]{1,64}", signal["signature"])
                                    for signal in signals)
-                            or not isinstance(evidence.get("probe_statuses"), list)
-                            or len(evidence["probe_statuses"]) != 4
+                            or not isinstance(statuses, list)
+                            or len(statuses) != expected_status_count
                             or any(isinstance(code, bool) or not isinstance(code, int) or not 100 <= code <= 599
-                                   for code in evidence["probe_statuses"])
+                                   for code in statuses)
+                            or (evidence.get("method") == "POST"
+                                and (not isinstance(evidence.get("form_page_url"), str)
+                                     or not evidence["form_page_url"]))
                         ):
                             raise ValueError("Invalid active SQL error evidence.")
                         status = "awaiting_verification"

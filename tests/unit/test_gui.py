@@ -1086,9 +1086,9 @@ def test_worker_two_candidate_is_persisted_before_scan_completion(window):
     assert window.findings_table.item(0, 0).background().color().name() == "#dc2626"
     error_evidence = json.dumps({
         "method": "POST", "detection": "active_error_signal",
-        "technique": "repeatable_quote_error_probe",
-        "dbms_signals": [{"vendor": "mysql", "signature": "mysql_syntax"}],
-        "baseline_dbms_signals": [], "probe_statuses": [200, 200, 200, 200],
+        "technique": "mysql_repeatable_error_probe",
+        "dbms_signals": [{"vendor": "mysql", "signature": "mysql_xpath_error"}],
+        "baseline_dbms_signals": [], "probe_statuses": [200, 200, 200, 200, 200, 200],
         "repeatable": True, "payload_values_stored": False,
         "form_page_url": "http://127.0.0.1/search.php",
         "confirmation": "candidate_requires_independent_verification",
@@ -1132,3 +1132,75 @@ def test_integrity_error_diagnostic_reports_only_safe_constraint_details():
     )
     assert "sensitive-user-value" not in detail
     assert "INSERT" not in detail
+
+
+
+@pytest.mark.parametrize(
+    ("method", "technique", "endpoint", "form_page"),
+    [
+        ("GET", "repeatable_quote_error_probe",
+         "http://127.0.0.1/mutillidae/item.php", None),
+        ("POST", "mysql_repeatable_error_probe",
+         "http://127.0.0.1/mutillidae/search.php",
+         "http://127.0.0.1/mutillidae/search.php"),
+    ],
+)
+def test_scan_result_accepts_mysql_error_evidence_with_three_repeat_pairs(
+    window, method, technique, endpoint, form_page,
+):
+    with window.database.sessions.begin() as session:
+        project = Project(name="MySQL active error evidence test")
+        session.add(project)
+        session.flush()
+        target_record = Target(
+            project_id=project.id,
+            base_url="http://127.0.0.1/mutillidae/",
+        )
+        session.add(target_record)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target_record.id,
+            authorization_note="Authorized local SQLi validation test",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        window._scan_target_id = target_record.id
+        window._scan_authorization_id = authorization.id
+
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1/mutillidae/")
+    evidence = {
+        "method": method,
+        "detection": "active_error_signal",
+        "technique": technique,
+        "dbms_signals": [{"vendor": "mysql", "signature": "mysql_xpath_error"}],
+        "baseline_dbms_signals": [],
+        "probe_statuses": [200, 200, 200, 200, 200, 200],
+        "repeatable": True,
+        "payload_values_stored": False,
+    }
+    if form_page:
+        evidence["form_page_url"] = form_page
+        evidence["confirmation"] = "candidate_requires_independent_verification"
+    window._persist_scanner_result({
+        "target_url": window._scan_target.target_url,
+        "observations": [{
+            "url": "http://127.0.0.1/mutillidae/index.php",
+            "status_code": 200, "duration_ms": 10, "response_bytes": 20,
+            "body_sha256": "a" * 64,
+        }],
+        "get_parameters": [], "post_parameters": [],
+        "findings": [{
+            "vulnerability_type": "sql_injection",
+            "title": "Possible MySQL error-based SQL injection",
+            "severity": "high", "confidence": 75,
+            "endpoint": endpoint, "parameter": "id",
+            "summary": "A repeatable MySQL error signature appeared after controlled probes.",
+            "evidence_json": json.dumps(evidence),
+        }],
+        "skipped_out_of_scope": 0,
+    })
+    with window.database.sessions() as session:
+        finding = session.query(SecurityFinding).one()
+        assert finding.status == "awaiting_verification"
+        assert finding.vulnerability_type == "sql_injection"

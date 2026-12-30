@@ -414,7 +414,8 @@ def assess_post_parameter(
                      "content_type":"application/x-www-form-urlencoded",
              "detection":"active_error_signal","technique":"mysql_repeatable_error_probe",
              "dbms_signals":[{"vendor":item.vendor,"signature":item.signature} for item in detected_errors.values()],
-             "probe_statuses":error_statuses,"repeatable":True,"payload_values_stored":False}))
+             "probe_statuses":error_statuses,"repeatable":True,"payload_values_stored":False,
+             "confirmation":"candidate_requires_independent_verification"}))
     techniques.append("error")
 
     # Timing: two paired baseline controls and two short MySQL SLEEP probes.

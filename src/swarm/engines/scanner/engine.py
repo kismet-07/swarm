@@ -461,6 +461,7 @@ def _active_post_findings(
     cookie_header: str,
     payload_callback=None,
     form_page_url: str | None = None,
+    deadline_monotonic: float | None = None,
 ) -> tuple[ScannerFinding, ...]:
     """Run the shared MySQL-aware SQLi engine against one safe form field."""
     if (not parameter or _SENSITIVE_PARAMETER.search(parameter)
@@ -469,6 +470,8 @@ def _active_post_findings(
     from swarm.engines.sql.engine import assess_post_parameter
 
     def request(body: str) -> ScannerObservation:
+        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+            raise TimeoutError("Worker 2 time limit reached.")
         observation = send_scanner_request(
             target, url, settings, method="POST",
             body=body, cookie_header=cookie_header,

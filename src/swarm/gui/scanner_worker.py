@@ -10,6 +10,7 @@ from threading import Thread
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import json
 import re
+import time
 
 from swarm.config import Settings
 from swarm.engines.scanner import run_website_scan
@@ -42,7 +43,7 @@ def scanner_process_entry(
     stats = {
         "total": 0, "processed": 0, "checked": 0, "checked_get": 0,
         "checked_post": 0, "skipped_unsupported": 0, "skipped_budget": 0,
-        "failed": 0, "total_get": 0, "total_post": 0,
+        "failed": 0, "total_get": 0, "total_post": 0, "timed_out": 0,
     }
     seen_inputs: set[tuple[str, str, str]] = set()
     max_detection_inputs = 10000
@@ -218,9 +219,17 @@ def scanner_process_entry(
                 ))
 
         def detection_worker() -> None:
+            deadline = time.monotonic() + 300.0
+            detection_settings = settings.model_copy(update={
+                "http_timeout_seconds": min(settings.http_timeout_seconds, 5.0)
+            })
             while True:
                 item = detection_queue.get()
                 if item is stop_detection:
+                    break
+                if time.monotonic() >= deadline:
+                    stats["timed_out"] = 1
+                    event_queue.put({"type": "detection_timeout", "limit_seconds": 300})
                     break
                 _priority, _value_priority, method, url, baseline, parameter, value, form_pairs, form_page_url = item
                 if (
@@ -268,17 +277,22 @@ def scanner_process_entry(
                         "type": "detection_probe", "technique": technique,
                         "repetition": repetition, "status": status,
                     })
+                    display_payload = payload
+                    if isinstance(value, str) and display_payload.startswith(value):
+                        display_payload = "<input>" + display_payload[len(value):]
                     event_queue.put({
                         "type": "sqli_payload_evidence", "method": probe_method,
-                        "parameter": name, "payload": "<redacted>",
+                        "parameter": name, "payload": display_payload[:256],
                         "condition": technique, "repetition": repetition, "status": status,
                     })
 
                 try:
                     if method == "GET":
                         def request(candidate_url: str):
+                            if time.monotonic() >= deadline:
+                                raise TimeoutError("Worker 2 time limit reached.")
                             return fetch_scanner_observation(
-                                target, candidate_url, settings, cookie_header
+                                target, candidate_url, detection_settings, cookie_header
                             )
 
                         def report_get_probe(technique, payload, repetition, status):
@@ -286,9 +300,12 @@ def scanner_process_entry(
                                 "type": "detection_probe", "technique": technique,
                                 "repetition": repetition, "status": status,
                             })
+                            display_payload = payload
+                            if original_value and display_payload.startswith(original_value):
+                                display_payload = "<input>" + display_payload[len(original_value):]
                             event_queue.put({
                                 "type": "sqli_payload_evidence", "method": "GET",
-                                "parameter": parameter, "payload": "<redacted>",
+                                "parameter": parameter, "payload": display_payload[:256],
                                 "condition": technique, "repetition": repetition,
                                 "status": status,
                             })
@@ -300,10 +317,14 @@ def scanner_process_entry(
                         findings = assessment.findings
                     else:
                         findings = _active_post_findings(
-                            target, url, parameter, form_pairs, value, settings,
+                            target, url, parameter, form_pairs, value, detection_settings,
                             cookie_header, payload_callback=report_probe,
-                            form_page_url=form_page_url,
+                            form_page_url=form_page_url, deadline_monotonic=deadline,
                         )
+                except TimeoutError:
+                    stats["timed_out"] = 1
+                    event_queue.put({"type": "detection_timeout", "limit_seconds": 300})
+                    break
                 except Exception:
                     stats["failed"] += 1
                     findings = ()
@@ -337,6 +358,7 @@ def scanner_process_entry(
                 "total_get": stats["total_get"], "total_post": stats["total_post"],
                 "skipped_unsupported": stats["skipped_unsupported"],
                 "skipped_budget": stats["skipped_budget"], "failed": stats["failed"],
+                "timed_out": stats["timed_out"],
                 "request_budget": max_detection_requests,
             })
 
@@ -376,8 +398,13 @@ def scanner_process_entry(
         detector = Thread(target=detection_worker, name="swarm-worker-2-detection", daemon=True)
         detector.start()
         detection_queue.put(stop_detection)
-        detector.join()
-        event_queue.put({"type": "worker_stage", "worker": "detection", "state": "completed"})
+        detector.join(timeout=310)
+        if detector.is_alive():
+            raise TimeoutError("Worker 2 did not stop within its hard execution deadline.")
+        event_queue.put({
+            "type": "worker_stage", "worker": "detection",
+            "state": "timed_out" if stats["timed_out"] else "completed",
+        })
 
         result = result.__class__(
             target_url=result.target_url, observations=result.observations,
@@ -517,6 +544,19 @@ def sqli_assessment_process_entry(
             technique = condition.removesuffix("_probe")
             event_queue.put({"type": "sqli_probe", "technique": technique,
                              "repetition": repetition, "status": status})
+            base_value = original if method == "POST" else next(
+                (item_value for item_name, item_value in parse_qsl(
+                    urlsplit(start_url).query, keep_blank_values=True
+                ) if item_name == parameter), ""
+            )
+            display_payload = payload
+            if base_value and display_payload.startswith(base_value):
+                display_payload = "<input>" + display_payload[len(base_value):]
+            event_queue.put({
+                "type": "sqli_payload_evidence", "method": method,
+                "parameter": name, "payload": display_payload[:256],
+                "condition": technique, "repetition": repetition, "status": status,
+            })
 
         if method == "GET":
             from swarm.engines.sql.engine import assess_get_parameter
@@ -527,8 +567,7 @@ def sqli_assessment_process_entry(
             result = assess_get_parameter(
                 start_url, parameter, baseline, request,
                 dbms=fingerprint.key or "mysql", payload_callback=lambda technique, payload, repetition, status:
-                    event_queue.put({"type": "sqli_probe", "technique": technique,
-                                     "repetition": repetition, "status": status}),
+                    report("GET", parameter, payload, technique, repetition, status),
             )
             findings = result.findings
             result_fingerprint = result.fingerprint

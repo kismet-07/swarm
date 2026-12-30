@@ -119,6 +119,9 @@ def test_operator_post_assessment_runs_boolean_probes_against_discovered_form(mo
     assert all("swarmprobe" in body or "OR" in body for _method, _url, body in calls)
     assert all("answer=" not in body and "challenge" not in body
                for _method, _url, body in calls)
+    payload_events = [item for item in received if item.get("type") == "sqli_payload_evidence"]
+    assert any(item.get("payload") == "<input>' OR '1'='1" for item in payload_events)
+    assert all("<redacted>" not in item.get("payload", "") for item in payload_events)
 
 
 
