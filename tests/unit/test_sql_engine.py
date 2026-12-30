@@ -706,6 +706,12 @@ def test_dual_query_endpoint_reports_union_negative_but_confirms_other_technique
             )
         if "EXTRACTVALUE" in payload:
             return response(candidate, b"Can't retrieve data XPATH syntax error: '~SWARM_ERR_7F3A91'")
+        if "(1=2)" in payload:
+            return response(candidate, b"<html>empty</html>")
+        if "(1=1)" in payload:
+            return response(candidate, baseline_body)
+        if "LENGTH(DATABASE())" in payload or "ASCII(SUBSTRING(DATABASE()" in payload:
+            return response(candidate, b"unsupported boolean predicate")
         if "' AND '1'='2" in payload or " AND 1=2" in payload:
             return response(candidate, b"<html>empty</html>")
         return response(candidate, baseline_body)
