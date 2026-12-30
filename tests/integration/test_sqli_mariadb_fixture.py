@@ -224,7 +224,13 @@ def test_first_row_only_mariadb_fixture_union_shape_metadata_and_dual_query_endp
     assert dual.report["enumeration"]["attempted"] is True
     assert dual.report["enumeration"]["confirmed"] is True
     assert dual.report["enumeration"]["database_name"] == "store"
-    assert dual.report["extraction_channels"]["boolean"]["verification_passed"] is True
+    boolean_channel = next(
+        item for item in dual.report["extraction_channels"]
+        if item["channel"] == "boolean"
+    )
+    assert boolean_channel["verification_evidence"] is True
+    assert boolean_channel["independent_result"] is True
+    assert boolean_channel["valid_result_count"] == 1
     assert not any(
         '"detection":"active_union_marker"' in item.evidence_json
         for item in dual.findings
