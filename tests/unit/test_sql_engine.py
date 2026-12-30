@@ -100,6 +100,8 @@ def test_union_marker_in_reflected_submitted_payload_is_not_a_finding():
 
 
 def test_union_marker_survives_separate_payload_reflection_when_result_is_rendered():
+    from urllib.parse import unquote
+
     url = "https://example.test/item?id=7"
 
     def request(candidate):
