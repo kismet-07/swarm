@@ -1575,9 +1575,7 @@ def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_se
         "failed/negative [stacked]", "skipped [inline]",
     ):
         assert expected in summary
-    activity_text = "\n".join(
-        window.sqli_activity.toPlainText()
-    )
+    activity_text = window.sqli_activity.toPlainText()
     assert "FINAL SUMMARY" in activity_text
     assert window._sqli_assessment_parameter is None
     assert window._sqli_explorer_operation is None
@@ -1606,9 +1604,7 @@ def test_sqli_activity_renders_rich_probe_technique_and_explorer_progress(window
         "failure_reason": "A read-only stacked marker was not returned.",
     })
     window._poll_scan_worker()
-    texts = [
-        window.sqli_activity.toPlainText()
-    ]
+    texts = window.sqli_activity.toPlainText().splitlines()
     assert "UNION probe [7]" in texts[0]
     assert "HTTP 200" in texts[0] and "3949 B" in texts[0]
     assert "321 ms" in texts[0] and "response_captured_with_reflection" in texts[0]
@@ -1634,8 +1630,7 @@ def test_sqli_finish_scan_error_is_explicit_and_resets_explorer_state(window):
     window._sqli_assessment_parameter = "id"
     window._finish_scan_error("HTTPError")
     assert "SQLi assessment failed for 'id': HTTPError" in window.sqli_result.text()
-    activity = "\n".join(        window.sqli_activity.toPlainText()
-    )
+    activity = window.sqli_activity.toPlainText()
     assert "FINAL SUMMARY" in activity
     assert window._sqli_assessment_parameter is None
 
