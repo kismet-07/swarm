@@ -100,12 +100,12 @@ def test_union_marker_in_reflected_submitted_payload_is_not_a_finding():
 
 
 def test_union_marker_survives_separate_payload_reflection_when_result_is_rendered():
-    from urllib.parse import unquote
+    from urllib.parse import unquote_plus
 
     url = "https://example.test/item?id=7"
 
     def request(candidate):
-        decoded = unquote(candidate)
+        decoded = unquote_plus(candidate)
         if "UNION ALL SELECT" in decoded and "SWARM_UNION_7F3A91" in decoded:
             # The application echoes the request, but also renders the canary
             # separately as a database result.
