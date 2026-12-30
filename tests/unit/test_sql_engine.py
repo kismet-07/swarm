@@ -369,7 +369,7 @@ def test_mysql_metadata_enumeration_automatically_finds_union_shape_and_database
     result = enumerate_mysql_metadata(url, "id", request, include_tables=False)
     assert result.database_name == ""
     assert result.schemas == ("information_schema", "mutillidae")
-    assert len(calls) == 8
+    assert len(calls) == 6
 
 
 def test_mysql_dump_is_explicit_bounded_and_repeatable():
@@ -704,7 +704,11 @@ def test_dual_query_endpoint_uses_repeatable_boolean_metadata_fallback():
         '"technique":"boolean_blind_metadata"' in item.evidence_json
         for item in result.findings
     )
-    assert result.report["extraction_channels"]["boolean"]["verification_passed"] is True
+    boolean_channel = next(
+        item for item in result.report["extraction_channels"]
+        if item.get("channel") == "boolean"
+    )
+    assert boolean_channel["verification_passed"] is True
 
 
 
