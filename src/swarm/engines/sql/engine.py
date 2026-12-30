@@ -151,17 +151,24 @@ def _union_marker_is_query_result(
     body = observation.body.decode("utf-8", errors="replace")
     if _MARKER not in body:
         return False
-    # A response containing the complete submitted SQL fragment is ordinary
-    # input reflection, not evidence that the database evaluated the UNION.
+    # Remove complete reflected request fragments before checking whether the
+    # canary remains. A page may echo the submitted input and independently
+    # render a database result; rejecting the entire response would hide that
+    # valid result. If the marker exists only inside the reflected fragment,
+    # it disappears here and the probe is rejected.
     from html import escape as html_escape
     from urllib.parse import quote, quote_plus
-    reflected_forms = {
+    reflected_forms = (
         submitted_value,
         quote(submitted_value, safe=""),
         quote_plus(submitted_value),
         html_escape(submitted_value, quote=True),
-    }
-    return not any(value and value in body for value in reflected_forms)
+    )
+    result_body = body
+    for value in reflected_forms:
+        if value:
+            result_body = result_body.replace(value, "")
+    return _MARKER in result_body
 
 
 def _finding(url: str, parameter: str, title: str, severity: str, confidence: int,

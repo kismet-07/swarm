@@ -99,6 +99,24 @@ def test_union_marker_in_reflected_submitted_payload_is_not_a_finding():
     )
 
 
+def test_union_marker_survives_separate_payload_reflection_when_result_is_rendered():
+    url = "https://example.test/item?id=7"
+
+    def request(candidate):
+        decoded = unquote(candidate)
+        if "UNION ALL SELECT" in decoded and "SWARM_UNION_7F3A91" in decoded:
+            # The application echoes the request, but also renders the canary
+            # separately as a database result.
+            return response(candidate, (decoded + "<td>SWARM_UNION_7F3A91</td>").encode())
+        return response(candidate)
+
+    result = assess_get_parameter(url, "id", response(url), request)
+    assert any(
+        '"detection":"active_union_marker"' in item.evidence_json
+        for item in result.findings
+    )
+
+
 def test_single_dbms_error_signature_selects_candidate_profile_without_overstating_confidence():
     from urllib.parse import unquote
 
