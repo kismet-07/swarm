@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QComboBox,
+    QCheckBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -64,14 +65,16 @@ class _SafePreviewParser(HTMLParser):
         "h6", "strong", "b", "em", "i", "u", "s", "small", "sub", "sup",
         "ul", "ol", "li", "dl", "dt", "dd", "table", "thead", "tbody", "tfoot",
         "tr", "td", "th", "caption", "pre", "code", "blockquote", "label",
+        "a", "form", "input", "button", "select", "option", "textarea", "style",
     }
-    _void = {"br", "hr"}
-    _drop_content = {"script", "style", "iframe", "object", "embed", "svg", "math"}
+    _void = {"br", "hr", "input"}
+    _drop_content = {"script", "iframe", "object", "embed", "svg", "math"}
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.output: list[str] = []
         self._blocked: list[str] = []
+        self._in_style = False
 
     def handle_starttag(self, tag: str, attrs) -> None:
         tag = tag.lower()
@@ -90,10 +93,14 @@ class _SafePreviewParser(HTMLParser):
             return
         if tag not in self._allowed:
             return
+        if tag == "style":
+            self._in_style = True
+            self.output.append("<style>")
+            return
         safe_attrs = []
         for name, value in attrs:
             name = name.lower()
-            if name in {"class", "id", "title", "colspan", "rowspan", "width", "height", "align"}:
+            if name in {"class", "id", "title", "colspan", "rowspan", "width", "height", "align", "type", "placeholder", "disabled"}:
                 safe_attrs.append(f' {name}="{html_escape((value or "")[:300], quote=True)}"')
             elif name == "style" and value and not re.search(
                 r"(?i)(url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding)",
@@ -110,11 +117,24 @@ class _SafePreviewParser(HTMLParser):
             elif tag in self._blocked:
                 self._blocked = self._blocked[:len(self._blocked) - 1 - self._blocked[::-1].index(tag)]
             return
+        if tag == "style" and self._in_style:
+            self._in_style = False
+            self.output.append("</style>")
+            return
         if tag in self._allowed and tag not in self._void:
             self.output.append(f"</{tag}>")
 
     def handle_data(self, data: str) -> None:
-        if not self._blocked:
+        if self._blocked:
+            return
+        if self._in_style:
+            safe_css = re.sub(
+                r"(?is)(url\s*\([^)]*\)|@import[^;]*;|expression\s*\([^)]*\)|javascript:|behavior\s*:\s*[^;]*|-moz-binding)",
+                "",
+                data,
+            )
+            self.output.append(safe_css[:20000])
+        else:
             self.output.append(html_escape(data))
 
     def render(self, source: str) -> str:
@@ -167,7 +187,23 @@ def _safe_preview_html(body: str, content_type: str) -> str:
         safe = parser.render(body or "")
     except Exception:
         safe = f"<pre>{html_escape((body or '')[:2_000_000])}</pre>"
-    return f"<html><body>{safe}</body></html>"
+    default_style = """
+    <style>
+      body { font-family: Arial, sans-serif; font-size: 10pt; color: #202b38;
+             background: #ffffff; margin: 16px; line-height: 1.45; }
+      h1,h2,h3,h4 { color: #173b5e; margin: 12px 0 7px; }
+      p { margin: 6px 0; }
+      a { color: #1769aa; text-decoration: underline; }
+      ul,ol { margin-top: 5px; margin-bottom: 8px; }
+      table { border-collapse: collapse; margin: 8px 0; }
+      th,td { border: 1px solid #b8c4d0; padding: 5px 8px; }
+      th { background: #e7eef5; }
+      pre,code { background: #f1f4f7; color: #243447; }
+      pre { padding: 8px; white-space: pre-wrap; }
+      input,button,select,textarea { border: 1px solid #9aa9b8; padding: 3px 6px; }
+    </style>
+    """
+    return f"<html><head>{default_style}</head><body>{safe}</body></html>"
 
 
 class AssessmentWorkspaceDialog(QDialog):
@@ -237,7 +273,7 @@ class MainWindow(QMainWindow):
         self._findings_page = 0
         self._findings_total = 0
         self._scan_timer = QTimer(self)
-        self._scan_timer.setInterval(100)
+        self._scan_timer.setInterval(50)
         self._scan_timer.timeout.connect(self._poll_scan_worker)
         self.database.upgrade_schema()
 
@@ -431,8 +467,8 @@ class MainWindow(QMainWindow):
         title = QLabel("SQL Injection Workbench")
         title.setObjectName("sectionTitle")
         intro = QLabel(
-            "Requests sent from Findings load here. Review and edit the request before assessment. "
-            "The workbench is separate from the general crawler."
+            "Load a candidate from Findings or enter an authorized GET/POST endpoint and parameter directly. "
+            "SQLi assessment does not require a prior crawl."
         )
         intro.setWordWrap(True)
         intro.setObjectName("muted")
@@ -457,6 +493,9 @@ class MainWindow(QMainWindow):
         self.sqli_post_fields = QWidget()
         post_layout = QVBoxLayout(self.sqli_post_fields)
         post_layout.setContentsMargins(0, 0, 0, 0)
+        self.sqli_form_page_url = QLineEdit()
+        self.sqli_form_page_url.setPlaceholderText("POST form page URL (optional; defaults to endpoint)")
+        post_layout.addWidget(self.sqli_form_page_url)
         self.sqli_headers = QTextEdit()
         self.sqli_headers.setPlaceholderText("Request headers (one Header: value per line)")
         self.sqli_headers.setMaximumHeight(90)
@@ -510,6 +549,9 @@ class MainWindow(QMainWindow):
         self.sqli_response_preview.setOpenLinks(False)
         self.sqli_response_preview.setOpenExternalLinks(False)
         self.sqli_response_preview.setPlaceholderText("A safe visual rendering of the last HTML response appears here.")
+        self.sqli_reveal_headers = QCheckBox("Reveal sensitive response header values (memory only)")
+        self.sqli_reveal_headers.setChecked(True)
+        response_layout.addWidget(self.sqli_reveal_headers)
         self.sqli_response_tabs.addTab(self.sqli_response_headers, "Headers")
         self.sqli_response_tabs.addTab(self.sqli_response_body, "Body")
         self.sqli_response_tabs.addTab(self.sqli_response_preview, "Preview")
@@ -540,7 +582,7 @@ class MainWindow(QMainWindow):
         self.sqli_activity.setMinimumHeight(220)
         assessment_layout.addWidget(self.sqli_activity, 1)
         self.sqli_result = QLabel(
-            "No request loaded. Select a discovered parameter in Findings and choose Send to SQLi."
+            "Enter an authorized endpoint and parameter, or load a candidate from Findings."
         )
         self.sqli_result.setObjectName("statusPanel")
         self.sqli_result.setWordWrap(True)
@@ -626,8 +668,19 @@ class MainWindow(QMainWindow):
                 # Keep the finding context usable; assessment will explain that
                 # no discovered parameter is available.
                 pass
-        self._sqli_context.update({"url": request_url, "parameter": parameter, "method": method})
+        form_page_url = finding.get("form_page_url", "")
+        try:
+            stored_evidence = json.loads(finding.get("evidence_json", "{}"))
+            if not form_page_url and isinstance(stored_evidence, dict):
+                form_page_url = stored_evidence.get("form_page_url", "")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            form_page_url = ""
+        self._sqli_context.update({
+            "url": request_url, "parameter": parameter, "method": method,
+            "form_page_url": form_page_url if isinstance(form_page_url, str) else "",
+        })
         self.sqli_method.setCurrentText(method if method in {"GET", "POST"} else "GET")
+        self.sqli_form_page_url.setText(form_page_url if isinstance(form_page_url, str) else "")
         self.sqli_url.setText(request_url)
         self.sqli_parameter.setText(parameter)
         self.sqli_headers.clear()
@@ -660,6 +713,7 @@ class MainWindow(QMainWindow):
         self._sqli_context = None
         self.sqli_url.clear()
         self.sqli_parameter.clear()
+        self.sqli_form_page_url.clear()
         self.sqli_headers.clear()
         self.sqli_body.clear()
         self.sqli_cookie.clear()
@@ -721,7 +775,7 @@ class MainWindow(QMainWindow):
     def _request_replay_completed(self, result: dict) -> None:
         status = result["status"]
         header_text = "\n".join(
-            f"{name}: {_safe_response_header_value(name, value)}"
+            f"{name}: {value if self.sqli_reveal_headers.isChecked() else _safe_response_header_value(name, value)}"
             for name, value in result["headers"]
         )
         self.sqli_response_headers.setPlainText(
@@ -752,10 +806,10 @@ class MainWindow(QMainWindow):
         self._request_replay_thread = None
 
     def _run_sqli_from_workspace(self) -> None:
-        if not self._sqli_context:
-            self.sqli_result.setText("Load a discovered endpoint from Findings first.")
-            return
         method = self.sqli_method.currentText().upper()
+        if not self._sqli_context:
+            self._start_sqli_direct_assessment(method)
+            return
         if method not in {"GET", "POST"}:
             self.sqli_result.setText("Select a supported GET or POST request.")
             return
@@ -764,9 +818,82 @@ class MainWindow(QMainWindow):
         candidate["parameter"] = self.sqli_parameter.text().strip()
         candidate["method"] = method
         if not candidate.get("target_id"):
-            self.sqli_result.setText("This record has no target context. Select a discovered parameter candidate.")
+            self._start_sqli_direct_assessment(method)
             return
         self._start_sqli_candidate_assessment(candidate)
+
+    def _start_sqli_direct_assessment(self, method: str) -> None:
+        """Run the SQLi engine on an operator-entered endpoint without crawling."""
+        endpoint = self.sqli_url.text().strip()
+        parameter = self.sqli_parameter.text().strip()
+        if method not in {"GET", "POST"} or not endpoint or not parameter:
+            self.sqli_result.setText("Enter an in-scope GET/POST URL and parameter name.")
+            return
+        if self._scan_process is not None:
+            QMessageBox.warning(self, "Scanner busy", "Wait for the current scan to finish before starting a separate SQLi worker.")
+            return
+        try:
+            endpoint_parts = urlsplit(endpoint)
+            endpoint_scope = urlunsplit((
+                endpoint_parts.scheme, endpoint_parts.netloc, endpoint_parts.path or "/", "", ""
+            ))
+            scope_text = self.target_input.text().strip() or endpoint_scope
+            target = ScannerTarget.from_url(scope_text)
+            self._validate_scanner_url(target, endpoint)
+            if method == "GET":
+                pairs = parse_qsl(urlsplit(endpoint).query, keep_blank_values=True, max_num_fields=256)
+                if not any(name == parameter for name, _value in pairs):
+                    raise ValueError("For direct GET assessment, include the parameter and a value in the URL, e.g. ?id=1.")
+            cookie = validate_cookie_header(self.sqli_cookie.text().strip())
+        except (ValueError, ScopeViolation) as exc:
+            self.sqli_result.setText(f"Direct SQLi assessment unavailable: {exc}")
+            return
+        answer = QMessageBox.question(
+            self, "Confirm authorized SQLi assessment",
+            f"Assess {method} parameter '{parameter}' at {endpoint}? "
+            "SWARM will send bounded verification requests only within the entered target scope.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            with self.database.sessions.begin() as session:
+                target_record = session.scalar(select(Target).where(Target.base_url == target.target_url))
+                if target_record is None:
+                    project = Project(name="Direct SQLi assessment")
+                    session.add(project)
+                    session.flush()
+                    target_record = Target(project_id=project.id, base_url=target.target_url)
+                    session.add(target_record)
+                    session.flush()
+                authorization = session.scalar(
+                    select(AuthorizationGrant).where(
+                        AuthorizationGrant.target_id == target_record.id,
+                        AuthorizationGrant.confirmed.is_(True),
+                    ).order_by(AuthorizationGrant.created_at.desc())
+                )
+                if authorization is None:
+                    authorization = AuthorizationGrant(
+                        target_id=target_record.id,
+                        authorization_note="User explicitly confirmed direct SQLi assessment in the workbench.",
+                        confirmed=True,
+                    )
+                    session.add(authorization)
+                target_id = target_record.id
+        except Exception as exc:
+            self.sqli_result.setText(f"Could not record authorization ({type(exc).__name__}).")
+            return
+        candidate = {
+            "target_id": target_id, "url": endpoint, "parameter": parameter,
+            "method": method, "form_page_url": (
+                self.sqli_form_page_url.text().strip() or endpoint if method == "POST" else ""
+            ),
+        }
+        self._sqli_context = dict(candidate)
+        self.cookie_input.setText(cookie)
+        self.sqli_cookie.clear()
+        self._start_sqli_candidate_assessment(candidate, authorization_confirmed=True)
 
     def _build_findings_page(self) -> QWidget:
         page = QWidget()
@@ -1107,8 +1234,10 @@ class MainWindow(QMainWindow):
             self._open_assessment_workspace("XSS", finding)
 
 
-    def _start_sqli_candidate_assessment(self, candidate: dict[str, str]) -> None:
-        """Re-assess an observed GET parameter or a discovered POST form field."""
+    def _start_sqli_candidate_assessment(
+        self, candidate: dict[str, str], *, authorization_confirmed: bool = False
+    ) -> None:
+        """Assess an observed or directly entered GET parameter or POST form field."""
         if self._scan_process is not None:
             QMessageBox.warning(self, "Scanner busy", "Wait for the current scan to finish.")
             return
@@ -1163,15 +1292,19 @@ class MainWindow(QMainWindow):
                             observed_url = url
                             break
                     if observed_url is None:
-                        raise ValueError(
-                            "No previously observed supported GET value is available for this parameter. "
-                            "Run the Scanner on a URL containing it first."
-                        )
+                        direct_pairs = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=256)
+                        direct_value = next((value for name, value in direct_pairs if name == parameter), None)
+                        if direct_value is not None and direct_value.isascii() and 0 < len(direct_value) <= 128:
+                            observed_url = endpoint
+                        else:
+                            raise ValueError(
+                                "No supported GET value is available. Include this parameter and a value in the URL."
+                            )
                 else:
                     # The finding endpoint is the form ACTION, not necessarily the
                     # page containing the form. Re-fetch the recorded source page.
                     # The action endpoint remains separately scope-validated.
-                    form_page_url = candidate.get("form_page_url", "")
+                    form_page_url = candidate.get("form_page_url", "") or self.sqli_form_page_url.text().strip()
                     if form_page_url:
                         self._validate_scanner_url(target, form_page_url)
                         observed_url = form_page_url
@@ -1192,7 +1325,7 @@ class MainWindow(QMainWindow):
                else "This sends one baseline GET and the bounded GET verification probes.")
             + " Only the selected in-scope endpoint is assessed."
         )
-        answer = QMessageBox.question(
+        answer = QMessageBox.StandardButton.Yes if authorization_confirmed else QMessageBox.question(
             self, "Start SQL Injection assessment?", prompt,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -1437,11 +1570,15 @@ class MainWindow(QMainWindow):
         if self._scan_queue is None:
             return
         received = False
-        while True:
+        processed_events = 0
+        # Bound GUI work per tick so high-volume Worker 2 activity cannot
+        # starve paint events, input handling, or sidebar navigation.
+        while processed_events < 80:
             try:
                 event = self._scan_queue.get_nowait()
             except Exception:
                 break
+            processed_events += 1
             received = True
             if not isinstance(event, dict):
                 continue

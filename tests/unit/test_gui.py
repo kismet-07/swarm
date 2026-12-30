@@ -945,6 +945,62 @@ def test_sqli_response_preview_has_headers_body_and_visual_preview_tabs(window):
     assert window.sqli_response_preview.isReadOnly()
 
 
+def test_sqli_workbench_allows_direct_assessment_without_findings(window, monkeypatch):
+    window.target_input.setText("https://example.com/mutillidae/")
+    window.sqli_method.setCurrentText("GET")
+    window.sqli_url.setText("https://example.com/mutillidae/index.php?username=guest")
+    window.sqli_parameter.setText("username")
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+    captured = {}
+    def start(candidate, *, authorization_confirmed=False):
+        captured["candidate"] = candidate
+        captured["confirmed"] = authorization_confirmed
+    monkeypatch.setattr(window, "_start_sqli_candidate_assessment", start)
+    window._run_sqli_from_workspace()
+    assert captured["candidate"]["method"] == "GET"
+    assert captured["candidate"]["parameter"] == "username"
+    assert captured["candidate"]["url"].endswith("?username=guest")
+    assert captured["confirmed"] is True
+    with window.database.sessions() as session:
+        target = session.scalar(select(Target).where(Target.base_url == "https://example.com/mutillidae"))
+        assert target is not None
+        assert session.scalar(select(AuthorizationGrant).where(
+            AuthorizationGrant.target_id == target.id, AuthorizationGrant.confirmed.is_(True)
+        )) is not None
+
+
+def test_sqli_workbench_direct_post_does_not_require_findings(window, monkeypatch):
+    window.target_input.setText("https://example.com/mutillidae/")
+    window.sqli_method.setCurrentText("POST")
+    window.sqli_url.setText("https://example.com/mutillidae/index.php")
+    window.sqli_parameter.setText("username")
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+    captured = {}
+    monkeypatch.setattr(window, "_start_sqli_candidate_assessment", lambda candidate, *, authorization_confirmed=False: captured.update(candidate=candidate, confirmed=authorization_confirmed))
+    window._run_sqli_from_workspace()
+    assert captured["candidate"]["method"] == "POST"
+    assert captured["candidate"]["form_page_url"] == "https://example.com/mutillidae/index.php"
+    assert captured["confirmed"] is True
+
+def test_sensitive_response_headers_can_be_revealed_in_memory(window):
+    assert window.sqli_reveal_headers.isChecked()
+    window._request_replay_completed({
+        "status": 200, "duration_ms": 12, "content_type": "text/plain",
+        "headers": [("set-cookie", "PHPSESSID=visible-session; path=/"),
+                    ("content-type", "text/plain")],
+        "body": "ok", "truncated": False, "method": "GET",
+        "url": "https://example.com/",
+    })
+    assert "PHPSESSID=visible-session" in window.sqli_response_headers.toPlainText()
+    window.sqli_reveal_headers.setChecked(False)
+    window._request_replay_completed({
+        "status": 200, "duration_ms": 12, "content_type": "text/plain",
+        "headers": [("set-cookie", "PHPSESSID=visible-session; path=/")],
+        "body": "ok", "truncated": False, "method": "GET",
+        "url": "https://example.com/",
+    })
+    assert "PHPSESSID=<redacted>" in window.sqli_response_headers.toPlainText()
+
 def test_safe_html_preview_removes_active_content_and_remote_resources():
     rendered = _safe_preview_html(
         '<h1>Mutillidae</h1><script>alert(1)</script>'
@@ -958,6 +1014,18 @@ def test_safe_html_preview_removes_active_content_and_remote_resources():
     assert "attacker.invalid" not in rendered
     assert "secret" not in rendered
     assert "onerror" not in rendered
+
+
+def test_safe_html_preview_keeps_safe_inline_styles_and_page_structure():
+    rendered = _safe_preview_html(
+        '<style>.menu { color: blue; }</style><nav class="menu"><a href="https://outside.invalid">Home</a></nav>'
+        '<h2>Login</h2><form><input type="text" value="do-not-show"></form>',
+        "text/html",
+    )
+    assert ".menu" in rendered
+    assert "Home" in rendered and "Login" in rendered
+    assert "outside.invalid" not in rendered
+    assert "do-not-show" not in rendered
 
 
 def test_findings_sidebar_navigation_works_from_sqli_page(window):

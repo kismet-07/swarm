@@ -75,7 +75,7 @@ def scanner_process_entry(
 
         def report_payload(method: str, parameter: str, payload: str, condition: str,
                            repetition: int, status_code: int) -> None:
-            # Preserve redacted evidence for the Scan Activity panel only.
+            # Show the generated SQL fragment; keep the original input value abstracted.
             suffixes = (
                 " OR 1=1", " OR 1=2", "' OR '1'='1", "' OR '1'='2", "'", '"',
             )
@@ -84,7 +84,7 @@ def scanner_process_entry(
                 event_queue.put({
                     "type": "sqli_payload_evidence",
                     "method": method, "parameter": parameter,
-                    "payload": "<redacted>" + suffix, "condition": condition,
+                    "payload": "<input>" + suffix, "condition": condition,
                     "repetition": repetition, "status": status_code,
                 })
 

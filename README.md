@@ -188,7 +188,7 @@ Target capabilities, implemented incrementally and accurately marked in the feat
 | Canonical endpoint inventory | [x] Implemented | Candidate metadata only; no authorization is implied |
 | Same-origin website crawler | [x] Implemented | Bounded GET crawling; scope/DNS/TLS safeguards |
 | HTTP security-header checks | [x] Implemented | Narrow active check set |
-| Dedicated SQLi Workbench | [x] Implemented | Resizable side-by-side Response and SQLi Assessment panes; Headers, Body, and sanitized visual Preview tabs; GET and POST form assessment handoff |
+| Dedicated SQLi Workbench | [x] Implemented | Resizable side-by-side Response and SQLi Assessment panes; Headers, Body, styled passive Preview; direct operator-entered GET/POST assessment without a prior crawl; Findings handoff |
 | SQLi technique coverage | [~] MySQL-focused first profile implemented | GET and URL-encoded POST: Boolean, error, time-based, UNION marker, inline scalar-expression, read-only stacked constant marker, MySQL version/database metadata; other DBMS profiles remain partial |
 | General-scan and Workbench POST form injection | [~] MySQL-focused coverage implemented | Selected read-oriented URL-encoded forms; all non-selected synthetic fields and safe CSRF defaults are preserved; JSON/XML adapters remain planned |
 | JSON/header/cookie injection locations | [ ] Not implemented | Cookie may be used as session context, not an injection point |
@@ -342,7 +342,7 @@ The checklist below is the implementation plan. Items remain unchecked until cod
 
 ### Strict two-phase scan lifecycle
 - [x] Refresh the `ck_security_finding_status` constraint in migration `0005` for databases that applied an earlier development version of migration `0004`; preserve existing findings and allow the documented `awaiting_verification` lifecycle state.
-- [x] Stream redacted Boolean payload evidence as Worker 2 emits it instead of buffering all payload messages until detection completes; auto-scroll the Scan Activity list after each received event batch.
+- [x] Stream generated SQL fragments as Worker 2 emits them instead of buffering payload messages until detection completes; original input values remain represented as `<input>`. The GUI processes a bounded event batch per timer tick so worker output does not monopolize navigation and painting.
 
 - [x] Lifecycle regression test uses a real asynchronous thread with start-order instrumentation; a synchronous fake thread would deadlock because the worker consumes a stop sentinel queued after `start()` returns.
 
@@ -360,13 +360,14 @@ The checklist below is the implementation plan. Items remain unchecked until cod
 - [x] Preserve the HTTP method from SQLi finding evidence when opening the workbench; POST findings no longer get misclassified as GET.
 - [x] POST SQLi assessment re-fetches the authorized form page, reconstructs only safe synthetic form fields, retains ephemeral CSRF defaults, and omits challenge/answer controls.
 - [x] Sidebar navigation explicitly handles item clicks while a vulnerability workbench is active.
-- [x] Response tabs include a passive visual Preview. Scripts, forms/controls, embedded content, remote links, and remote assets are not executed or loaded.
+- [x] Response tabs include a styled passive visual Preview. Scripts, embedded content, remote links, and remote assets are not executed or loaded; safe structure and inline styles are retained, and form controls are displayed inertly.
 
 ### Milestone B — Request Editor and multi-step session workflow
 
 This is the foundation for POST/JSON/header/cookie testing and second-order SQLi.
 
 - [x] Request Editor controls are integrated into the SQLi Workbench and load selected finding context.
+- [x] SQLi Workbench accepts a manually entered authorized GET/POST endpoint and parameter; a prior crawler run or Findings candidate is not required. Direct assessment creates an explicit authorization record after operator confirmation.
 - [x] Editable method, URL, headers, and body fields.
 - [x] Manual send/replay in a background Qt thread; no GUI-thread network I/O.
 - [x] Response status, bounded headers, bounded text body, and sanitized visual HTML preview.
