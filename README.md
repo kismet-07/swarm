@@ -423,6 +423,8 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 - [x] Infer a repeatable UNION column count automatically within a fixed five-column probe ceiling.
 - [x] Add explicit confirmation for database metadata enumeration and selected-column data extraction.
 - [x] Add a bounded Dump Data action for operator-selected columns (maximum five columns and 50 rows, repeatable responses).
+- [x] Restore the latest observed non-sensitive GET parameter value when handing a finding to the SQLi workbench.
+- [x] Accept both four-probe and six-probe MySQL error evidence when the DBMS fingerprint is first established during the active probe sequence.
 - [x] Add isolated worker execution, cancellation through the existing worker lifecycle, and bounded metadata display.
 - [ ] Add metadata and dump export/persistence.
 - [ ] Validate against Mutillidae and a second authorized MySQL lab on Kali.

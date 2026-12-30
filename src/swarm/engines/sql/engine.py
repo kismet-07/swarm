@@ -272,7 +272,8 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             "A DBMS error signature appeared repeatedly after quote probes and was absent from baseline.",
             {"method":"GET","detection":"active_error_signal","technique":"repeatable_quote_error_probe",
              "dbms_signals":[{"vendor":x.vendor,"signature":x.signature} for x in new_signals.values()],
-             "probe_statuses":error_statuses,"repeatable":True,"payload_values_stored":False}))
+             "probe_statuses":error_statuses,"repeatable":True,"payload_values_stored":False,
+             "confirmation":"candidate_requires_independent_verification"}))
     techniques.append("error")
 
     # Timing checks are only enabled for dialects with a delay primitive.

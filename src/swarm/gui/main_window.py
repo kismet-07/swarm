@@ -675,6 +675,48 @@ class MainWindow(QMainWindow):
                 # Keep the finding context usable; assessment will explain that
                 # no discovered parameter is available.
                 pass
+        # Restore the last observed non-sensitive GET value from the existing HTTP
+        # observation history. Parameter values are not copied into finding evidence.
+        if method == "GET" and parameter and finding.get("target_id") and request_url:
+            if not re.search(
+                r"(?i)(pass(?:word)?|token|secret|session|auth|csrf|key|cookie|credential|email)",
+                parameter,
+            ):
+                try:
+                    parts = urlsplit(request_url)
+                    endpoint_identity = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+                    observed_urls = []
+                    with self.database.sessions() as session:
+                        observed_urls = session.scalars(
+                            select(HttpObservation.requested_url)
+                            .where(
+                                HttpObservation.target_id == finding["target_id"],
+                                HttpObservation.method == "GET",
+                            )
+                            .order_by(HttpObservation.created_at.desc())
+                            .limit(1000)
+                        ).all()
+                    for observed_url in observed_urls:
+                        observed_parts = urlsplit(observed_url)
+                        observed_identity = urlunsplit((
+                            observed_parts.scheme, observed_parts.netloc, observed_parts.path, "", ""
+                        ))
+                        if observed_identity != endpoint_identity:
+                            continue
+                        observed_value = next((
+                            value for name, value in parse_qsl(
+                                observed_parts.query, keep_blank_values=True, max_num_fields=256
+                            ) if name == parameter
+                        ), None)
+                        if observed_value:
+                            request_url = urlunsplit((
+                                observed_parts.scheme, observed_parts.netloc, observed_parts.path,
+                                urlencode([(parameter, observed_value)]), "",
+                            ))
+                            break
+                except Exception:
+                    # Missing history must not break the workbench handoff.
+                    pass
         form_page_url = finding.get("form_page_url", "")
         try:
             stored_evidence = json.loads(finding.get("evidence_json", "{}"))
@@ -693,7 +735,7 @@ class MainWindow(QMainWindow):
         self.sqli_metadata_tree.clear()
         self.sqli_metadata_table.setRowCount(0)
         explorer_ready = (method == "GET" and finding.get("type") == "sql_injection"
-                          and finding.get("status") == "confirmed"
+                          and finding.get("status") in {"awaiting_verification", "confirmed"}
                           and bool(finding.get("id") and parameter and request_url))
         self.sqli_get_databases_button.setEnabled(explorer_ready)
         self.sqli_get_tables_button.setEnabled(False)
@@ -2236,7 +2278,9 @@ class MainWindow(QMainWindow):
                                or not isinstance(item.get("signature"), str) or not 1 <= len(item["signature"]) <= 160
                                for item in signals)
                         or not isinstance(statuses, list)
-                        or len(statuses) != (6 if any(item.get("vendor") == "mysql" for item in signals if isinstance(item, dict)) else 4)
+                        or len(statuses) not in ({4, 6} if any(
+                            item.get("vendor") == "mysql" for item in signals if isinstance(item, dict)
+                        ) else {4})
                         or any(isinstance(value, bool) or not isinstance(value, int) or not 100 <= value <= 599 for value in statuses)
                         or evidence.get("technique") not in {"repeatable_quote_error_probe", "mysql_repeatable_error_probe"}
                         or evidence.get("confirmation") != "candidate_requires_independent_verification"):
@@ -2472,10 +2516,10 @@ class MainWindow(QMainWindow):
                         valid_vendors = {"mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2", "firebird", "sap_maxdb", "sybase_ase", "microsoft_access", "hsqldb", "h2", "apache_derby", "informix", "monetdb", "vertica", "cockroachdb", "tidb", "presto", "trino", "clickhouse", "redshift", "snowflake", "sap_hana", "cubrid", "altibase", "mimer", "crate", "interbase", "frontbase", "ingres", "teradata", "exasol"}
                         statuses = evidence.get("probe_statuses")
                         technique = evidence.get("technique")
-                        expected_status_count = 6 if isinstance(signals, list) and any(
+                        expected_status_counts = {4, 6} if isinstance(signals, list) and any(
                             isinstance(signal, dict) and signal.get("vendor") == "mysql"
                             for signal in signals
-                        ) else 4
+                        ) else {4}
                         if (
                             technique not in {"repeatable_quote_error_probe", "mysql_repeatable_error_probe"}
                             or evidence.get("repeatable") is not True
@@ -2487,7 +2531,7 @@ class MainWindow(QMainWindow):
                                    or not re.fullmatch(r"[a-z0-9_]{1,64}", signal["signature"])
                                    for signal in signals)
                             or not isinstance(statuses, list)
-                            or len(statuses) != expected_status_count
+                            or len(statuses) not in expected_status_counts
                             or any(isinstance(code, bool) or not isinstance(code, int) or not 100 <= code <= 599
                                    for code in statuses)
                             or (evidence.get("method") == "POST"
@@ -2947,7 +2991,7 @@ class MainWindow(QMainWindow):
             self.sqli_metadata_tree.setEnabled(True)
             context = self._sqli_context or {}
             ready = (self.sqli_method.currentText() == "GET" and context.get("type") == "sql_injection"
-                     and context.get("status") == "confirmed"
+                     and context.get("status") in {"awaiting_verification", "confirmed"}
                      and bool(context.get("id") and context.get("parameter")))
             item, kind, _value = self._selected_sqli_tree_node()
             if kind == "column" and item is not None:

@@ -178,9 +178,24 @@ def test_medium_finding_loads_matching_discovered_parameter_into_sqli(window):
     })
 
     assert window.sqli_parameter.text() == "id"
-    assert window.sqli_url.text() == "https://example.com/search"
+    assert window.sqli_url.text() == "https://example.com/search?id=6"
     assert not window.sqli_get_databases_button.isEnabled()
     assert window._sqli_context["parameter"] == "id"
+
+
+def test_sqli_database_explorer_accepts_awaiting_verification_candidate(window):
+    window._load_sqli_request({
+        "id": "finding-1",
+        "url": "https://example.com/item.php?id=7",
+        "parameter": "id",
+        "type": "sql_injection",
+        "status": "awaiting_verification",
+        "method": "GET",
+        "target_id": "target-1",
+    })
+    assert window.sqli_url.text() == "https://example.com/item.php?id=7"
+    assert window.sqli_parameter.text() == "id"
+    assert window.sqli_get_databases_button.isEnabled()
 
 
 def test_sqli_workbench_has_editable_get_post_request_context(window):
@@ -1251,7 +1266,7 @@ def test_worker_two_candidate_is_persisted_before_scan_completion(window):
         "method": "POST", "detection": "active_error_signal",
         "technique": "mysql_repeatable_error_probe",
         "dbms_signals": [{"vendor": "mysql", "signature": "mysql_xpath_error"}],
-        "baseline_dbms_signals": [], "probe_statuses": [200, 200, 200, 200, 200, 200],
+        "baseline_dbms_signals": [], "probe_statuses": [200, 200, 200, 200] if method == "GET" else [200, 200, 200, 200, 200, 200],
         "repeatable": True, "payload_values_stored": False,
         "form_page_url": "http://127.0.0.1/search.php",
         "confirmation": "candidate_requires_independent_verification",
