@@ -392,3 +392,52 @@ def test_sqli_metadata_worker_emits_rich_probes_and_timed_completion(monkeypatch
     assert completed["requests"] >= 1
     assert completed["duration_ms"] >= 0
     assert "requests" in completed["message"] and "ms" in completed["message"]
+
+
+def test_sqli_metadata_worker_rejects_missing_union_evidence_before_network():
+    from swarm.gui.scanner_worker import sqli_metadata_process_entry
+
+    class EventQueue:
+        def __init__(self):
+            self.events = []
+
+        def put(self, event):
+            self.events.append(event)
+
+    events = EventQueue()
+    sqli_metadata_process_entry(
+        events,
+        Settings().model_dump(mode="python"),
+        "https://example.test/",
+        "https://example.test/item?id=7",
+        "id",
+        "databases",
+    )
+
+    assert events.events[-1]["type"] == "error"
+    assert "confirmed UNION column count" in events.events[-1]["reason"]
+
+
+def test_sqli_metadata_worker_rejects_boolean_union_count_before_network():
+    from swarm.gui.scanner_worker import sqli_metadata_process_entry
+
+    class EventQueue:
+        def __init__(self):
+            self.events = []
+
+        def put(self, event):
+            self.events.append(event)
+
+    events = EventQueue()
+    sqli_metadata_process_entry(
+        events,
+        Settings().model_dump(mode="python"),
+        "https://example.test/",
+        "https://example.test/item?id=7",
+        "id",
+        "databases",
+        union_columns=True,
+    )
+
+    assert events.events[-1]["type"] == "error"
+    assert "confirmed UNION column count" in events.events[-1]["reason"]
