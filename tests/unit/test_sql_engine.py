@@ -100,12 +100,14 @@ def test_union_marker_in_reflected_submitted_payload_is_not_a_finding():
 
 
 def test_single_dbms_error_signature_selects_candidate_profile_without_overstating_confidence():
+    from urllib.parse import unquote
+
     url = "https://example.test/item?id=7"
     seen = []
     baseline = response(url, b"You have an error in your SQL syntax")
 
     def request(candidate):
-        seen.append(candidate)
+        seen.append(unquote(candidate))
         return response(candidate)
 
     result = assess_get_parameter(url, "id", baseline, request, dbms=None)
