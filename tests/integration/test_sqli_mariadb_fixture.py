@@ -221,9 +221,10 @@ def test_first_row_only_mariadb_fixture_union_shape_metadata_and_dual_query_endp
     assert dual.report["techniques"]["time"]["status"] == "confirmed"
     assert dual.report["techniques"]["union"]["status"] == "negative"
     assert dual.report["union"] is None
-    assert dual.report["enumeration"]["attempted"] is False
-    assert "no supported metadata extraction channel" in dual.report["enumeration"]["failure_reason"].lower()
-    assert dual.report["enumeration"]["confirmed"] is False
+    assert dual.report["enumeration"]["attempted"] is True
+    assert dual.report["enumeration"]["confirmed"] is True
+    assert dual.report["enumeration"]["database_name"] == "store"
+    assert dual.report["extraction_channels"]["boolean"]["verification_passed"] is True
     assert not any(
         '"detection":"active_union_marker"' in item.evidence_json
         for item in dual.findings
