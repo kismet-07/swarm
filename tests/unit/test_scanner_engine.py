@@ -617,7 +617,8 @@ def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
     )
     payload_evidence = [item for item in received if item.get("type") == "sqli_payload_evidence"]
     assert payload_evidence
-    assert all(item["payload"].startswith("<redacted>") for item in payload_evidence)
+    assert any(item["payload"] == "<input> OR 1=1" for item in payload_evidence)
+    assert all("<redacted>" not in item["payload"] for item in payload_evidence)
     assert all("record 7" not in item["payload"] for item in payload_evidence)
     assert evidence["payload_values_stored"] is False
     assert set(evidence).isdisjoint({"payload", "payloads", "original_value", "response_body"})
