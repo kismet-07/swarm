@@ -884,6 +884,13 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
                 suffix = boolean_true_suffix.replace("1=1", f"({predicate})", 1)
             else:
                 return None
+            # The original Boolean suffix deliberately leaves the application's
+            # trailing quote to close its string literal. Replacing the literal
+            # comparison with a parenthesized metadata predicate leaves that
+            # quote dangling (e.g. ... AND (LENGTH(...))'). Terminate the
+            # injected statement with a MySQL comment so both queries on
+            # dual-query endpoints parse the predicate consistently.
+            suffix += "-- "
             candidate = selected + suffix
             request_counter[0] += 1
             observed = send(candidate, "enumeration", repetition)
