@@ -171,6 +171,32 @@ def test_mysql_post_runs_boolean_error_time_union_inline_and_stacked_read_only_c
     assert not any("FROM+users" in body or "INTO+OUTFILE" in body for body in calls)
 
 
+def test_mysql_post_login_context_includes_comment_terminated_boolean_pair():
+    from urllib.parse import parse_qs
+    from swarm.engines.sql.engine import assess_post_parameter
+
+    url = "https://example.test/mutillidae/index.php"
+    sent = []
+
+    def request(body):
+        value = parse_qs(body).get("username", [""])[0]
+        sent.append(value)
+        if "' OR '1'='1'-- " in value:
+            return response(url, b"<html>Welcome</html>")
+        return response(url, b"<html>Login failed</html>")
+
+    result = assess_post_parameter(
+        url, "username",
+        (("username", "swarmprobe"), ("password", ""), ("login-php-submit-button", "Login")),
+        "swarmprobe", request, dbms="mysql",
+        form_page_url="https://example.test/mutillidae/index.php",
+    )
+
+    assert any("' OR '1'='1'-- " in value for value in sent)
+    assert any("' OR '1'='2'-- " in value for value in sent)
+    assert any("Boolean" in item.title for item in result.findings)
+
+
 def test_mysql_post_keeps_only_selected_parameter_mutable():
     from urllib.parse import parse_qs
     from swarm.engines.sql.engine import assess_post_parameter

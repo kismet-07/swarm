@@ -368,12 +368,12 @@ def assess_post_parameter(
         false_hashes = [_normalized_response_digest(item, (original_value, false_value)) for item in false_obs]
         if (
             all(item.status_code == baseline.status_code for item in (*true_obs, *false_obs))
-            and true_hashes[0] == true_hashes[1] == base_digest
+            and true_hashes[0] == true_hashes[1]
             and false_hashes[0] == false_hashes[1]
-            and false_hashes[0] != base_digest
+            and true_hashes[0] != false_hashes[0]
         ):
             findings.append(_finding(url, parameter, f"MySQL Boolean SQL injection (POST, {context.context})",
-                "high", 90, "Repeated true predicates matched the POST baseline and repeated false predicates produced a stable response differential.",
+                "high", 90, "Repeated true and false predicates produced distinct, internally stable POST responses; the true response need not equal the unauthenticated baseline.",
                 {"method":"POST","form_page_url":form_page_url or url,
                      "content_type":"application/x-www-form-urlencoded",
                  "detection":"active_boolean_differential","technique":pair_name,
