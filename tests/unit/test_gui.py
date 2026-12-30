@@ -1634,9 +1634,7 @@ def test_sqli_finish_scan_error_is_explicit_and_resets_explorer_state(window):
     window._sqli_assessment_parameter = "id"
     window._finish_scan_error("HTTPError")
     assert "SQLi assessment failed for 'id': HTTPError" in window.sqli_result.text()
-    activity = "\n".join(
-        window.sqli_activity.item(index).text()
-        for index in range(window.sqli_activity.count())
+    activity = "\n".join(        window.sqli_activity.toPlainText()
     )
     assert "FINAL SUMMARY" in activity
     assert window._sqli_assessment_parameter is None
