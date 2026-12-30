@@ -1109,6 +1109,8 @@ def test_worker_event_poll_is_bounded_to_keep_navigation_responsive(window):
     window._scan_process = None
     window._poll_scan_worker()
     assert events.qsize() == 75
+    window._scan_queue = None
+
 
 def test_worker_two_candidate_is_persisted_before_scan_completion(window):
     with window.database.sessions.begin() as session:

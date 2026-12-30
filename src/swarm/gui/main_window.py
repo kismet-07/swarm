@@ -1593,7 +1593,14 @@ class MainWindow(QMainWindow):
             elif event.get("type") == "sqli_dbms":
                 name, confidence = event.get("name"), event.get("confidence")
                 if isinstance(name, str) and len(name) <= 80 and confidence in {"unknown", "low", "possible", "probable", "identified"}:
-                    self.sqli_activity.addItem(f"DBMS fingerprint: {name} ({confidence})")
+                    confidence_text = {
+                        "unknown": "unknown · no DBMS-specific evidence",
+                        "low": "low confidence",
+                        "possible": "possible · one distinct DBMS error signature",
+                        "probable": "probable · multiple distinct DBMS error signatures",
+                        "identified": "identified",
+                    }[confidence]
+                    self.sqli_activity.addItem(f"DBMS fingerprint: {name} ({confidence_text})")
                     
             elif event.get("type") == "assessment_notice":
                 message = event.get("message")

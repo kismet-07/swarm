@@ -565,9 +565,9 @@ def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
             body = b'<html><a href="/item?id=7">item</a></html>'
         elif "/item?" in url:
             value = parse_qs(urlsplit(url).query).get("id", ["7"])[0]
-            if "OR 1=1" in value:
+            if "AND 1=1" in value:
                 body = baseline
-            elif "OR 1=2" in value:
+            elif "AND 1=2" in value:
                 body = b"<html>no records</html>"
             else:
                 body = baseline
@@ -603,21 +603,21 @@ def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
     first_probe = next(i for i, item in enumerate(received)
                        if item.get("type") == "detection_probe")
     assert discovery_done < detection_started < first_probe
-    assert any("OR 1=1" in parse_qs(urlsplit(url).query).get("id", [""])[0] for url in calls if "/item?" in url)
+    assert any("AND 1=1" in parse_qs(urlsplit(url).query).get("id", [""])[0] for url in calls if "/item?" in url)
 
     completed = next(item for item in received if item.get("type") == "completed")
     finding = next(item for item in completed["findings"] if item["parameter"] == "id")
     evidence = json.loads(finding["evidence_json"])
     assert evidence["detection"] == "active_boolean_differential"
     assert evidence["repeatable"] is True
-    assert len([url for url in calls if "OR+1%3D" in url]) == 4
+    assert len([url for url in calls if "AND+1%3D" in url]) == 4
     assert "record 7" not in finding["evidence_json"]
     assert not any(item.get("type") == "sqli_probe" for item in received), (
         "Worker 2 must not publish activity events to the operator SQLi workbench."
     )
     payload_evidence = [item for item in received if item.get("type") == "sqli_payload_evidence"]
     assert payload_evidence
-    assert any(item["payload"] == "<input> OR 1=1" for item in payload_evidence)
+    assert any(item["payload"] == "<input> AND 1=1" for item in payload_evidence)
     assert all("<redacted>" not in item["payload"] for item in payload_evidence)
     assert all("record 7" not in item["payload"] for item in payload_evidence)
     assert evidence["payload_values_stored"] is False
@@ -774,7 +774,7 @@ def test_worker_two_runs_repeatable_dbms_error_detection(monkeypatch):
     assert candidate["severity"] == "high"
     assert evidence["repeatable"] is True
     assert evidence["payload_values_stored"] is False
-    assert len(evidence["probe_statuses"]) == 6
+    assert len(evidence["probe_statuses"]) == 4
     summary = next(item for item in received if item.get("type") == "detection_summary")
     assert summary["checked"] == 1
     assert summary["skipped_budget"] == 0
@@ -794,9 +794,9 @@ def test_independent_worker_two_detects_repeatable_string_boolean_sqli(monkeypat
             body = b'<html><a href="/item?bookisbn=978-1-4028-9462-6">item</a></html>'
         elif "/item?" in url:
             value = parse_qs(urlsplit(url).query).get("bookisbn", [original])[0]
-            if value.endswith("' OR '1'='1"):
+            if value.endswith(" AND 1=1"):
                 body = b"<html>matching ISBN record</html>"
-            elif value.endswith("' OR '1'='2"):
+            elif value.endswith(" AND 1=2"):
                 body = b"<html>no matching records</html>"
             else:
                 body = b"<html>matching ISBN record</html>"
@@ -825,10 +825,10 @@ def test_independent_worker_two_detects_repeatable_string_boolean_sqli(monkeypat
     finding = next(item for item in completed["findings"] if item["parameter"] == "bookisbn")
     evidence = json.loads(finding["evidence_json"])
     assert evidence["context"] == "unquoted_token"
-    assert evidence["technique"] == "mysql_or_boolean_pair"
+    assert evidence["technique"] == "unquoted_token_boolean_pair"
     assert evidence["repeatable"] is True
     payload_events = [item for item in received if item.get("type") == "sqli_payload_evidence"]
-    assert any(item.get("payload") == "<input>' OR '1'='1" for item in payload_events)
+    assert any(item.get("payload") == "<input> AND 1=1" for item in payload_events)
     assert all("<redacted>" not in item.get("payload", "") for item in payload_events)
     assert original not in finding["evidence_json"]
 
