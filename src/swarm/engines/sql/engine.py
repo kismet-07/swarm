@@ -228,15 +228,14 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
     base_signals = analyze_sql_error_signals(baseline.body.decode("utf-8", errors="replace")).signals
     base_keys = {(x.vendor, x.signature) for x in base_signals}
     base_vendors = {signal.vendor for signal in base_signals}
-    # One passive signature is only a candidate fingerprint. Require two
-    # distinct signatures from the same vendor before enabling dialect-specific
-    # payload families; otherwise a generic or reflected error page can steer
-    # the assessment into the wrong SQL dialect.
+    # One explicit vendor-specific signature is enough to select that
+    # dialect's bounded verification probes, but it is not enough to call the
+    # fingerprint probable. Keep confidence separate from probe selection:
+    # a successful independent active technique supplies SQLi evidence, while
+    # the DBMS label remains "possible" until a second signature is observed.
     candidate_vendor = next(iter(base_vendors)) if len(base_vendors) == 1 else None
     if vendor is None and candidate_vendor is not None:
-        candidate_signatures = {x.signature for x in base_signals}
-        if len(candidate_signatures) >= 2:
-            vendor = candidate_vendor
+        vendor = candidate_vendor
     new_signals = {}
     error_statuses = []
     error_values = [selected + "'", selected + '"']
@@ -261,12 +260,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         vendors = {x.vendor for x in new_signals.values()}
         if vendor is None and len(vendors) == 1:
             candidate_vendor = next(iter(vendors))
-            combined_signatures = {
-                signal.signature for signal in (*base_signals, *new_signals.values())
-                if signal.vendor == candidate_vendor
-            }
-            if len(combined_signatures) >= 2:
-                vendor = candidate_vendor
+            vendor = candidate_vendor
         findings.append(_finding(url, parameter, "Possible DBMS-specific error SQLi", "high", 75,
             "A DBMS error signature appeared repeatedly after quote probes and was absent from baseline.",
             {"method":"GET","detection":"active_error_signal","technique":"repeatable_quote_error_probe",

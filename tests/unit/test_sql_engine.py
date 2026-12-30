@@ -99,7 +99,7 @@ def test_union_marker_in_reflected_submitted_payload_is_not_a_finding():
     )
 
 
-def test_single_dbms_error_signature_does_not_enable_dialect_payloads():
+def test_single_dbms_error_signature_selects_candidate_profile_without_overstating_confidence():
     url = "https://example.test/item?id=7"
     seen = []
     baseline = response(url, b"You have an error in your SQL syntax")
@@ -111,11 +111,11 @@ def test_single_dbms_error_signature_does_not_enable_dialect_payloads():
     result = assess_get_parameter(url, "id", baseline, request, dbms=None)
     assert result.fingerprint == "mysql"
     assert result.fingerprint_confidence == "possible"
-    assert not any(
-        token in candidate
-        for candidate in seen
-        for token in ("SLEEP", "EXTRACTVALUE", "SWARM_VERSION:", "SWARM_DATABASE:", "SWARM_STACKED_")
-    )
+    assert any("EXTRACTVALUE" in candidate for candidate in seen)
+    assert any("SLEEP(2)" in candidate for candidate in seen)
+    assert any("SWARM_VERSION:" in candidate for candidate in seen)
+    assert any("SWARM_DATABASE:" in candidate for candidate in seen)
+    assert any("SWARM_STACKED_" in candidate for candidate in seen)
 
 
 def test_union_column_search_is_bounded():
