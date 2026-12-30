@@ -275,12 +275,7 @@ def _error_marker_is_evaluated(
 
     raw_body = observation.body.decode("utf-8", errors="replace")
     body = unescape(raw_body)
-    if not re.search(
-        r"(?:XPATH syntax error|Incorrect parameter count in the call to native function|"
-        r"SQL error|ORA-\d{5})",
-        body,
-        re.I,
-    ):
+    if not re.search(r"XPATH syntax error", body, re.I):
         return False
     if marker not in _strip_reflected_value(body, submitted_value):
         return False
