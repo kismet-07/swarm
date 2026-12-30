@@ -367,7 +367,7 @@ def test_mysql_metadata_enumeration_automatically_finds_union_shape_and_database
     result = enumerate_mysql_metadata(url, "id", request, include_tables=False)
     assert result.database_name == ""
     assert result.schemas == ("information_schema", "mutillidae")
-    assert len(calls) == 4
+    assert len(calls) == 6
 
 
 def test_mysql_dump_is_explicit_bounded_and_repeatable():
@@ -677,6 +677,13 @@ def test_dual_query_endpoint_uses_repeatable_boolean_metadata_fallback():
         if below:
             position = int(below.group(1))
             return response(candidate, baseline_body if ord(database[position - 1]) < 32 else false_body)
+        above = re.search(
+            r"ASCII\\(SUBSTRING\\(DATABASE\\(\\),(\\d+),1\\)\\)>126",
+            payload,
+        )
+        if above:
+            position = int(above.group(1))
+            return response(candidate, baseline_body if ord(database[position - 1]) > 126 else false_body)
         if "' AND '1'='2" in payload:
             return response(candidate, false_body)
         if "' AND '1'='1" in payload:
