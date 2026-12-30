@@ -670,6 +670,13 @@ def test_dual_query_endpoint_uses_repeatable_boolean_metadata_fallback():
                 candidate,
                 baseline_body if ord(database[position - 1]) > threshold else false_body,
             )
+        below = re.search(
+            r"ASCII\\(SUBSTRING\\(DATABASE\\(\\),(\\d+),1\\)\\)\\)<32",
+            payload,
+        )
+        if below:
+            position = int(below.group(1))
+            return response(candidate, baseline_body if ord(database[position - 1]) < 32 else false_body)
         if "' AND '1'='2" in payload:
             return response(candidate, false_body)
         if "' AND '1'='1" in payload:
