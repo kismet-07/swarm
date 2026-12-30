@@ -634,6 +634,53 @@ def test_metadata_requires_two_matching_responses():
         )
 
 
+def test_dual_query_endpoint_uses_repeatable_boolean_metadata_fallback():
+    import re
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+
+    url = "https://example.test/bookPerPub.php?pubid=6"
+    database = "store"
+    baseline_body = b"<html>publisher and books</html>"
+    false_body = b"<html>empty</html>"
+
+    def request(candidate):
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["pubid"][0])
+        if "UNION" in payload.upper():
+            return response(candidate, b"SQL error: different number of columns")
+        if "LENGTH(DATABASE())>" in payload:
+            threshold = int(re.search(r"LENGTH\\(DATABASE\\(\\)\\)>(\\d+)", payload).group(1))
+            return response(candidate, baseline_body if len(database) > threshold else false_body)
+        match = re.search(
+            r"ASCII\\(SUBSTRING\\(DATABASE\\(\\),(\\d+),1\\)\\)>(\\d+)",
+            payload,
+        )
+        if match:
+            position, threshold = map(int, match.groups())
+            return response(
+                candidate,
+                baseline_body if ord(database[position - 1]) > threshold else false_body,
+            )
+        if "' AND '1'='2" in payload:
+            return response(candidate, false_body)
+        if "' AND '1'='1" in payload:
+            return response(candidate, baseline_body)
+        return response(candidate, baseline_body)
+
+    result = assess_get_parameter(
+        url, "pubid", response(url, baseline_body), request, dbms="mysql"
+    )
+
+    assert result.report["union"] is None
+    assert result.report["enumeration"]["attempted"] is True
+    assert result.report["enumeration"]["confirmed"] is True
+    assert result.report["enumeration"]["database_name"] == database
+    assert any(
+        '"technique":"boolean_blind_metadata"' in item.evidence_json
+        for item in result.findings
+    )
+    assert result.report["extraction_channels"]["boolean"]["verification_passed"] is True
+
+
 def test_dual_query_endpoint_reports_union_negative_but_confirms_other_techniques():
     from urllib.parse import parse_qs, unquote_plus, urlsplit
 
