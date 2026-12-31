@@ -459,6 +459,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
     # Boolean differential across the parameter's inferred input context.
     boolean_confirmed_pair: str | None = None
     boolean_true_suffix: str | None = None
+    boolean_false_suffix: str | None = None
     boolean_false_hash: str | None = None
     boolean_pairs = _boolean_pairs(context, vendor)
     for pair_name, true_suffix, false_suffix in boolean_pairs:
@@ -475,11 +476,13 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             and false_hashes[0] == false_hashes[1] and false_hashes[0] != base_hash):
             boolean_confirmed_pair = pair_name
             boolean_true_suffix = true_suffix
+            boolean_false_suffix = false_suffix
             boolean_false_hash = false_hashes[0]
             findings.append(_finding(url, parameter, f"Boolean SQL injection ({context.context})",
                 "high", 90, "Repeated true conditions matched baseline; repeated false conditions produced a stable differential.",
                 {"method":"GET","detection":"active_boolean_differential",
                  "technique":pair_name,"context":context.context,
+                 "boolean_true_suffix":true_suffix,"boolean_false_suffix":false_suffix,
                  "baseline_status":baseline.status_code,
                  "true_statuses":[x.status_code for x in true_obs],
                  "false_statuses":[x.status_code for x in false_obs],
