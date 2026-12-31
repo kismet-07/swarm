@@ -245,6 +245,29 @@ def test_sqli_database_explorer_requires_confirmed_finding_and_verified_union_ch
 
 
 @pytest.mark.parametrize("value", [None, "", "0", "21", True, 7.0, "not-a-number"])
+def test_sqli_explorer_enables_boolean_metadata_but_not_dump(window):
+    window._sqli_context = {
+        "id": "finding-boolean",
+        "type": "sql_injection",
+        "status": "confirmed",
+        "parameter": "bookisbn",
+        "assessment_verified": "true",
+        "assessment_session_verified": "true",
+        "boolean_true_suffix": "' AND '1'='1",
+        "boolean_false_suffix": "' AND '1'='2",
+    }
+    database = QTreeWidgetItem(["store", "DATABASE / SCHEMA"])
+    database.setData(0, Qt.ItemDataRole.UserRole, "database")
+    database.setData(0, Qt.ItemDataRole.UserRole + 1, "store")
+    window.sqli_metadata_tree.addTopLevelItem(database)
+    window.sqli_metadata_tree.setCurrentItem(database)
+    window._update_sqli_explorer_controls()
+
+    assert window.sqli_get_databases_button.isEnabled()
+    assert window.sqli_get_tables_button.isEnabled()
+    assert not window.sqli_dump_button.isEnabled()
+
+
 def test_sqli_explorer_rejects_invalid_union_channel_evidence(window, value):
     assert window._verified_union_column_count({"union_columns": value}) is None
 
