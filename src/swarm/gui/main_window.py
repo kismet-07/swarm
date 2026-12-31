@@ -3433,6 +3433,24 @@ class MainWindow(QMainWindow):
                     )
                 self._append_sqli_activity(f"FINAL SUMMARY · {assessment_summary}")
                 self.sqli_result.setText(assessment_summary)
+                if isinstance(self._sqli_context, dict) and isinstance(report, dict):
+                    report_endpoint = report.get("endpoint")
+                    report_parameter = report.get("parameter")
+                    report_method = report.get("method", "GET")
+                    report_parts = urlsplit(report_endpoint) if isinstance(report_endpoint, str) else None
+                    report_identity = (
+                        urlunsplit((report_parts.scheme.lower(), report_parts.netloc.lower(), report_parts.path or "/", "", ""))
+                        if report_parts is not None else ""
+                    )
+                    if (
+                        report.get("final_status") == "confirmed"
+                        and report_method == "GET"
+                        and report_parameter == self._sqli_assessment_parameter
+                        and report_identity == self._sqli_assessment_endpoint_identity
+                        and self._sqli_context.get("parameter") == self._sqli_assessment_parameter
+                    ):
+                        self._sqli_context["assessment_session_verified"] = "true"
+                        self._update_sqli_explorer_controls()
                 self.sqli_activity.verticalScrollBar().setValue(self.sqli_activity.verticalScrollBar().maximum())
             else:
                 self.scan_status.setText(
