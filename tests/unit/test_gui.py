@@ -1430,7 +1430,9 @@ def test_sqli_database_button_requires_assessment_of_the_selected_finding(window
     assert not window.sqli_get_databases_button.isEnabled()
     window._sqli_assessment_verified_findings.add(str(first_id))
     window._load_sqli_request(first_context)
-    assert window.sqli_get_databases_button.isEnabled()
+    # The finding has a persisted current-database name but no UNION/Boolean
+    # extraction channel, so session verification alone cannot enable Explorer.
+    assert not window.sqli_get_databases_button.isEnabled()
 
 
 def test_sqli_workbench_allows_direct_assessment_without_findings(window, monkeypatch):
