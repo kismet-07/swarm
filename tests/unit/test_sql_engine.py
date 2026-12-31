@@ -494,6 +494,33 @@ def test_mysql_dump_is_explicit_bounded_and_repeatable():
     assert "SELECT *" not in payload
 
 
+def test_mysql_dump_uses_the_verified_visible_union_result_column():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import dump_mysql_table_data
+
+    url = "https://example.test/item?id=7"
+    dump_payloads = []
+    encoded = (b"alice\\x1fsecret").hex()
+
+    def request(candidate):
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if "SWARM_UCOL_02_7F3A91" in payload:
+            return response(candidate, b"SWARM_UCOL_02_7F3A91")
+        if "SWARM_DUMP_BEGIN" in payload:
+            dump_payloads.append(payload)
+            return response(candidate, f"SWARM_DUMP_BEGIN:{encoded}:SWARM_DUMP_END".encode())
+        return response(candidate)
+
+    rows = dump_mysql_table_data(
+        url, "id", request, database_name="mutillidae", table_name="accounts",
+        columns=("username", "password"), union_columns=2, max_rows=1,
+    )
+
+    assert rows == (("alice", "secret"),)
+    assert len(dump_payloads) == 2
+    assert all("UNION ALL SELECT NULL,CONCAT(" in payload for payload in dump_payloads)
+
+
 def test_mysql_metadata_enumeration_rejects_reflected_query_without_result_marker():
     from swarm.engines.sql.engine import enumerate_mysql_metadata
 
