@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/gui-sqli-payload-evidence
+      - 'fix/**'
   pull_request:
 
 permissions:

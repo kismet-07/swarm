@@ -238,7 +238,121 @@ def test_sqli_database_explorer_requires_confirmed_finding_and_verified_union_ch
     assert not window.sqli_get_databases_button.isEnabled()
     candidate["assessment_verified"] = "true"
     window._load_sqli_request(candidate)
+    assert not window.sqli_get_databases_button.isEnabled()
+    window._sqli_assessment_verified_findings.add("finding-1")
+    window._load_sqli_request(candidate)
     assert window.sqli_get_databases_button.isEnabled()
+
+
+def test_sqli_explorer_enables_boolean_metadata_but_not_dump(window):
+    window._sqli_context = {
+        "id": "finding-boolean",
+        "type": "sql_injection",
+        "status": "confirmed",
+        "parameter": "bookisbn",
+        "assessment_verified": "true",
+        "assessment_session_verified": "true",
+        "dbms": "mysql",
+        "boolean_true_suffix": "' AND '1'='1",
+        "boolean_false_suffix": "' AND '1'='2",
+        "url": "http://127.0.0.1/store/book.php?bookisbn=1",
+    }
+    window._sqli_assessment_verified_findings.add("finding-boolean")
+    window.sqli_url.setText("http://127.0.0.1/store/book.php?bookisbn=1")
+    window.sqli_parameter.setText("bookisbn")
+    database = QTreeWidgetItem(["store", "DATABASE / SCHEMA"])
+    database.setData(0, Qt.ItemDataRole.UserRole, "database")
+    database.setData(0, Qt.ItemDataRole.UserRole + 1, "store")
+    window.sqli_metadata_tree.addTopLevelItem(database)
+    window.sqli_metadata_tree.setCurrentItem(database)
+    window._update_sqli_explorer_controls()
+
+    assert window.sqli_get_databases_button.isEnabled()
+    assert window.sqli_get_tables_button.isEnabled()
+    assert not window.sqli_dump_button.isEnabled()
+
+
+def test_boolean_metadata_column_results_never_enable_dump_data(window):
+    window._sqli_context = {
+        "id": "finding-boolean-columns", "type": "sql_injection", "status": "confirmed",
+        "parameter": "id", "url": "http://127.0.0.1/item.php?id=1",
+        "assessment_verified": "true", "assessment_session_verified": "true",
+        "dbms": "mysql", "boolean_true_suffix": "' AND '1'='1",
+        "boolean_false_suffix": "' AND '1'='2",
+    }
+    window._sqli_assessment_verified_findings.add("finding-boolean-columns")
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
+    window.sqli_parameter.setText("id")
+    database = QTreeWidgetItem(["store", "DATABASE / SCHEMA"])
+    database.setData(0, Qt.ItemDataRole.UserRole, "database")
+    database.setData(0, Qt.ItemDataRole.UserRole + 1, "store")
+    window.sqli_metadata_tree.addTopLevelItem(database)
+    table = QTreeWidgetItem(["users", "TABLE"])
+    table.setData(0, Qt.ItemDataRole.UserRole, "table")
+    table.setData(0, Qt.ItemDataRole.UserRole + 1, "users")
+    database.addChild(table)
+    window.sqli_metadata_tree.setCurrentItem(table)
+    window._sqli_explorer_operation = "columns"
+    window._display_sqli_metadata({
+        "database_name": "store", "schemas": [], "tables": [],
+        "columns": [{"name": "username", "type": "varchar(64)"}], "evidence": [],
+    })
+    assert window.sqli_get_columns_button.isEnabled()
+    assert not window.sqli_dump_button.isEnabled()
+
+
+def test_persisted_database_name_never_enables_get_databases_without_channel(window):
+    window._sqli_context = {
+        "id": "finding-historical-db", "type": "sql_injection", "status": "confirmed",
+        "parameter": "id", "url": "http://127.0.0.1/item.php?id=1",
+        "assessment_verified": "true", "assessment_session_verified": "true",
+        "database_name": "store",
+    }
+    window._sqli_assessment_verified_findings.add("finding-historical-db")
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
+    window.sqli_parameter.setText("id")
+    window._update_sqli_explorer_controls()
+    assert not window.sqli_get_databases_button.isEnabled()
+
+
+def test_explorer_gate_requires_exact_request_and_session_proof(window):
+    window._sqli_context = {
+        "id": "finding-exact", "type": "sql_injection", "status": "confirmed",
+        "parameter": "id", "url": "http://127.0.0.1/item.php?id=1",
+        "assessment_verified": "true", "assessment_session_verified": "true",
+        "union_columns": "3",
+    }
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
+    window.sqli_parameter.setText("id")
+    window._update_sqli_explorer_controls()
+    assert not window.sqli_get_databases_button.isEnabled()
+    window._sqli_assessment_verified_findings.add("finding-exact")
+    window._update_sqli_explorer_controls()
+    assert window.sqli_get_databases_button.isEnabled()
+    # UI edits revoke the button immediately, without waiting for another action.
+    window.sqli_url.setText("http://127.0.0.1/other.php?id=1")
+    assert not window.sqli_get_databases_button.isEnabled()
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
+    window.sqli_parameter.setText("other")
+    assert not window.sqli_get_databases_button.isEnabled()
+
+
+def test_new_scan_invalidation_revokes_all_session_assessments(window):
+    window._sqli_context = {
+        "id": "finding-revoked", "type": "sql_injection", "status": "confirmed",
+        "parameter": "id", "url": "http://127.0.0.1/item.php?id=1",
+        "assessment_verified": "true", "assessment_session_verified": "true",
+        "union_columns": "3",
+    }
+    window._sqli_assessment_verified_findings.add("finding-revoked")
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
+    window.sqli_parameter.setText("id")
+    window._update_sqli_explorer_controls()
+    assert window.sqli_get_databases_button.isEnabled()
+    window._invalidate_sqli_assessment_session(clear_all=True)
+    assert not window._sqli_assessment_verified_findings
+    assert window._sqli_context["assessment_session_verified"] == "false"
+    assert not window.sqli_get_databases_button.isEnabled()
 
 
 @pytest.mark.parametrize("value", [None, "", "0", "21", True, 7.0, "not-a-number"])
@@ -1049,7 +1163,12 @@ def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
         # result shape; confirmation alone must not enable metadata actions.
         "union_columns": "3",
         "assessment_verified": "true",
+        "assessment_session_verified": "true",
+        "url": "http://127.0.0.1/item.php?id=7",
     }
+    window._sqli_assessment_verified_findings.add("finding-1")
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=7")
+    window.sqli_parameter.setText("id")
     window._sqli_explorer_operation = "databases"
     window._display_sqli_metadata({
         "database_name": "",
@@ -1092,7 +1211,12 @@ def test_sqli_column_selection_updates_dump_preview_and_selected_columns(window)
         "parameter": "id",
         "union_columns": "3",
         "assessment_verified": "true",
+        "assessment_session_verified": "true",
+        "url": "http://127.0.0.1/item.php?id=7",
     }
+    window._sqli_assessment_verified_findings.add("finding-selection")
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=7")
+    window.sqli_parameter.setText("id")
     window._sqli_explorer_operation = "columns"
     database = QTreeWidgetItem(["mutillidae", "DATABASE / SCHEMA"])
     database.setData(0, Qt.ItemDataRole.UserRole, "database")
@@ -1136,7 +1260,12 @@ def test_sqli_dump_button_rejects_more_than_five_selected_columns(window):
         "parameter": "id",
         "union_columns": "3",
         "assessment_verified": "true",
+        "assessment_session_verified": "true",
+        "url": "http://127.0.0.1/item.php?id=7",
     }
+    window._sqli_assessment_verified_findings.add("finding-selection")
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=7")
+    window.sqli_parameter.setText("id")
     window._sqli_explorer_operation = "columns"
     database = QTreeWidgetItem(["mutillidae", "DATABASE / SCHEMA"])
     database.setData(0, Qt.ItemDataRole.UserRole, "database")
@@ -1200,15 +1329,11 @@ def test_sqli_workbench_displays_persisted_current_database_metadata(window):
         "assessment_verified": "true",
     })
     assert "current database 'mutillidae'" in window.sqli_result.text()
-    assert "schema/table enumeration still requires verified UNION evidence" in window.sqli_result.text()
-    assert window.sqli_get_databases_button.isEnabled()
+    assert "fresh matching assessment in this workbench session" in window.sqli_result.text()
+    assert not window.sqli_get_databases_button.isEnabled()
 
     window._start_sqli_explorer("databases")
-    assert window.sqli_metadata_tree.topLevelItemCount() == 1
-    database = window.sqli_metadata_tree.topLevelItem(0)
-    assert database.text(0) == "mutillidae"
-    assert database.text(1) == "CURRENT DATABASE · validated metadata"
-    assert not window.sqli_get_tables_button.isEnabled()
+    assert window.sqli_metadata_tree.topLevelItemCount() == 0
     assert window._scan_process is None
 
 
@@ -1302,7 +1427,12 @@ def test_sqli_database_button_requires_assessment_of_the_selected_finding(window
     window._load_sqli_request(second_context)
     assert not window.sqli_get_databases_button.isEnabled()
     window._load_sqli_request(first_context)
-    assert window.sqli_get_databases_button.isEnabled()
+    assert not window.sqli_get_databases_button.isEnabled()
+    window._sqli_assessment_verified_findings.add(str(first_id))
+    window._load_sqli_request(first_context)
+    # The finding has a persisted current-database name but no UNION/Boolean
+    # extraction channel, so session verification alone cannot enable Explorer.
+    assert not window.sqli_get_databases_button.isEnabled()
 
 
 def test_sqli_workbench_allows_direct_assessment_without_findings(window, monkeypatch):

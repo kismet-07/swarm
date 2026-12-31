@@ -302,6 +302,7 @@ class MainWindow(QMainWindow):
         self._sqli_assessment_parameter = None
         self._sqli_assessment_finding_id = None
         self._sqli_assessment_endpoint_identity = None
+        self._sqli_assessment_verified_findings: set[str] = set()
         self._request_replay_thread = None
         self._request_history: list[str] = []
         self._findings_page = 0
@@ -571,6 +572,10 @@ class MainWindow(QMainWindow):
         self.sqli_get_columns_button.clicked.connect(lambda: self._start_sqli_explorer("columns"))
         self.sqli_dump_button.clicked.connect(lambda: self._start_sqli_explorer("dump"))
         self.sqli_clear_button.clicked.connect(self._clear_sqli_request)
+        # Editing the request must revoke visible Explorer eligibility immediately;
+        # the launch-time guard remains as a second enforcement boundary.
+        self.sqli_url.textChanged.connect(lambda _value: self._update_sqli_explorer_controls())
+        self.sqli_parameter.textChanged.connect(lambda _value: self._update_sqli_explorer_controls())
         for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setEnabled(False)
 
@@ -687,6 +692,7 @@ class MainWindow(QMainWindow):
         return page
     def _update_sqli_method_fields(self, method: str) -> None:
         self.sqli_post_fields.setVisible(method == "POST")
+        self._update_sqli_explorer_controls()
 
     def _handle_sqli_assess_button(self) -> None:
         if self._scan_process is not None and self._sqli_assessment_parameter:
@@ -706,10 +712,26 @@ class MainWindow(QMainWindow):
         self._cleanup_scan_worker()
 
     def _load_sqli_request(self, finding: dict[str, str]) -> None:
+        if self._scan_process is not None:
+            self.sqli_result.setText("Wait for the current assessment or Explorer operation to finish before changing request context.")
+            return
         if self._request_replay_thread is not None and self._request_replay_thread.isRunning():
             self.sqli_result.setText("Wait for the current manual request to finish before changing request context.")
             return
+        previous_finding_id = str((self._sqli_context or {}).get("id", ""))
+        incoming_finding_id = str(finding.get("id", ""))
+        if previous_finding_id != incoming_finding_id:
+            self.sqli_metadata_tree.clear()
+            self.sqli_metadata_table.clearContents()
+            self.sqli_metadata_table.setRowCount(0)
         self._sqli_context = dict(finding)
+        # Persisted evidence from an earlier app session is historical context.
+        # Keep a successful assessment valid while the exact finding is revisited
+        # during this app session, without inheriting it across findings.
+        finding_id = str(finding.get("id", ""))
+        self._sqli_context["assessment_session_verified"] = (
+            "true" if finding_id and finding_id in self._sqli_assessment_verified_findings else "false"
+        )
         method = finding.get("method", "GET").upper()
         request_url = finding.get("url", "")
         parameter = finding.get("parameter", "")
@@ -807,24 +829,16 @@ class MainWindow(QMainWindow):
         self.sqli_metadata_tree.clear()
         self.sqli_metadata_table.setRowCount(0)
         recovered_database = finding.get("database_name", "") if finding.get("assessment_verified") == "true" else ""
-        has_database_metadata = (
-            isinstance(recovered_database, str)
-            and bool(re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", recovered_database))
-        )
-        explorer_ready = (
-            method == "GET"
-            and finding.get("type") == "sql_injection"
-            and finding.get("status") == "confirmed"
-            and finding.get("assessment_verified") == "true"
-            and bool(finding.get("id") and parameter and request_url)
-        )
-        database_action_ready = explorer_ready and finding.get("assessment_verified") == "true" and (
-            self._verified_union_column_count(finding) is not None or has_database_metadata
-        )
-        self.sqli_get_databases_button.setEnabled(database_action_ready)
-        self.sqli_get_tables_button.setEnabled(False)
-        self.sqli_get_columns_button.setEnabled(False)
-        self.sqli_dump_button.setEnabled(False)
+        # Persisted evidence is historical until this exact finding is assessed
+        # successfully in the current app session. Only the centralized gate may
+        # enable Explorer actions.
+        for button in (
+            self.sqli_get_databases_button,
+            self.sqli_get_tables_button,
+            self.sqli_get_columns_button,
+            self.sqli_dump_button,
+        ):
+            button.setEnabled(False)
         self.sqli_headers.clear()
         self.sqli_body.clear()
         self.sqli_cookie.clear()
@@ -836,7 +850,7 @@ class MainWindow(QMainWindow):
         self.sqli_activity.clear()
         database_note = (
             f" Persisted DBMS metadata: current database '{recovered_database}'. "
-            "This is database-name evidence only; schema/table enumeration still requires verified UNION evidence."
+            "The Explorer requires a fresh matching assessment in this workbench session and a verified UNION or Boolean metadata channel."
             if isinstance(recovered_database, str) and recovered_database else
             " No validated current-database metadata is stored for this finding."
         )
@@ -927,14 +941,73 @@ class MainWindow(QMainWindow):
                     f"{selected_count} of {table_item.childCount()} columns selected for dumping."
                 )
 
+    def _sqli_context_matches_request(self, context: dict) -> bool:
+        """Bind Explorer permission to the exact endpoint and parameter assessed."""
+        context_url = context.get("url")
+        current_url = self.sqli_url.text().strip()
+        context_parameter = context.get("parameter")
+        current_parameter = self.sqli_parameter.text().strip()
+        if (
+            not isinstance(context_url, str) or not context_url
+            or not isinstance(current_url, str) or not current_url
+            or not isinstance(context_parameter, str) or not context_parameter
+            or context_parameter != current_parameter
+        ):
+            return False
+        try:
+            expected = urlsplit(context_url)
+            current = urlsplit(current_url)
+            expected_identity = (expected.scheme.lower(), expected.netloc.lower(), expected.path or "/")
+            current_identity = (current.scheme.lower(), current.netloc.lower(), current.path or "/")
+            expected_has_parameter = any(
+                name == context_parameter for name, _value in parse_qsl(
+                    expected.query, keep_blank_values=True, max_num_fields=256
+                )
+            )
+            current_has_parameter = any(
+                name == current_parameter for name, _value in parse_qsl(
+                    current.query, keep_blank_values=True, max_num_fields=256
+                )
+            )
+            return (
+                expected.scheme in {"http", "https"} and current.scheme in {"http", "https"}
+                and expected_identity == current_identity
+                and expected_has_parameter and current_has_parameter
+            )
+        except (ValueError, TypeError):
+            return False
+
+    def _invalidate_sqli_assessment_session(
+        self, finding_id: str | None = None, *, clear_all: bool = False
+    ) -> None:
+        """Revoke current-session Explorer permission and clear stale result selection."""
+        if clear_all:
+            self._sqli_assessment_verified_findings.clear()
+        elif finding_id:
+            self._sqli_assessment_verified_findings.discard(str(finding_id))
+        context = getattr(self, "_sqli_context", None)
+        if isinstance(context, dict):
+            context_id = str(context.get("id", ""))
+            if clear_all or (finding_id and context_id == str(finding_id)):
+                context["assessment_session_verified"] = "false"
+        if hasattr(self, "sqli_metadata_tree"):
+            self.sqli_metadata_tree.clear()
+            self.sqli_metadata_table.clearContents()
+            self.sqli_metadata_table.setRowCount(0)
+        if hasattr(self, "sqli_get_databases_button"):
+            self._update_sqli_explorer_controls()
+
     def _update_sqli_explorer_controls(self) -> None:
         context = self._sqli_context or {}
+        finding_id = str(context.get("id", ""))
         ready = (
             self.sqli_method.currentText() == "GET"
             and context.get("type") == "sql_injection"
             and context.get("status") == "confirmed"
             and context.get("assessment_verified") == "true"
-            and bool(context.get("id") and context.get("parameter"))
+            and context.get("assessment_session_verified") == "true"
+            and bool(finding_id and finding_id in self._sqli_assessment_verified_findings)
+            and self._sqli_context_matches_request(context)
             and self._scan_process is None
         )
         item, kind, _value = self._selected_sqli_tree_node()
@@ -943,15 +1016,18 @@ class MainWindow(QMainWindow):
             kind = "table"
         selected_column_count = len(self._selected_sqli_columns(item)) if item is not None else 0
         has_valid_column_selection = 1 <= selected_column_count <= 5
-        database_name = context.get("database_name", "")
-        has_database_metadata = (
-            isinstance(database_name, str)
-            and bool(re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database_name))
-        )
         union_ready = ready and self._verified_union_column_count(context) is not None
-        self.sqli_get_databases_button.setEnabled(union_ready or (ready and has_database_metadata))
-        self.sqli_get_tables_button.setEnabled(union_ready and kind == "database")
-        self.sqli_get_columns_button.setEnabled(union_ready and kind == "table")
+        boolean_ready = (
+            ready and context.get("dbms") == "mysql"
+            and isinstance(context.get("boolean_true_suffix"), str)
+            and bool(context.get("boolean_true_suffix"))
+            and isinstance(context.get("boolean_false_suffix"), str)
+            and bool(context.get("boolean_false_suffix"))
+        )
+        metadata_ready = union_ready or boolean_ready
+        self.sqli_get_databases_button.setEnabled(metadata_ready)
+        self.sqli_get_tables_button.setEnabled(metadata_ready and kind == "database")
+        self.sqli_get_columns_button.setEnabled(metadata_ready and kind == "table")
         self.sqli_dump_button.setEnabled(union_ready and kind == "table" and has_valid_column_selection)
 
     def _selected_sqli_tree_node(self):
@@ -993,32 +1069,33 @@ class MainWindow(QMainWindow):
                 raise ValueError("Select at least one column under the chosen table before dumping.")
             if not context.get("target_id") or not context.get("id") or not endpoint or not parameter:
                 raise ValueError("Load a SQLi candidate from Findings before using the database explorer.")
-            if context.get("assessment_verified") != "true":
-                raise ValueError("Run and complete SQLi assessment for this exact finding before using Get Databases.")
-            union_columns = self._verified_union_column_count(context)
-            if union_columns is None:
-                recovered_database = context.get("database_name", "")
-                if operation != "databases" or not isinstance(recovered_database, str) or not re.fullmatch(
-                    r"[A-Za-z0-9_$.-]{1,64}", recovered_database
-                ):
-                    raise ValueError(
-                        "This finding has no verified UNION result shape. Get Databases can show only a separately "
-                        "validated current-database name; listing schemas, tables, and columns requires UNION evidence."
-                    )
-                self.sqli_metadata_tree.clear()
-                node = QTreeWidgetItem([recovered_database, "CURRENT DATABASE · validated metadata"])
-                node.setData(0, Qt.ItemDataRole.UserRole, "database")
-                node.setData(0, Qt.ItemDataRole.UserRole + 1, recovered_database)
-                self.sqli_metadata_tree.addTopLevelItem(node)
-                node.setSelected(True)
-                self.sqli_activity.append(
-                    f"EXPLORER · Current database identified: {recovered_database}. "
-                    "Schema/table enumeration remains unavailable without verified UNION evidence."
+            context_finding_id = str(context.get("id", ""))
+            if (
+                context.get("assessment_verified") != "true"
+                or context.get("assessment_session_verified") != "true"
+                or not context_finding_id
+                or context_finding_id not in self._sqli_assessment_verified_findings
+                or not self._sqli_context_matches_request(context)
+            ):
+                raise ValueError(
+                    "Run and complete SQLi assessment for this exact finding, endpoint, and parameter "
+                    "in the current workbench session before using the database explorer."
                 )
-                self.sqli_get_tables_button.setEnabled(False)
-                self.sqli_get_columns_button.setEnabled(False)
-                self.sqli_dump_button.setEnabled(False)
-                return
+            union_columns = self._verified_union_column_count(context)
+            boolean_true_suffix = context.get("boolean_true_suffix", "")
+            boolean_false_suffix = context.get("boolean_false_suffix", "")
+            boolean_ready = (
+                context.get("dbms") == "mysql"
+                and isinstance(boolean_true_suffix, str) and bool(boolean_true_suffix)
+                and isinstance(boolean_false_suffix, str) and bool(boolean_false_suffix)
+            )
+            if union_columns is None and not boolean_ready:
+                raise ValueError(
+                    "This finding has neither a verified UNION shape nor a repeatable MySQL Boolean extraction channel. "
+                    "Database/schema enumeration is unavailable."
+                )
+            if operation == "dump" and union_columns is None:
+                raise ValueError("Dump Data requires a verified UNION result shape; Boolean metadata extraction is read-only schema enumeration only.")
             if self.sqli_method.currentText() != "GET":
                 raise ValueError("The database explorer currently requires a discovered GET query parameter.")
             parts = urlsplit(endpoint)
@@ -1068,10 +1145,15 @@ class MainWindow(QMainWindow):
             target=sqli_metadata_process_entry,
             args=(self._scan_queue, self.settings.model_dump(mode="python"), target_url, endpoint, parameter,
                   operation, database_name, table_name, selected_columns, credential_receiver,
-                  self._verified_union_column_count(context)),
+                  self._verified_union_column_count(context), boolean_true_suffix, boolean_false_suffix,
+                  context.get("dbms")),
             name="swarm-sqli-database-explorer", daemon=True,
         )
         self.sqli_activity.append(f"EXPLORER · Starting {operation} enumeration for {scope}...")
+        if union_columns is None:
+            self.sqli_activity.append(
+                "EXPLORER · Channel: repeatably verified MySQL Boolean-blind metadata; application-record dumping is disabled."
+            )
         self.sqli_metadata_tree.setEnabled(False)
         for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setEnabled(False)
@@ -1119,7 +1201,6 @@ class MainWindow(QMainWindow):
                 node.setData(0, Qt.ItemDataRole.UserRole + 1, name)
                 self.sqli_metadata_tree.addTopLevelItem(node)
             self.sqli_metadata_tree.expandAll()
-            self.sqli_get_tables_button.setEnabled(True)
             self.sqli_result.setText(f"Database discovery complete: {len(schemas)} visible databases/schemas.")
         elif operation == "tables":
             selected, kind, selected_name = self._selected_sqli_tree_node()
@@ -1143,7 +1224,6 @@ class MainWindow(QMainWindow):
                 child.setData(0, Qt.ItemDataRole.UserRole + 1, name)
                 parent.addChild(child)
             parent.setExpanded(True)
-            self.sqli_get_columns_button.setEnabled(True)
             self.sqli_result.setText(f"Table discovery complete: {len(tables)} tables in {database_name}.")
         elif operation == "columns":
             selected, kind, table_name = self._selected_sqli_tree_node()
@@ -1170,12 +1250,14 @@ class MainWindow(QMainWindow):
                 self.sqli_metadata_table.setItem(index, 1, QTableWidgetItem(data_type))
             selected.setExpanded(True)
             self._refresh_sqli_column_selection_preview(selected)
-            self.sqli_dump_button.setEnabled(1 <= len(columns) <= 5)
             self.sqli_result.setText(
                 f"Column discovery complete: {len(columns)} columns in {table_name}. "
                 f"All {len(columns)} columns are initially selected; uncheck any columns you do not want to dump."
             )
         self.sqli_activity.append(f"EXPLORER · {operation}: {len(schemas)} databases, {len(tables)} tables, {len(columns)} columns returned.")
+        # Worker results cannot independently grant actions. Cleanup refreshes
+        # controls after the worker exits and _scan_process is reset.
+        self._update_sqli_explorer_controls()
 
     def _display_sqli_dump_result(self, event: dict) -> None:
         columns, rows = event.get("columns"), event.get("rows")
@@ -1787,6 +1869,9 @@ class MainWindow(QMainWindow):
         form_page_url = ""
         database_name = ""
         union_columns = 0
+        boolean_true_suffix = ""
+        boolean_false_suffix = ""
+        assessment_dbms = ""
         assessment_verified = False
         with self.database.sessions() as session:
             record = session.get(SecurityFinding, finding_id)
@@ -1821,6 +1906,19 @@ class MainWindow(QMainWindow):
                         columns = assessment.get("union_columns")
                         if isinstance(columns, int) and not isinstance(columns, bool) and 1 <= columns <= 20:
                             union_columns = columns
+                        candidate_true_suffix = assessment.get("boolean_true_suffix", "")
+                        candidate_false_suffix = assessment.get("boolean_false_suffix", "")
+                        candidate_dbms = assessment.get("dbms", "")
+                        if (
+                            candidate_dbms == "mysql"
+                            and isinstance(candidate_true_suffix, str) and isinstance(candidate_false_suffix, str)
+                            and 0 < len(candidate_true_suffix) <= 96 and 0 < len(candidate_false_suffix) <= 96
+                            and candidate_true_suffix.isascii() and candidate_false_suffix.isascii()
+                            and not any(ord(ch) < 0x20 for ch in candidate_true_suffix + candidate_false_suffix)
+                        ):
+                            assessment_dbms = candidate_dbms
+                            boolean_true_suffix = candidate_true_suffix
+                            boolean_false_suffix = candidate_false_suffix
         return {
             "id": str(finding_id),
             "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
@@ -1832,6 +1930,9 @@ class MainWindow(QMainWindow):
             "form_page_url": form_page_url,
             "database_name": database_name,
             "union_columns": str(union_columns) if union_columns else "",
+            "boolean_true_suffix": boolean_true_suffix,
+            "boolean_false_suffix": boolean_false_suffix,
+            "dbms": assessment_dbms,
             "assessment_verified": "true" if assessment_verified else "false",
         }
 
@@ -1983,6 +2084,11 @@ class MainWindow(QMainWindow):
 
         endpoint_parts = urlsplit(endpoint)
         self._sqli_assessment_finding_id = candidate.get("id") or None
+        if self._sqli_assessment_finding_id is not None:
+            self._invalidate_sqli_assessment_session(str(self._sqli_assessment_finding_id))
+        elif isinstance(self._sqli_context, dict):
+            self._sqli_context["assessment_session_verified"] = "false"
+            self._update_sqli_explorer_controls()
         self._sqli_assessment_endpoint_identity = urlunsplit((
             endpoint_parts.scheme.lower(), endpoint_parts.netloc.lower(), endpoint_parts.path or "/", "", ""
         ))
@@ -2030,6 +2136,7 @@ class MainWindow(QMainWindow):
                 pass
             self._finish_scan_error(type(exc).__name__)
             return
+        self._update_sqli_explorer_controls()
         self._scan_timer.start()
 
     def _mark_false_positive(self, finding_id: str) -> None:
@@ -2150,6 +2257,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Invalid target or session cookie", str(exc))
             return
 
+        # A new scan invalidates every SQLi assessment proof from this app
+        # session. Historical evidence remains visible but grants no Explorer access.
+        self._invalidate_sqli_assessment_session(clear_all=True)
+
         # The Authorized Target field plus explicit start action is the user's
         # authorization assertion. The internal grant preserves audit linkage.
         try:
@@ -2214,6 +2325,7 @@ class MainWindow(QMainWindow):
                 pass
             self._finish_scan_error(type(exc).__name__)
             return
+        self._update_sqli_explorer_controls()
         self._scan_timer.start()
 
     def _poll_scan_worker(self) -> None:
@@ -3175,6 +3287,14 @@ class MainWindow(QMainWindow):
                         confirmed_active_signal = False
                         assessed_database_name = ""
                         assessed_union_columns = 0
+                        assessed_boolean_true_suffix = ""
+                        assessed_boolean_false_suffix = ""
+                        assessment_report = payload.get("sqli_report")
+                        assessed_dbms = (
+                            assessment_report.get("dbms", "")
+                            if isinstance(assessment_report, dict) else ""
+                        )
+                        assessed_dbms = "mysql" if isinstance(assessed_dbms, str) and assessed_dbms.lower() == "mysql" else ""
                         for assessed_item in checked_findings:
                             if (
                                 assessed_item.get("vulnerability_type") != "sql_injection"
@@ -3208,6 +3328,17 @@ class MainWindow(QMainWindow):
                                 assessed_evidence
                             ):
                                 assessed_database_name = assessed_evidence["database_name"]
+                            if detection == "active_boolean_differential" and assessed_item.get("_status") == "confirmed":
+                                true_suffix = assessed_evidence.get("boolean_true_suffix", "")
+                                false_suffix = assessed_evidence.get("boolean_false_suffix", "")
+                                if (
+                                    isinstance(true_suffix, str) and isinstance(false_suffix, str)
+                                    and 0 < len(true_suffix) <= 96 and 0 < len(false_suffix) <= 96
+                                    and true_suffix.isascii() and false_suffix.isascii()
+                                    and not any(ord(ch) < 0x20 for ch in true_suffix + false_suffix)
+                                ):
+                                    assessed_boolean_true_suffix = true_suffix
+                                    assessed_boolean_false_suffix = false_suffix
                             if (
                                 detection == "active_union_marker"
                                 and assessed_evidence.get("marker_reflected") is True
@@ -3229,6 +3360,9 @@ class MainWindow(QMainWindow):
                             "parameter": self._sqli_assessment_parameter,
                             "database_name": assessed_database_name,
                             "union_columns": assessed_union_columns,
+                            "boolean_true_suffix": assessed_boolean_true_suffix if assessed_dbms else "",
+                            "boolean_false_suffix": assessed_boolean_false_suffix if assessed_dbms else "",
+                            "dbms": assessed_dbms,
                         }
                         selected_record.evidence_json = json.dumps(
                             selected_evidence, separators=(",", ":"), ensure_ascii=True
@@ -3256,6 +3390,9 @@ class MainWindow(QMainWindow):
                                 "union_columns": (
                                     str(assessed_union_columns) if assessed_union_columns else ""
                                 ),
+                                "boolean_true_suffix": assessed_boolean_true_suffix if assessed_dbms else "",
+                                "boolean_false_suffix": assessed_boolean_false_suffix if assessed_dbms else "",
+                                "dbms": assessed_dbms,
                             })
                         if confirmed_active_signal and selected_record.status != "false_positive":
                             selected_record.status = "confirmed"
@@ -3426,6 +3563,27 @@ class MainWindow(QMainWindow):
                     )
                 self._append_sqli_activity(f"FINAL SUMMARY · {assessment_summary}")
                 self.sqli_result.setText(assessment_summary)
+                if isinstance(self._sqli_context, dict) and isinstance(report, dict):
+                    report_endpoint = report.get("endpoint")
+                    report_parameter = report.get("parameter")
+                    report_method = report.get("method", "GET")
+                    report_parts = urlsplit(report_endpoint) if isinstance(report_endpoint, str) else None
+                    report_identity = (
+                        urlunsplit((report_parts.scheme.lower(), report_parts.netloc.lower(), report_parts.path or "/", "", ""))
+                        if report_parts is not None else ""
+                    )
+                    if (
+                        report.get("final_status") == "confirmed"
+                        and report_method == "GET"
+                        and report_parameter == self._sqli_assessment_parameter
+                        and report_identity == self._sqli_assessment_endpoint_identity
+                        and self._sqli_context.get("parameter") == self._sqli_assessment_parameter
+                        and str(self._sqli_context.get("id", "")) == str(self._sqli_assessment_finding_id or "")
+                        and str(self._sqli_context.get("target_id", "")) == str(self._scan_target_id or "")
+                    ):
+                        self._sqli_assessment_verified_findings.add(str(self._sqli_assessment_finding_id))
+                        self._sqli_context["assessment_session_verified"] = "true"
+                        self._update_sqli_explorer_controls()
                 self.sqli_activity.verticalScrollBar().setValue(self.sqli_activity.verticalScrollBar().maximum())
             else:
                 self.scan_status.setText(
