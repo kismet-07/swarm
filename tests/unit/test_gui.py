@@ -253,6 +253,7 @@ def test_sqli_explorer_enables_boolean_metadata_but_not_dump(window):
         "parameter": "bookisbn",
         "assessment_verified": "true",
         "assessment_session_verified": "true",
+        "dbms": "mysql",
         "boolean_true_suffix": "' AND '1'='1",
         "boolean_false_suffix": "' AND '1'='2",
     }
