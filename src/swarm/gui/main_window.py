@@ -3211,6 +3211,8 @@ class MainWindow(QMainWindow):
                         confirmed_active_signal = False
                         assessed_database_name = ""
                         assessed_union_columns = 0
+                        assessed_boolean_true_suffix = ""
+                        assessed_boolean_false_suffix = ""
                         for assessed_item in checked_findings:
                             if (
                                 assessed_item.get("vulnerability_type") != "sql_injection"
@@ -3244,6 +3246,17 @@ class MainWindow(QMainWindow):
                                 assessed_evidence
                             ):
                                 assessed_database_name = assessed_evidence["database_name"]
+                            if detection == "active_boolean_differential":
+                                true_suffix = assessed_evidence.get("boolean_true_suffix", "")
+                                false_suffix = assessed_evidence.get("boolean_false_suffix", "")
+                                if (
+                                    isinstance(true_suffix, str) and isinstance(false_suffix, str)
+                                    and 0 < len(true_suffix) <= 96 and 0 < len(false_suffix) <= 96
+                                    and true_suffix.isascii() and false_suffix.isascii()
+                                    and not any(ord(ch) < 0x20 for ch in true_suffix + false_suffix)
+                                ):
+                                    assessed_boolean_true_suffix = true_suffix
+                                    assessed_boolean_false_suffix = false_suffix
                             if (
                                 detection == "active_union_marker"
                                 and assessed_evidence.get("marker_reflected") is True
@@ -3265,6 +3278,8 @@ class MainWindow(QMainWindow):
                             "parameter": self._sqli_assessment_parameter,
                             "database_name": assessed_database_name,
                             "union_columns": assessed_union_columns,
+                            "boolean_true_suffix": assessed_boolean_true_suffix,
+                            "boolean_false_suffix": assessed_boolean_false_suffix,
                         }
                         selected_record.evidence_json = json.dumps(
                             selected_evidence, separators=(",", ":"), ensure_ascii=True
@@ -3292,6 +3307,8 @@ class MainWindow(QMainWindow):
                                 "union_columns": (
                                     str(assessed_union_columns) if assessed_union_columns else ""
                                 ),
+                                "boolean_true_suffix": assessed_boolean_true_suffix,
+                                "boolean_false_suffix": assessed_boolean_false_suffix,
                             })
                         if confirmed_active_signal and selected_record.status != "false_positive":
                             selected_record.status = "confirmed"
