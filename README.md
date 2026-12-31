@@ -153,7 +153,7 @@ The SQLi assessment keeps injection confirmation and DBMS fingerprinting separat
 - The SQLi assessment report now includes an `extraction_channels` list. A channel is available only with verification evidence, an independent non-reflected result, and at least one validated result. HTTP 200 or a DBMS fingerprint is insufficient.
 - Time-based detection is excluded from metadata-channel selection. Available channels are ordered error-based, Boolean-based, then UNION-based.
 - The module includes bounded JSON/XML body-field discovery that returns field paths only. It excludes sensitive field names, rejects XML DTD/entity declarations, and does not retain or return field values.
-- JSON/XML discovery is a tested utility and is **not yet wired into Worker 2 active checks**. Error-based and Boolean-based metadata extraction adapters are **not implemented**. This change adds no metadata extraction or application-record retrieval.
+- JSON/XML discovery is a tested utility and is **not yet wired into Worker 2 active checks**. The MySQL Boolean metadata adapter is implemented in the SQLi Explorer with a repeatable assessment-derived oracle, bounded scalar extraction, and schema-only scope when UNION is unavailable. Error-based and time-based metadata adapters remain **not implemented**.
 
 ### Engineering invariants
 
