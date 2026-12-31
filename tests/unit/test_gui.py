@@ -1631,6 +1631,14 @@ def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_se
         window._sqli_assessment_finding_id = selected_finding_id
         window._sqli_assessment_endpoint_identity = "http://127.0.0.1/store/book.php"
 
+    window._sqli_context = {
+        "id": str(selected_finding_id),
+        "target_id": str(target_record.id),
+        "parameter": "bookisbn",
+        "assessment_verified": "false",
+        "database_name": "",
+        "union_columns": "",
+    }
     window._scan_target = ScannerTarget.from_url("http://127.0.0.1/store/")
     window._sqli_assessment_parameter = "bookisbn"
     digest = "a" * 64
@@ -1732,6 +1740,10 @@ def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_se
         assert assessment_evidence["verified"] is True
         assert assessment_evidence["database_name"] == "store"
         assert assessment_evidence["union_columns"] == 7
+
+    assert window._sqli_context["assessment_verified"] == "true"
+    assert window._sqli_context["database_name"] == "store"
+    assert window._sqli_context["union_columns"] == "7"
 
     summary = window.sqli_result.text()
     for expected in (

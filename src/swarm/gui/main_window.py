@@ -3179,6 +3179,23 @@ class MainWindow(QMainWindow):
                         selected_record.evidence_json = json.dumps(
                             selected_evidence, separators=(",", ":"), ensure_ascii=True
                         )
+                        # Refresh the exact selected-finding snapshot held by the SQLi
+                        # workbench. Without this, verified metadata persisted above is
+                        # invisible to Get Databases until the finding is loaded again.
+                        active_context = getattr(self, "_sqli_context", None)
+                        if (
+                            isinstance(active_context, dict)
+                            and str(active_context.get("id", "")) == str(selected_finding_id)
+                            and str(active_context.get("target_id", "")) == str(selected_record.target_id)
+                            and active_context.get("parameter") == self._sqli_assessment_parameter
+                        ):
+                            active_context.update({
+                                "assessment_verified": "true" if confirmed_active_signal else "false",
+                                "database_name": assessed_database_name,
+                                "union_columns": (
+                                    str(assessed_union_columns) if assessed_union_columns else ""
+                                ),
+                            })
                         if confirmed_active_signal and selected_record.status != "false_positive":
                             selected_record.status = "confirmed"
 
