@@ -573,7 +573,7 @@ class MainWindow(QMainWindow):
         self.sqli_get_databases_button = QPushButton("Get Databases")
         self.sqli_get_tables_button = QPushButton("Get Tables")
         self.sqli_get_columns_button = QPushButton("Get Columns")
-        self.sqli_dump_button = QPushButton("Get Data")
+        self.sqli_dump_button = QPushButton("Dump Data")
         self.sqli_clear_button = QPushButton("Clear")
         for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setObjectName("secondaryButton")
@@ -682,7 +682,11 @@ class MainWindow(QMainWindow):
         self.sqli_send_button = QPushButton("Send Manual Request")
         self.sqli_send_button.clicked.connect(self._send_sqli_request)
         advanced_layout.addWidget(self.sqli_send_button)
-        self.sqli_lower_tabs.addTab(advanced_page, "Request Editor")
+        self.sqli_history = QListWidget()
+        self.sqli_history.setMaximumHeight(70)
+        advanced_layout.addWidget(QLabel("Recent request history · metadata only"))
+        advanced_layout.addWidget(self.sqli_history)
+        self.sqli_lower_tabs.addTab(advanced_page, "Advanced Request")
         vertical_splitter = QSplitter(Qt.Orientation.Vertical)
         vertical_splitter.setObjectName("sqliVerticalWorkspaceSplitter")
         vertical_splitter.setChildrenCollapsible(False)
@@ -742,7 +746,7 @@ class MainWindow(QMainWindow):
                 self.sqli_get_databases_button: "Get Databases",
                 self.sqli_get_tables_button: "Get Tables",
                 self.sqli_get_columns_button: "Get Columns",
-                self.sqli_dump_button: "Get Data",
+                self.sqli_dump_button: "Dump Data",
             }
             self._sqli_busy_button.setText(labels.get(self._sqli_busy_button, self._sqli_busy_label))
             self._sqli_busy_button.setEnabled(True)

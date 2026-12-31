@@ -1290,7 +1290,7 @@ def test_sqli_dump_button_allows_all_enumerated_columns(window):
 
 def test_sqli_page_uses_compact_two_column_layout_and_educational_warning(window):
     assert window.sqli_assess_button.text() == "Check SQLi"
-    assert window.sqli_dump_button.text() == "Get Data"
+    assert window.sqli_dump_button.text() == "Dump Data"
     assert window.sqli_url.maximumHeight() <= 30
     assert window.sqli_parameter.maximumHeight() <= 30
     assert window.sqli_cookie.maximumHeight() <= 30
@@ -1298,6 +1298,7 @@ def test_sqli_page_uses_compact_two_column_layout_and_educational_warning(window
     assert window.findChild(QSplitter, "sqliVerticalWorkspaceSplitter") is not None
     assert window.findChild(QLabel, "warningPanel") is not None
     assert not hasattr(window, "sqli_selected_columns_label")
+    assert window.sqli_history is not None
 
 
 def test_sqli_busy_button_uses_cancel_label_and_red_style(window):
