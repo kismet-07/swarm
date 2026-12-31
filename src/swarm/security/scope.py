@@ -31,8 +31,8 @@ def _canonical_host(hostname: str) -> tuple[str, bool]:
             raise ScopeViolation("Target must use a valid fully-qualified DNS hostname.")
         return canonical, False
 
-    if address.is_unspecified or address.is_multicast:
-        raise ScopeViolation("Unspecified and multicast addresses are not valid lab targets.")
+    if not address.is_global or address.is_multicast or address.is_unspecified:
+        raise ScopeViolation("Private, loopback, reserved, unspecified, and multicast IP targets are denied.")
     if isinstance(address, ipaddress.IPv6Address):
         if address.scope_id is not None or address.ipv4_mapped is not None:
             raise ScopeViolation("Scoped and IPv4-mapped IPv6 addresses are not supported.")

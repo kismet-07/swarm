@@ -61,6 +61,7 @@ def test_extracts_get_and_post_forms_without_retaining_field_values() -> None:
         ("lang", "query", "url"),
         ("q", "query", "text"),
         ("category", "query", "select"),
+        ("submit", "query", "submit"),
     ]
     assert (post_form.url, post_form.method) == ("https://app.example.test/session", "POST")
     assert [(p.name, p.location, p.input_type) for p in post_form.parameters] == [
@@ -72,6 +73,27 @@ def test_extracts_get_and_post_forms_without_retaining_field_values() -> None:
     assert "private search" not in repr(result)
     assert "private text" not in repr(result)
 
+
+def test_post_form_keeps_only_ephemeral_safe_defaults_for_active_checks() -> None:
+    result = parse_html_document(
+        '''<form method="post" action="/lookup">
+        <input type="hidden" name="page" value="lookup.php">
+        <input type="hidden" name="csrf_token" value="do-not-retain">
+        <input type="text" name="username" value="private-user">
+        <select name="category"><option value="books">Books</option></select>
+        <input type="submit" name="submit" value="Search">
+        </form>''',
+        "https://app.example.test/",
+    )
+    values = {item.name: item for item in result.forms[0].parameters}
+    assert values["page"].default_value == "lookup.php"
+    assert values["csrf_token"].default_value == "do-not-retain"
+    assert values["username"].default_value == ""
+    assert values["category"].default_value == "books"
+    assert values["submit"].default_value == "Search"
+    assert "lookup.php" not in repr(result)
+    assert "do-not-retain" not in repr(result)
+    assert "private-user" not in repr(result)
 
 def test_empty_form_action_uses_document_url_and_invalid_method_defaults_to_get() -> None:
     result = parse_html_document(

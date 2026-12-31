@@ -16,7 +16,7 @@ def test_lab_probe_requires_explicit_confirmation(tmp_path) -> None:
             run_authorized_lab_probe(
                 database,
                 settings,
-                target_url="http://192.168.56.101:8080/",
+                target_url="http://8.8.8.8:8080/",
                 authorization_note="Authorized local lab machine",
                 confirmed_authorization=False,
             )
@@ -28,7 +28,7 @@ def test_lab_probe_persists_authorization_and_observation(monkeypatch, tmp_path)
     from swarm.core import lab_probe
 
     class FakeResult:
-        requested_url = "http://192.168.56.101:8080/"
+        requested_url = "http://8.8.8.8:8080/"
         method = "GET"
         status_code = 200
         duration_ms = 3
@@ -50,7 +50,7 @@ def test_lab_probe_persists_authorization_and_observation(monkeypatch, tmp_path)
         run_authorized_lab_probe(
             database,
             settings,
-            target_url="http://192.168.56.101:8080/",
+            target_url="http://8.8.8.8:8080/",
             authorization_note="Owned local lab instance for testing",
             confirmed_authorization=True,
         )
