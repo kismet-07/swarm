@@ -157,6 +157,8 @@ The SQLi assessment keeps injection confirmation and DBMS fingerprinting separat
 
 ### Engineering invariants
 
+- SQLi Explorer controls use one authoritative eligibility gate. Persisted database names are historical display metadata only and never enable Get Databases. The exact selected finding must be successfully assessed in the current application session; starting a new scan, switching findings, or restarting/failing an assessment invalidates the relevant permission. Worker result handlers cannot independently enable buttons. Dump Data additionally requires a verified UNION channel, completed column enumeration, and 1–5 selected columns; Boolean mode remains metadata-only.
+
 1. Worker 1 completes discovery before Worker 2 is allowed to start.
 2. Worker 2 evaluates each eligible discovered endpoint/input, subject to documented limits; skipped items and reasons are visible.
 3. Candidates appear on the main Findings/prioritization page immediately.
