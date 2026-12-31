@@ -953,9 +953,16 @@ class MainWindow(QMainWindow):
             and bool(re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database_name))
         )
         union_ready = ready and self._verified_union_column_count(context) is not None
-        self.sqli_get_databases_button.setEnabled(union_ready or (ready and has_database_metadata))
-        self.sqli_get_tables_button.setEnabled(union_ready and kind == "database")
-        self.sqli_get_columns_button.setEnabled(union_ready and kind == "table")
+        boolean_ready = (
+            ready and isinstance(context.get("boolean_true_suffix"), str)
+            and bool(context.get("boolean_true_suffix"))
+            and isinstance(context.get("boolean_false_suffix"), str)
+            and bool(context.get("boolean_false_suffix"))
+        )
+        metadata_ready = union_ready or boolean_ready
+        self.sqli_get_databases_button.setEnabled(metadata_ready or (ready and has_database_metadata))
+        self.sqli_get_tables_button.setEnabled(metadata_ready and kind == "database")
+        self.sqli_get_columns_button.setEnabled(metadata_ready and kind == "table")
         self.sqli_dump_button.setEnabled(union_ready and kind == "table" and has_valid_column_selection)
 
     def _selected_sqli_tree_node(self):
@@ -1001,14 +1008,20 @@ class MainWindow(QMainWindow):
                     or context.get("assessment_session_verified") != "true"):
                 raise ValueError("Run and complete SQLi assessment for this exact finding in the current workbench session before using Get Databases.")
             union_columns = self._verified_union_column_count(context)
-            if union_columns is None:
+            boolean_true_suffix = context.get("boolean_true_suffix", "")
+            boolean_false_suffix = context.get("boolean_false_suffix", "")
+            boolean_ready = (
+                isinstance(boolean_true_suffix, str) and bool(boolean_true_suffix)
+                and isinstance(boolean_false_suffix, str) and bool(boolean_false_suffix)
+            )
+            if union_columns is None and not boolean_ready:
                 recovered_database = context.get("database_name", "")
                 if operation != "databases" or not isinstance(recovered_database, str) or not re.fullmatch(
                     r"[A-Za-z0-9_$.-]{1,64}", recovered_database
                 ):
                     raise ValueError(
-                        "This finding has no verified UNION result shape. Get Databases can show only a separately "
-                        "validated current-database name; listing schemas, tables, and columns requires UNION evidence."
+                        "This finding has neither a verified UNION shape nor a repeatable Boolean extraction channel. "
+                        "Schema/table/column enumeration is unavailable."
                     )
                 self.sqli_metadata_tree.clear()
                 node = QTreeWidgetItem([recovered_database, "CURRENT DATABASE · validated metadata"])
@@ -1018,12 +1031,14 @@ class MainWindow(QMainWindow):
                 node.setSelected(True)
                 self.sqli_activity.append(
                     f"EXPLORER · Current database identified: {recovered_database}. "
-                    "Schema/table enumeration remains unavailable without verified UNION evidence."
+                    "Schema/table enumeration is unavailable because no verified extraction channel was retained."
                 )
                 self.sqli_get_tables_button.setEnabled(False)
                 self.sqli_get_columns_button.setEnabled(False)
                 self.sqli_dump_button.setEnabled(False)
                 return
+            if operation == "dump" and union_columns is None:
+                raise ValueError("Dump Data requires a verified UNION result shape; Boolean metadata extraction is read-only schema enumeration only.")
             if self.sqli_method.currentText() != "GET":
                 raise ValueError("The database explorer currently requires a discovered GET query parameter.")
             parts = urlsplit(endpoint)
@@ -1073,7 +1088,7 @@ class MainWindow(QMainWindow):
             target=sqli_metadata_process_entry,
             args=(self._scan_queue, self.settings.model_dump(mode="python"), target_url, endpoint, parameter,
                   operation, database_name, table_name, selected_columns, credential_receiver,
-                  self._verified_union_column_count(context)),
+                  self._verified_union_column_count(context), boolean_true_suffix, boolean_false_suffix),
             name="swarm-sqli-database-explorer", daemon=True,
         )
         self.sqli_activity.append(f"EXPLORER · Starting {operation} enumeration for {scope}...")
@@ -1792,6 +1807,8 @@ class MainWindow(QMainWindow):
         form_page_url = ""
         database_name = ""
         union_columns = 0
+        boolean_true_suffix = ""
+        boolean_false_suffix = ""
         assessment_verified = False
         with self.database.sessions() as session:
             record = session.get(SecurityFinding, finding_id)
@@ -1826,6 +1843,16 @@ class MainWindow(QMainWindow):
                         columns = assessment.get("union_columns")
                         if isinstance(columns, int) and not isinstance(columns, bool) and 1 <= columns <= 20:
                             union_columns = columns
+                        candidate_true_suffix = assessment.get("boolean_true_suffix", "")
+                        candidate_false_suffix = assessment.get("boolean_false_suffix", "")
+                        if (
+                            isinstance(candidate_true_suffix, str) and isinstance(candidate_false_suffix, str)
+                            and 0 < len(candidate_true_suffix) <= 96 and 0 < len(candidate_false_suffix) <= 96
+                            and candidate_true_suffix.isascii() and candidate_false_suffix.isascii()
+                            and not any(ord(ch) < 0x20 for ch in candidate_true_suffix + candidate_false_suffix)
+                        ):
+                            boolean_true_suffix = candidate_true_suffix
+                            boolean_false_suffix = candidate_false_suffix
         return {
             "id": str(finding_id),
             "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
@@ -1837,6 +1864,8 @@ class MainWindow(QMainWindow):
             "form_page_url": form_page_url,
             "database_name": database_name,
             "union_columns": str(union_columns) if union_columns else "",
+            "boolean_true_suffix": boolean_true_suffix,
+            "boolean_false_suffix": boolean_false_suffix,
             "assessment_verified": "true" if assessment_verified else "false",
         }
 
