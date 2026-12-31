@@ -376,10 +376,10 @@ def test_mysql_metadata_enumeration_supports_verified_boolean_oracle_without_uni
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["bookisbn"][0])
         if "UNION" in payload.upper():
             return response(candidate, b"SQL error: different number of columns")
-        if "(1=1)" in payload:
-            return response(candidate, true_body)
-        if "(1=2)" in payload:
+        if "' AND '1'='2" in payload:
             return response(candidate, false_body)
+        if "' AND '1'='1" in payload:
+            return response(candidate, true_body)
         if "LENGTH(COALESCE((" in payload:
             threshold = int(re.search(r"\)\)>(\d+)", payload).group(1))
             return response(candidate, true_body if len(schema_value) > threshold else false_body)
