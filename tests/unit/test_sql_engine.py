@@ -357,6 +357,60 @@ def test_mysql_get_runs_inline_and_read_only_stacked_checks():
     assert not any("INSERT" in candidate or "UPDATE" in candidate or "DELETE" in candidate for candidate in seen)
 
 
+def test_mysql_metadata_enumeration_supports_verified_boolean_oracle_without_union():
+    import re
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import enumerate_mysql_metadata
+
+    url = "https://example.test/book.php?bookisbn=978-1-44937-075-6"
+    true_body = b"<html>book results</html>"
+    false_body = b"<html>no matching book</html>"
+    schema_value = (
+        "SWARM_SCHEMAS:696e666f726d6174696f6e5f736368656d61,"
+        "73746f7265"
+    )
+    calls = []
+
+    def request(candidate):
+        calls.append(candidate)
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["bookisbn"][0])
+        if "UNION" in payload.upper():
+            return response(candidate, b"SQL error: different number of columns")
+        if "(1=1)" in payload:
+            return response(candidate, true_body)
+        if "(1=2)" in payload:
+            return response(candidate, false_body)
+        if "LENGTH(COALESCE((" in payload:
+            threshold = int(re.search(r"\)\)>(\d+)", payload).group(1))
+            return response(candidate, true_body if len(schema_value) > threshold else false_body)
+        match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>(\d+)", payload)
+        if match:
+            position, threshold = map(int, match.groups())
+            return response(candidate, true_body if ord(schema_value[position - 1]) > threshold else false_body)
+        below = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)<32", payload)
+        if below:
+            position = int(below.group(1))
+            return response(candidate, true_body if ord(schema_value[position - 1]) < 32 else false_body)
+        above = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>126", payload)
+        if above:
+            position = int(above.group(1))
+            return response(candidate, true_body if ord(schema_value[position - 1]) > 126 else false_body)
+        return response(candidate, true_body)
+
+    result = enumerate_mysql_metadata(
+        url, "bookisbn", request, include_tables=False,
+        baseline=response(url, true_body),
+        boolean_true_suffix="' AND '1'='1",
+        boolean_false_suffix="' AND '1'='2",
+    )
+
+    assert result.extraction_mode == "boolean"
+    assert result.schemas == ("information_schema", "store")
+    assert result.tables == ()
+    assert len(calls) <= 1200
+    assert not any("UNION ALL SELECT" in unquote_plus(parse_qs(urlsplit(item).query)["bookisbn"][0]) for item in calls)
+
+
 def test_mysql_metadata_enumeration_is_explicit_repeatable_and_metadata_only():
     from urllib.parse import parse_qs, unquote_plus, urlsplit
     from swarm.engines.sql.engine import enumerate_mysql_metadata
