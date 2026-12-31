@@ -2037,6 +2037,8 @@ class MainWindow(QMainWindow):
 
         endpoint_parts = urlsplit(endpoint)
         self._sqli_assessment_finding_id = candidate.get("id") or None
+        if self._sqli_assessment_finding_id is not None:
+            self._sqli_assessment_verified_findings.discard(str(self._sqli_assessment_finding_id))
         if isinstance(self._sqli_context, dict):
             self._sqli_context["assessment_session_verified"] = "false"
         self._sqli_assessment_endpoint_identity = urlunsplit((
