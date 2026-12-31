@@ -706,6 +706,9 @@ class MainWindow(QMainWindow):
         self._cleanup_scan_worker()
 
     def _load_sqli_request(self, finding: dict[str, str]) -> None:
+        if self._scan_process is not None:
+            self.sqli_result.setText("Wait for the current assessment or Explorer operation to finish before changing request context.")
+            return
         if self._request_replay_thread is not None and self._request_replay_thread.isRunning():
             self.sqli_result.setText("Wait for the current manual request to finish before changing request context.")
             return
@@ -3514,6 +3517,8 @@ class MainWindow(QMainWindow):
                         and report_parameter == self._sqli_assessment_parameter
                         and report_identity == self._sqli_assessment_endpoint_identity
                         and self._sqli_context.get("parameter") == self._sqli_assessment_parameter
+                        and str(self._sqli_context.get("id", "")) == str(self._sqli_assessment_finding_id or "")
+                        and str(self._sqli_context.get("target_id", "")) == str(self._scan_target_id or "")
                     ):
                         self._sqli_context["assessment_session_verified"] = "true"
                         self._update_sqli_explorer_controls()
