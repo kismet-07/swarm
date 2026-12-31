@@ -3191,6 +3191,13 @@ class MainWindow(QMainWindow):
                         ):
                             active_context.update({
                                 "assessment_verified": "true" if confirmed_active_signal else "false",
+                                # The persisted finding is promoted below. Keep the
+                                # workbench snapshot in sync so its strict enablement
+                                # gate sees the same confirmed status immediately.
+                                "status": (
+                                    "confirmed" if confirmed_active_signal
+                                    else active_context.get("status", "")
+                                ),
                                 "database_name": assessed_database_name,
                                 "union_columns": (
                                     str(assessed_union_columns) if assessed_union_columns else ""
