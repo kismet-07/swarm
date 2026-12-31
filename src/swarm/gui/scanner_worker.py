@@ -667,6 +667,7 @@ def sqli_metadata_process_entry(
     union_columns: int | None = None,
     boolean_true_suffix: str | None = None,
     boolean_false_suffix: str | None = None,
+    boolean_dbms: str | None = None,
 ) -> None:
     """Run explicitly requested, bounded MySQL information_schema enumeration."""
     cookie_header = ""
@@ -686,7 +687,8 @@ def sqli_metadata_process_entry(
             and 1 <= union_columns <= MAX_UNION_COLUMNS
         )
         boolean_ready = (
-            isinstance(boolean_true_suffix, str) and isinstance(boolean_false_suffix, str)
+            boolean_dbms == "mysql"
+            and isinstance(boolean_true_suffix, str) and isinstance(boolean_false_suffix, str)
             and 0 < len(boolean_true_suffix) <= 96 and 0 < len(boolean_false_suffix) <= 96
             and boolean_true_suffix.isascii() and boolean_false_suffix.isascii()
             and not any(ord(ch) < 0x20 for ch in boolean_true_suffix + boolean_false_suffix)
