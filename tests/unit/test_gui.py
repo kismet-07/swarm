@@ -7,7 +7,7 @@ import multiprocessing
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QSplitter, QTreeWidgetItem
+from PySide6.QtWidgets import QApplication, QDialog, QFrame, QLabel, QMessageBox, QSplitter, QTreeWidgetItem
 
 from swarm.config import Settings
 from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow, _safe_response_header_value, _safe_preview_html, _safe_integrity_error_detail, _valid_dbms_database_metadata_evidence
