@@ -465,6 +465,60 @@ This is the foundation for POST/JSON/header/cookie testing and second-order SQLi
 
 **Acceptance criteria:** metadata results are reproducible, bounded, clearly associated with the injection point and DBMS confidence, and do not silently imply access to objects the database user cannot see.
 
+### Milestone D.1 — PostgreSQL support (next active development milestone)
+
+PostgreSQL is the next DBMS adapter to implement. The PostgreSQL lab previously referred to as `store` has demonstrated time-based SQLi detection in operator testing, but that does **not** establish PostgreSQL metadata enumeration or data extraction support. Do not infer PostgreSQL extraction readiness from detection success, and do not classify the PostgreSQL `store` lab as MySQL.
+
+Implementation must extend the existing DBMS adapter architecture rather than adding PostgreSQL-specific branches throughout the MySQL engine or GUI. Reuse the shared assessment evidence model, worker lifecycle, session gating, request budgets, cancellation, result validation, and SQLi Explorer UI. Keep DBMS-specific syntax and extraction logic in a PostgreSQL adapter with explicit capability declarations.
+
+- [ ] Add PostgreSQL-specific fingerprint evidence and profile selection; distinguish confirmed identification from possible fingerprints.
+- [ ] Implement PostgreSQL UNION metadata extraction where a repeatably verified UNION channel and usable rendered result position exist.
+- [ ] Implement PostgreSQL Boolean-blind metadata extraction only when repeatable true/false response classes are established.
+- [ ] Implement PostgreSQL error-based metadata extraction only for validated, reproducible error channels.
+- [ ] Implement PostgreSQL time-based extraction only after a repeatable timing oracle is established against fresh controls; detection-only timing evidence must not enable extraction.
+- [ ] Enumerate accessible databases, schemas, tables, columns, and supported column metadata using PostgreSQL-specific catalog semantics.
+- [ ] Add explicitly operator-triggered, bounded selected-column data extraction after metadata enumeration.
+- [ ] Handle NULL, empty strings, duplicate values, large text, binary/encoded values, response reflection, template rendering, and row/field boundaries without silent truncation or fabricated results.
+- [ ] Enforce per-operation request, response-size, row, byte, and time budgets, plus cancellation and partial-result reporting.
+- [ ] Preserve exact finding, endpoint, parameter, DBMS evidence, and current-session gating across worker handoff.
+- [ ] Add unit tests for each supported extraction channel, negative controls, malformed responses, unstable oracles, timeouts, cancellation, and regression behavior.
+- [ ] Add a controlled PostgreSQL integration fixture with known schemas, tables, NULL/empty values, duplicate values, and large fields.
+- [ ] Validate against the authorized PostgreSQL `store` lab and record each verified operation separately from CI results.
+- [ ] Re-run MySQL regression tests and operator-verified Mutillidae/FVGFL workflows without changing their behavior.
+
+**Acceptance criteria:** PostgreSQL support is not complete until the supported channels are individually verified, database/schema/table/column enumeration is correct, selected data extraction preserves complete values, negative controls are rejected, and MySQL regression tests remain green. A PostgreSQL time-based detection result alone is not an extraction acceptance test.
+
+### Capability expansion backlog — Kimi comparison
+
+This backlog records proposed capabilities identified in the comparison with SQLmap. It supplements the existing product architecture and milestones; it does not replace, reorder, or silently complete them. Items remain planned until implementation, regression tests, and the applicable acceptance criteria are verified. The immediate next milestone remains **PostgreSQL support (Milestone D.1)**.
+
+**Priority 1 — broader extraction and request coverage (after PostgreSQL foundation)**
+
+- [ ] MySQL error-based metadata extraction adapter with repeatable, validated result decoding.
+- [ ] MySQL time-based metadata extraction adapter with calibrated timing controls, jitter handling, and strict budgets.
+- [ ] WAF/security-control characterization: classify status changes, challenge pages, rate limits, and response fingerprints; report blocked/inconclusive probes distinctly.
+- [ ] Bounded, operator-controlled request-compatibility testing for encoding and syntax variants. Do not claim WAF bypass or silently retry with evasive payloads.
+- [ ] Wire existing safe JSON/XML field discovery into Worker 2 and the SQLi Workbench for active checks, with content-type-aware parsing and sensitive-field exclusions.
+- [ ] Support selected custom HTTP headers and cookie parameters as explicit injection locations, separately from the authentication/session cookie.
+
+**Priority 2 — operator control and extraction maturity**
+
+- [ ] Operator-entered read-only SQL query workflow, available only after a verified extraction channel; enforce read-only statement validation, scope, result caps, and audit logging.
+- [ ] Add row-range selection, pagination, resumable extraction, optional row filtering, and structured CSV export.
+- [ ] Add raw HTTP request import (for example, a Burp-exported request) with safe parsing, secret redaction, and explicit target/scope confirmation.
+- [ ] Add bounded assessment-depth controls with documented request/time budgets, safe defaults, and clear impact warnings.
+- [ ] Add second-order SQLi workflow as already specified in Milestone F.
+
+**Priority 3 — advanced capability, deferred**
+
+- [ ] Evaluate out-of-band SQLi with an explicitly configured interaction service, unique correlation identifiers, and strict opt-in controls (see Milestone G).
+- [ ] Evaluate direct database connection as a separate educational workflow, not as SQL injection evidence.
+- [ ] Evaluate additional DBMS adapters (MSSQL, Oracle, SQLite, and others) after PostgreSQL adapter boundaries and shared extraction contracts are stable.
+
+**Explicit non-goals:** OS command shells, operating-system file read/write, UDF-based takeover, and other post-exploitation features are not required for SWARM's educational assessment scope. Do not add them merely to claim SQLmap feature parity.
+
+**Backlog acceptance rule:** each item must have a documented scope, security constraints, positive and negative tests, regression coverage, and an updated implemented/partial/planned status before its README checkbox changes.
+
 ### Milestone E — Stacked-query assessment
 
 - [ ] Add DBMS-specific stacked-query capability detection.
@@ -657,6 +711,8 @@ This section records observed behavior separately from automated test status. Do
 - Record CI results and Kali/lab acceptance separately. Mutillidae and both FVGFL table dumps are operator-verified; PostgreSQL adapter coverage and MySQL Boolean-blind validation remain separate items.
 
 ## Current baseline
+
+- Next active development milestone: **Milestone D.1 — PostgreSQL support**. Kimi comparison items are tracked in the capability expansion backlog and are not claimed as implemented.
 
 - Development branch: `fix/sqli-boolean-dump-union-shape-dialect-enumeration`
 - Latest implementation commit: `5f1a39ba0f61c85894248b8ca5a1c921682c894f` (duplicate marker handling and regression tests).
