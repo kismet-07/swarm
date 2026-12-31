@@ -18,6 +18,7 @@ from swarm.engines.scanner.engine import ScannerFinding, ScannerObservation
 from swarm.engines.sql.signals import analyze_sql_error_signals
 
 MAX_UNION_COLUMNS = 20
+MAX_SELECTED_DUMP_COLUMNS = 100
 MAX_BOOLEAN_METADATA_REQUESTS = 1200
 MAX_BOOLEAN_EXPLORER_REQUESTS = 3600
 MIN_TIME_DELTA_MS = 1500
@@ -1390,6 +1391,10 @@ def _mysql_dump_result_value(
     # is rendered correctly by the database.
     body = re.sub(r"<[^>]*>", "", body)
     body = _strip_reflected_value(body, submitted_value)
+    # Templates and output filters sometimes insert whitespace between marker
+    # fragments or within the hexadecimal scalar. Normalize only after removing
+    # HTML and reflected request text so split markers remain recoverable.
+    body = re.sub(r"\s+", "", body)
     matches = re.findall(
         r"SWARM_DUMP_BEGIN:(.*?):SWARM_DUMP_END", body, re.I | re.S
     )
@@ -1399,7 +1404,7 @@ def _mysql_dump_result_value(
     value = "".join(value.split())
     if value == "NO_ROW":
         return value
-    if not re.fullmatch(r"(?:[0-9a-fA-F]{2})+", value) or len(value) > 8192:
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{2})+", value) or len(value) > 65536:
         return None
     return value
 
@@ -2010,8 +2015,11 @@ def dump_mysql_table_data(
         raise ValueError("Invalid selected database.")
     if not table_name or len(table_name.encode("utf-8")) > 64:
         raise ValueError("Invalid selected table.")
-    if not isinstance(columns, tuple) or not 1 <= len(columns) <= 5:
-        raise ValueError("Select between one and five columns.")
+    if not isinstance(columns, tuple) or not 1 <= len(columns) <= MAX_SELECTED_DUMP_COLUMNS:
+        raise ValueError(
+            f"Select between one and {MAX_SELECTED_DUMP_COLUMNS} columns; the Explorer exposes at most "
+            f"{MAX_SELECTED_DUMP_COLUMNS} columns per table."
+        )
     if any(not isinstance(name, str) or not name or len(name.encode("utf-8")) > 64 for name in columns):
         raise ValueError("Invalid selected column.")
     if not isinstance(max_rows, int) or isinstance(max_rows, bool) or not 1 <= max_rows <= 50:
@@ -2122,9 +2130,24 @@ def dump_mysql_table_data(
             report(value, offset * 2 + repetition, observation)
             encoded = _mysql_dump_result_value(observation, value)
             if encoded is None:
+                from html import unescape
+                diagnostic_body = unescape(
+                    observation.body.decode("utf-8", errors="replace")
+                )
+                diagnostic_body = re.sub(r"<[^>]*>", "", diagnostic_body)
+                diagnostic_body = _strip_reflected_value(diagnostic_body, value)
+                diagnostic_body = re.sub(r"\s+", "", diagnostic_body)
+                start_markers = len(re.findall(r"SWARM_DUMP_BEGIN", diagnostic_body, re.I))
+                end_markers = len(re.findall(r"SWARM_DUMP_END", diagnostic_body, re.I))
+                sql_error = _body_has_sql_error(
+                    observation.body.decode("utf-8", errors="replace")
+                )
                 raise ValueError(
-                    "Selected data marker was not recovered from the rendered response; "
-                    "the response may be filtered, split by the HTML template, or rejected by the database."
+                    "Selected data marker was not recovered: "
+                    f"HTTP {observation.status_code}, {observation.response_bytes} bytes, "
+                    f"start markers={start_markers}, end markers={end_markers}, "
+                    f"database error text={'yes' if sql_error else 'no'}. "
+                    "No data was accepted from an unverified response."
                 )
             if encoded == "NO_ROW":
                 repeated_rows.append(None)

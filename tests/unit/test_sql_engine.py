@@ -1179,8 +1179,8 @@ def test_mysql_dump_marker_extraction_handles_html_split_markers():
     url = "https://example.test/item?id=7"
     observation = response(
         url,
-        b"<div>SWARM_</div><span>DUMP_BEGIN:416c</span>"
-        b"<b>696365</b><i>:SWARM_DUMP_</i><em>END</em>",
+        b"<div>SWARM_ </div><span> DUMP_BEGIN: 416c </span>"
+        b"<b>696365</b><i>: SWARM_DUMP_ </i><em>END</em>",
     )
     assert _mysql_dump_result_value(observation, "7' UNION SELECT marker") == "416c696365"
 
@@ -1261,3 +1261,49 @@ def test_mysql_error_database_channel_repeats_and_decodes_only_current_database(
     assert result.columns == ()
     assert result.extraction_mode == "error-mysql"
     assert len(calls) == 2
+
+
+
+def test_mysql_union_dump_supports_more_than_five_selected_columns():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import dump_mysql_table_data
+
+    url = "https://example.test/item?id=7"
+    columns = tuple(f"field_{index}" for index in range(6))
+    encoded = b"\x1f".join(f"value_{index}".encode() for index in range(6)).hex()
+
+    def request(candidate):
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if "SWARM_UCOL_02_7F3A91" in payload:
+            return response(candidate, b"SWARM_UCOL_02_7F3A91")
+        if "SWARM_DUMP_BEGIN" in payload:
+            return response(candidate, f"SWARM_DUMP_BEGIN:{encoded}:SWARM_DUMP_END".encode())
+        return response(candidate)
+
+    rows = dump_mysql_table_data(
+        url, "id", request, database_name="lab", table_name="content",
+        columns=columns, union_columns=2, max_rows=1,
+    )
+    assert rows == (tuple(f"value_{index}" for index in range(6)),)
+
+
+def test_mysql_union_dump_marker_failure_reports_safe_diagnostics():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import dump_mysql_table_data
+
+    url = "https://example.test/item?id=7"
+
+    def request(candidate):
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if "SWARM_UCOL_02_7F3A91" in payload:
+            return response(candidate, b"SWARM_UCOL_02_7F3A91")
+        return response(candidate, b"<html>normal page, no result marker</html>")
+
+    with pytest.raises(
+        ValueError,
+        match=r"start markers=0, end markers=0, database error text=no",
+    ):
+        dump_mysql_table_data(
+            url, "id", request, database_name="lab", table_name="content",
+            columns=("title", "body"), union_columns=2, max_rows=1,
+        )

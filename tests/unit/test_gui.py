@@ -1252,7 +1252,7 @@ def test_sqli_column_selection_updates_dump_preview_and_selected_columns(window)
     assert "2 of 3 columns selected" in window.sqli_result.text()
 
 
-def test_sqli_dump_button_rejects_more_than_five_selected_columns(window):
+def test_sqli_dump_button_allows_all_enumerated_columns(window):
     window._sqli_context = {
         "id": "finding-selection",
         "type": "sql_injection",
@@ -1285,7 +1285,7 @@ def test_sqli_dump_button_rejects_more_than_five_selected_columns(window):
     })
 
     assert window._selected_sqli_columns(table) == tuple(f"column_{index}" for index in range(6))
-    assert not window.sqli_dump_button.isEnabled()
+    assert window.sqli_dump_button.isEnabled()
 
 
 def test_sqli_dump_result_is_rendered_as_data_grid(window):
