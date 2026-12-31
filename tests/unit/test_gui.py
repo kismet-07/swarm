@@ -1152,7 +1152,8 @@ def test_sqli_workbench_exposes_click_driven_database_explorer(window):
     assert window.sqli_get_columns_button.text() == "Get Columns"
     assert window.sqli_dump_button.text() == "Dump Data"
     assert window.sqli_metadata_tree.headerItem().text(0) == "Database / Table / Column"
-    assert window.sqli_metadata_tree.minimumHeight() >= 200
+    assert window.sqli_metadata_tree.minimumHeight() >= 160
+    assert window.findChild(QFrame, "sqliActionsPanel") is not None
     assert window.findChild(QSplitter, "sqliVerticalWorkspaceSplitter") is not None
     assert window.findChild(QSplitter, "sqliVerticalWorkspaceSplitter").handleWidth() == 7
     assert window.findChild(QSplitter, "sqliVerticalWorkspaceSplitter").count() == 3

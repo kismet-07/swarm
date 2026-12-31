@@ -619,6 +619,7 @@ This section records observed behavior separately from automated test status. Do
 - [x] Compact the method, endpoint, parameter, and optional cookie inputs in a left-side request panel.
 - [x] Move the DATABASES / TABLES / COLUMNS explorer and its actions to the right-side panel.
 - [x] Keep the five primary actions together: Check SQLi, Get Databases, Get Tables, Get Columns, and Dump Data.
+- [x] Keep the five primary actions and loading indicator in a fixed action strip above the resizable Explorer/Results/Activity panes, so resizing the database tree cannot push the buttons out of view.
 - [x] Rename the assessment action to Check SQLi; while an assessment runs, the same button reads Cancel and uses a red danger style.
 - [x] Remove the "Selected columns for dump" text summary.
 - [x] Give RESULTS / DUMP DATA a separate, vertically resizable pane with table scrollbars for large result sets.
