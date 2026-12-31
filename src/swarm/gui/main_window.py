@@ -710,6 +710,9 @@ class MainWindow(QMainWindow):
             self.sqli_result.setText("Wait for the current manual request to finish before changing request context.")
             return
         self._sqli_context = dict(finding)
+        # Persisted assessment evidence is historical context, not proof that
+        # the operator has assessed this exact endpoint in the current session.
+        self._sqli_context["assessment_session_verified"] = "false"
         method = finding.get("method", "GET").upper()
         request_url = finding.get("url", "")
         parameter = finding.get("parameter", "")
@@ -934,6 +937,7 @@ class MainWindow(QMainWindow):
             and context.get("type") == "sql_injection"
             and context.get("status") == "confirmed"
             and context.get("assessment_verified") == "true"
+            and context.get("assessment_session_verified") == "true"
             and bool(context.get("id") and context.get("parameter"))
             and self._scan_process is None
         )
@@ -993,8 +997,9 @@ class MainWindow(QMainWindow):
                 raise ValueError("Select at least one column under the chosen table before dumping.")
             if not context.get("target_id") or not context.get("id") or not endpoint or not parameter:
                 raise ValueError("Load a SQLi candidate from Findings before using the database explorer.")
-            if context.get("assessment_verified") != "true":
-                raise ValueError("Run and complete SQLi assessment for this exact finding before using Get Databases.")
+            if (context.get("assessment_verified") != "true"
+                    or context.get("assessment_session_verified") != "true"):
+                raise ValueError("Run and complete SQLi assessment for this exact finding in the current workbench session before using Get Databases.")
             union_columns = self._verified_union_column_count(context)
             if union_columns is None:
                 recovered_database = context.get("database_name", "")
@@ -1983,6 +1988,8 @@ class MainWindow(QMainWindow):
 
         endpoint_parts = urlsplit(endpoint)
         self._sqli_assessment_finding_id = candidate.get("id") or None
+        if isinstance(self._sqli_context, dict):
+            self._sqli_context["assessment_session_verified"] = "false"
         self._sqli_assessment_endpoint_identity = urlunsplit((
             endpoint_parts.scheme.lower(), endpoint_parts.netloc.lower(), endpoint_parts.path or "/", "", ""
         ))
