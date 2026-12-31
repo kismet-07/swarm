@@ -572,6 +572,10 @@ class MainWindow(QMainWindow):
         self.sqli_get_columns_button.clicked.connect(lambda: self._start_sqli_explorer("columns"))
         self.sqli_dump_button.clicked.connect(lambda: self._start_sqli_explorer("dump"))
         self.sqli_clear_button.clicked.connect(self._clear_sqli_request)
+        # Editing the request must revoke visible Explorer eligibility immediately;
+        # the launch-time guard remains as a second enforcement boundary.
+        self.sqli_url.textChanged.connect(lambda _value: self._update_sqli_explorer_controls())
+        self.sqli_parameter.textChanged.connect(lambda _value: self._update_sqli_explorer_controls())
         for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setEnabled(False)
 
