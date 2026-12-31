@@ -9,7 +9,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./database/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
     networks:
-      - lab_internal
+      - backend
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U swarm_lab -d swarm_lab"]
       interval: 3s
@@ -32,11 +32,15 @@ services:
     ports:
       - "127.0.0.1:8080:80"
     networks:
-      - lab_internal
+      - frontend
+      - backend
     restart: unless-stopped
 
 networks:
-  lab_internal:
+  frontend:
+    driver: bridge
+  backend:
+    driver: bridge
     internal: true
 
 volumes:
