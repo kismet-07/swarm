@@ -487,3 +487,47 @@ def test_sqli_metadata_worker_rejects_boolean_union_count_before_network():
 
     assert events.events[-1]["type"] == "error"
     assert "verified UNION shape or persisted repeatable Boolean" in events.events[-1]["reason"]
+
+
+
+def test_sqli_metadata_worker_uses_generic_boolean_dbms_detection(monkeypatch):
+    import queue
+    from swarm.engines.scanner import engine as scanner_engine
+    from swarm.engines.sql import engine as sql_engine
+    from swarm.engines.sql.engine import MySQLMetadataResult
+    from swarm.gui import scanner_worker
+
+    endpoint = "http://127.0.0.1/kingdom/item.php?id=7"
+    baseline = _response(endpoint, b"<html>record</html>")
+    monkeypatch.setattr(
+        scanner_engine, "fetch_scanner_observation",
+        lambda target, url, settings, cookie=None: baseline,
+    )
+    captured = {}
+
+    def fake_enumerate(url, parameter, request, **kwargs):
+        captured.update(kwargs)
+        return MySQLMetadataResult(
+            database_name="kingdom_gourmet", schemas=("kingdom_gourmet",),
+            tables=(), columns=(), evidence=({"dbms_profile": "postgresql"},),
+            extraction_mode="boolean-postgresql",
+        )
+
+    monkeypatch.setattr(sql_engine, "enumerate_boolean_current_database", fake_enumerate)
+    events = queue.Queue()
+    scanner_worker.sqli_metadata_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/kingdom/", endpoint, "id", "databases",
+        boolean_true_suffix=" AND 1=1",
+        boolean_false_suffix=" AND 1=2",
+        boolean_dbms="",
+    )
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    metadata = next(item for item in received if item.get("type") == "metadata_result")
+    assert metadata["database_name"] == "kingdom_gourmet"
+    assert metadata["extraction_mode"] == "boolean-postgresql"

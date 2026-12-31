@@ -665,6 +665,7 @@ def sqli_metadata_process_entry(
     database_name: str = "", table_name: str = "",
     selected_columns: tuple[str, ...] = (), credential_receiver: Any = None,
     union_columns: int | None = None,
+    union_quote_style: str | None = None,
     boolean_true_suffix: str | None = None,
     boolean_false_suffix: str | None = None,
     boolean_dbms: str | None = None,
@@ -687,8 +688,7 @@ def sqli_metadata_process_entry(
             and 1 <= union_columns <= MAX_UNION_COLUMNS
         )
         boolean_ready = (
-            boolean_dbms == "mysql"
-            and isinstance(boolean_true_suffix, str) and isinstance(boolean_false_suffix, str)
+            isinstance(boolean_true_suffix, str) and isinstance(boolean_false_suffix, str)
             and 0 < len(boolean_true_suffix) <= 96 and 0 < len(boolean_false_suffix) <= 96
             and boolean_true_suffix.isascii() and boolean_false_suffix.isascii()
             and not any(ord(ch) < 0x20 for ch in boolean_true_suffix + boolean_false_suffix)
@@ -697,12 +697,12 @@ def sqli_metadata_process_entry(
             raise ValueError(
                 "The explorer worker requires verified UNION shape or persisted repeatable Boolean assessment evidence."
             )
-        if operation == "dump" and not union_ready:
-            raise ValueError("Dump Data requires a verified UNION result shape.")
+        if operation == "dump" and not union_ready and not (boolean_ready and boolean_dbms == "mysql"):
+            raise ValueError("Dump Data requires a verified UNION or MySQL Boolean extraction channel.")
 
         event_queue.put({
             "type": "sqli_stage",
-            "message": "EXPLORER · Checking the selected endpoint and preparing MySQL metadata enumeration...",
+            "message": "EXPLORER · Checking the selected endpoint and preparing DBMS metadata enumeration...",
         })
         explorer_started = time.monotonic()
         explorer_requests = 0
@@ -724,7 +724,10 @@ def sqli_metadata_process_entry(
             rows = dump_mysql_table_data(
                 endpoint_url, parameter, request, database_name=database_name,
                 table_name=table_name, columns=selected_columns,
-                union_columns=union_columns, probe_callback=report_probe,
+                union_columns=union_columns, union_quote_style=union_quote_style,
+                boolean_true_suffix=boolean_true_suffix if not union_ready else None,
+                boolean_false_suffix=boolean_false_suffix if not union_ready else None,
+                baseline=baseline, probe_callback=report_probe,
             )
             event_queue.put({
                 "type": "dump_result", "columns": list(selected_columns),
@@ -733,16 +736,28 @@ def sqli_metadata_process_entry(
         else:
             if operation not in {"databases", "tables", "columns"}:
                 raise ValueError("Unsupported SQLi explorer operation.")
-            result = enumerate_mysql_metadata(
-                endpoint_url, parameter, request,
-                union_columns=union_columns, database_name=database_name or None,
-                table_name=table_name or None, probe_callback=report_probe,
-                include_schemas=operation == "databases",
-                include_tables=operation == "tables",
-                baseline=baseline,
-                boolean_true_suffix=boolean_true_suffix if not union_ready else None,
-                boolean_false_suffix=boolean_false_suffix if not union_ready else None,
-            )
+            if boolean_ready and not union_ready and boolean_dbms != "mysql":
+                if operation != "databases":
+                    raise ValueError("This Boolean-blind DBMS profile currently supports current-database identification only.")
+                from swarm.engines.sql.engine import enumerate_boolean_current_database
+                result = enumerate_boolean_current_database(
+                    endpoint_url, parameter, request, baseline=baseline,
+                    boolean_true_suffix=boolean_true_suffix,
+                    boolean_false_suffix=boolean_false_suffix,
+                    probe_callback=report_probe,
+                )
+            else:
+                result = enumerate_mysql_metadata(
+                    endpoint_url, parameter, request,
+                    union_columns=union_columns, union_quote_style=union_quote_style,
+                    database_name=database_name or None,
+                    table_name=table_name or None, probe_callback=report_probe,
+                    include_schemas=operation == "databases",
+                    include_tables=operation == "tables",
+                    baseline=baseline,
+                    boolean_true_suffix=boolean_true_suffix if not union_ready else None,
+                    boolean_false_suffix=boolean_false_suffix if not union_ready else None,
+                )
             event_queue.put({
                 "type": "metadata_result",
                 "database_name": result.database_name,
@@ -766,7 +781,7 @@ def sqli_metadata_process_entry(
             "requests": explorer_requests,
             "duration_ms": explorer_duration,
             "message": (
-                f"MySQL {operation} enumeration completed · {result_count} "
+                f"SQLi {operation} enumeration completed · {result_count} "
                 f"{'databases' if operation == 'databases' else 'tables' if operation == 'tables' else 'columns' if operation == 'columns' else 'rows'} returned"
                 f" · {explorer_requests} requests · {explorer_duration} ms."
             ),

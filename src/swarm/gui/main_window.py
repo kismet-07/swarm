@@ -884,6 +884,12 @@ class MainWindow(QMainWindow):
         return value
 
     @staticmethod
+    def _verified_union_quote_style(context: dict) -> str | None:
+        """Return only an explicitly persisted UNION quote style."""
+        value = context.get("union_quote_style")
+        return value if value in {"single", "double", "numeric"} else None
+
+    @staticmethod
     def _selected_sqli_columns(table_item) -> tuple[str, ...]:
         """Return only checked, validated column names beneath one table node."""
         if table_item is None:
@@ -1018,17 +1024,17 @@ class MainWindow(QMainWindow):
         has_valid_column_selection = 1 <= selected_column_count <= 5
         union_ready = ready and self._verified_union_column_count(context) is not None
         boolean_ready = (
-            ready and context.get("dbms") == "mysql"
-            and isinstance(context.get("boolean_true_suffix"), str)
+            ready and isinstance(context.get("boolean_true_suffix"), str)
             and bool(context.get("boolean_true_suffix"))
             and isinstance(context.get("boolean_false_suffix"), str)
             and bool(context.get("boolean_false_suffix"))
         )
         metadata_ready = union_ready or boolean_ready
         self.sqli_get_databases_button.setEnabled(metadata_ready)
-        self.sqli_get_tables_button.setEnabled(metadata_ready and kind == "database")
-        self.sqli_get_columns_button.setEnabled(metadata_ready and kind == "table")
-        self.sqli_dump_button.setEnabled(union_ready and kind == "table" and has_valid_column_selection)
+        mysql_metadata_ready = union_ready or (boolean_ready and context.get("dbms") == "mysql")
+        self.sqli_get_tables_button.setEnabled(mysql_metadata_ready and kind == "database")
+        self.sqli_get_columns_button.setEnabled(mysql_metadata_ready and kind == "table")
+        self.sqli_dump_button.setEnabled((union_ready or (boolean_ready and context.get("dbms") == "mysql")) and kind == "table" and has_valid_column_selection)
 
     def _selected_sqli_tree_node(self):
         item = self.sqli_metadata_tree.currentItem()
@@ -1085,17 +1091,16 @@ class MainWindow(QMainWindow):
             boolean_true_suffix = context.get("boolean_true_suffix", "")
             boolean_false_suffix = context.get("boolean_false_suffix", "")
             boolean_ready = (
-                context.get("dbms") == "mysql"
-                and isinstance(boolean_true_suffix, str) and bool(boolean_true_suffix)
+                isinstance(boolean_true_suffix, str) and bool(boolean_true_suffix)
                 and isinstance(boolean_false_suffix, str) and bool(boolean_false_suffix)
             )
             if union_columns is None and not boolean_ready:
                 raise ValueError(
-                    "This finding has neither a verified UNION shape nor a repeatable MySQL Boolean extraction channel. "
+                    "This finding has neither a verified UNION shape nor a repeatable Boolean extraction channel. "
                     "Database/schema enumeration is unavailable."
                 )
-            if operation == "dump" and union_columns is None:
-                raise ValueError("Dump Data requires a verified UNION result shape; Boolean metadata extraction is read-only schema enumeration only.")
+            if operation == "dump" and union_columns is None and not (boolean_ready and context.get("dbms") == "mysql"):
+                raise ValueError("Dump Data requires a verified UNION or repeatable MySQL Boolean extraction channel.")
             if self.sqli_method.currentText() != "GET":
                 raise ValueError("The database explorer currently requires a discovered GET query parameter.")
             parts = urlsplit(endpoint)
@@ -1127,7 +1132,7 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self, "Confirm SQLi database enumeration",
             f"Run {operation} enumeration against {scope} at {endpoint}? "
-            "SWARM will reverify the confirmed UNION result shape from the selected finding, then use bounded read-only metadata queries.",
+            "SWARM will reverify the persisted UNION or Boolean response evidence, then use bounded metadata queries.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1145,14 +1150,14 @@ class MainWindow(QMainWindow):
             target=sqli_metadata_process_entry,
             args=(self._scan_queue, self.settings.model_dump(mode="python"), target_url, endpoint, parameter,
                   operation, database_name, table_name, selected_columns, credential_receiver,
-                  self._verified_union_column_count(context), boolean_true_suffix, boolean_false_suffix,
-                  context.get("dbms")),
+                  self._verified_union_column_count(context), self._verified_union_quote_style(context),
+                  boolean_true_suffix, boolean_false_suffix, context.get("dbms")),
             name="swarm-sqli-database-explorer", daemon=True,
         )
         self.sqli_activity.append(f"EXPLORER · Starting {operation} enumeration for {scope}...")
         if union_columns is None:
             self.sqli_activity.append(
-                "EXPLORER · Channel: repeatably verified MySQL Boolean-blind metadata; application-record dumping is disabled."
+                "EXPLORER · Channel: repeatably verified Boolean-blind extraction; any data dump is bounded to 10 rows."
             )
         self.sqli_metadata_tree.setEnabled(False)
         for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
@@ -1869,6 +1874,7 @@ class MainWindow(QMainWindow):
         form_page_url = ""
         database_name = ""
         union_columns = 0
+        union_quote_style = ""
         boolean_true_suffix = ""
         boolean_false_suffix = ""
         assessment_dbms = ""
@@ -1906,17 +1912,19 @@ class MainWindow(QMainWindow):
                         columns = assessment.get("union_columns")
                         if isinstance(columns, int) and not isinstance(columns, bool) and 1 <= columns <= 20:
                             union_columns = columns
+                        candidate_quote_style = assessment.get("union_quote_style", "")
+                        if candidate_quote_style in {"single", "double", "numeric"}:
+                            union_quote_style = candidate_quote_style
                         candidate_true_suffix = assessment.get("boolean_true_suffix", "")
                         candidate_false_suffix = assessment.get("boolean_false_suffix", "")
                         candidate_dbms = assessment.get("dbms", "")
                         if (
-                            candidate_dbms == "mysql"
-                            and isinstance(candidate_true_suffix, str) and isinstance(candidate_false_suffix, str)
+                            isinstance(candidate_true_suffix, str) and isinstance(candidate_false_suffix, str)
                             and 0 < len(candidate_true_suffix) <= 96 and 0 < len(candidate_false_suffix) <= 96
                             and candidate_true_suffix.isascii() and candidate_false_suffix.isascii()
                             and not any(ord(ch) < 0x20 for ch in candidate_true_suffix + candidate_false_suffix)
                         ):
-                            assessment_dbms = candidate_dbms
+                            assessment_dbms = candidate_dbms if candidate_dbms in {"mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2"} else ""
                             boolean_true_suffix = candidate_true_suffix
                             boolean_false_suffix = candidate_false_suffix
         return {
@@ -1930,6 +1938,7 @@ class MainWindow(QMainWindow):
             "form_page_url": form_page_url,
             "database_name": database_name,
             "union_columns": str(union_columns) if union_columns else "",
+            "union_quote_style": union_quote_style,
             "boolean_true_suffix": boolean_true_suffix,
             "boolean_false_suffix": boolean_false_suffix,
             "dbms": assessment_dbms,
@@ -3287,6 +3296,7 @@ class MainWindow(QMainWindow):
                         confirmed_active_signal = False
                         assessed_database_name = ""
                         assessed_union_columns = 0
+                        assessed_union_quote_style = ""
                         assessed_boolean_true_suffix = ""
                         assessed_boolean_false_suffix = ""
                         assessment_report = payload.get("sqli_report")
@@ -3347,6 +3357,9 @@ class MainWindow(QMainWindow):
                                 and 1 <= assessed_evidence["column_count"] <= 20
                             ):
                                 assessed_union_columns = assessed_evidence["column_count"]
+                                quote_style = assessed_evidence.get("quote_style")
+                                if quote_style in {"single", "double", "numeric"}:
+                                    assessed_union_quote_style = quote_style
                         try:
                             selected_evidence = json.loads(selected_record.evidence_json or "{}")
                         except (TypeError, ValueError):
@@ -3360,8 +3373,9 @@ class MainWindow(QMainWindow):
                             "parameter": self._sqli_assessment_parameter,
                             "database_name": assessed_database_name,
                             "union_columns": assessed_union_columns,
-                            "boolean_true_suffix": assessed_boolean_true_suffix if assessed_dbms else "",
-                            "boolean_false_suffix": assessed_boolean_false_suffix if assessed_dbms else "",
+                            "union_quote_style": assessed_union_quote_style,
+                            "boolean_true_suffix": assessed_boolean_true_suffix,
+                            "boolean_false_suffix": assessed_boolean_false_suffix,
                             "dbms": assessed_dbms,
                         }
                         selected_record.evidence_json = json.dumps(
@@ -3390,8 +3404,9 @@ class MainWindow(QMainWindow):
                                 "union_columns": (
                                     str(assessed_union_columns) if assessed_union_columns else ""
                                 ),
-                                "boolean_true_suffix": assessed_boolean_true_suffix if assessed_dbms else "",
-                                "boolean_false_suffix": assessed_boolean_false_suffix if assessed_dbms else "",
+                                "union_quote_style": assessed_union_quote_style,
+                                "boolean_true_suffix": assessed_boolean_true_suffix,
+                                "boolean_false_suffix": assessed_boolean_false_suffix,
                                 "dbms": assessed_dbms,
                             })
                         if confirmed_active_signal and selected_record.status != "false_positive":

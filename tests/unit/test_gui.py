@@ -2085,3 +2085,43 @@ def test_database_metadata_evidence_accepts_other_dbms_named_marker():
         "payload_values_stored": False,
     }
     assert _valid_dbms_database_metadata_evidence(evidence)
+
+
+
+def test_sqli_explorer_enables_dump_after_boolean_mysql_columns_are_selected(window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QTreeWidgetItem
+
+    endpoint = "http://127.0.0.1/store/item.php?id=7"
+    window._sqli_context = {
+        "id": "finding-boolean-dump",
+        "type": "sql_injection",
+        "status": "confirmed",
+        "target_id": "target-1",
+        "url": endpoint,
+        "parameter": "id",
+        "assessment_verified": "true",
+        "assessment_session_verified": "true",
+        "dbms": "mysql",
+        "boolean_true_suffix": " AND 1=1",
+        "boolean_false_suffix": " AND 1=2",
+    }
+    window._sqli_assessment_verified_findings.add("finding-boolean-dump")
+    window.sqli_url.setText(endpoint)
+    window.sqli_parameter.setText("id")
+    window.sqli_method.setCurrentText("GET")
+
+    table = QTreeWidgetItem(["users", "TABLE"])
+    table.setData(0, Qt.ItemDataRole.UserRole, "table")
+    table.setData(0, Qt.ItemDataRole.UserRole + 1, "users")
+    column = QTreeWidgetItem(["username", "varchar"])
+    column.setData(0, Qt.ItemDataRole.UserRole, "column")
+    column.setData(0, Qt.ItemDataRole.UserRole + 1, "username")
+    column.setFlags(column.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+    column.setCheckState(0, Qt.CheckState.Checked)
+    table.addChild(column)
+    window.sqli_metadata_tree.addTopLevelItem(table)
+    window.sqli_metadata_tree.setCurrentItem(table)
+
+    window._update_sqli_explorer_controls()
+    assert window.sqli_dump_button.isEnabled()
