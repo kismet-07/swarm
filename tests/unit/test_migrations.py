@@ -35,8 +35,13 @@ def test_upgrade_creates_schema_and_is_idempotent(tmp_path) -> None:
             "alembic_version",
         } <= tables
         with database.engine.connect() as connection:
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0004_finding_status"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0005_refresh_finding_status_check"
             assert "status" in {column["name"] for column in inspect(connection).get_columns("security_findings")}
+            status_check = next(
+                constraint for constraint in inspect(connection).get_check_constraints("security_findings")
+                if constraint["name"] == "ck_security_finding_status"
+            )
+            assert "awaiting_verification" in status_check["sqltext"]
             assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     finally:
         database.close()
@@ -61,7 +66,7 @@ def test_upgrade_adopts_existing_schema_without_losing_data(tmp_path) -> None:
             projects = session.scalars(select(Project)).all()
             assert [project.name for project in projects] == ["Existing lab history"]
         with database.engine.connect() as connection:
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0004_finding_status"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0005_refresh_finding_status_check"
     finally:
         database.close()
 

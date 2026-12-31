@@ -9,7 +9,7 @@ request. robots.txt rules are descriptive metadata, not authorization.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 import heapq
 import ipaddress
@@ -41,6 +41,10 @@ class ParameterCandidate:
     name: str
     location: str
     input_type: str
+    # Safe, ephemeral form defaults are held only in memory for authorized
+    # active form checks. repr/eq intentionally exclude them.
+    default_value: str = field(default="", repr=False, compare=False)
+    selected: bool = field(default=False, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +133,11 @@ class _DocumentParser(HTMLParser):
         self.raw_forms: list[tuple[str, str, tuple[ParameterCandidate, ...]]] = []
         self.base_href: str | None = None
         self._form: _FormBuilder | None = None
+        self._textarea_index: int | None = None
+        self._select_index: int | None = None
+        self._option_index: int | None = None
+        self._option_chunks: list[str] = []
+        self._option_value: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = {key.lower(): value for key, value in attrs}
@@ -149,16 +158,43 @@ class _DocumentParser(HTMLParser):
                         method=method.upper(),
                         parameters=[],
                     )
-        elif tag in {"input", "select", "textarea"} and self._form is not None:
+        elif tag in {"input", "select", "textarea", "button"} and self._form is not None:
             name = (attributes.get("name") or "").strip()
             if not name or "disabled" in attributes:
                 return
-            input_type = (attributes.get("type") or ("select" if tag == "select" else "textarea" if tag == "textarea" else "text")).strip().lower()
-            if tag == "input" and input_type in {"submit", "button", "image", "reset"}:
+            input_type = (attributes.get("type") or (
+                "submit" if tag == "button" else
+                "select" if tag == "select" else
+                "textarea" if tag == "textarea" else "text"
+            )).strip().lower()
+            if input_type in {"button", "reset", "image"}:
                 return
             location = "query" if self._form.method == "GET" else "body"
+            if input_type in {"checkbox", "radio"} and "checked" not in attributes:
+                return
             if len(self._form.parameters) < _MAX_FORM_PARAMETERS:
-                self._form.parameters.append(ParameterCandidate(name, location, input_type))
+                value = attributes.get("value") or ""
+                if input_type not in {"hidden", "submit", "radio", "checkbox"}:
+                    value = ""
+                if (input_type == "hidden"
+                        and re.search(r"(?i)(pass(?:word)?|secret|token|session|auth|cookie|credential|api[_-]?key)", name)
+                        and not re.search(r"(?i)(csrf|_token$)", name)):
+                    value = ""
+                self._form.parameters.append(ParameterCandidate(
+                    name, location, input_type, value[:2048],
+                    "checked" in attributes,
+                ))
+                index = len(self._form.parameters) - 1
+                if tag == "textarea":
+                    self._textarea_index = index
+                elif tag == "select":
+                    self._select_index = index
+                    self._option_index = None
+                    self._option_chunks = []
+        elif tag == "option" and self._form is not None and self._select_index is not None:
+            self._option_index = self._select_index
+            self._option_chunks = []
+            self._option_value = attributes.get("value")
 
     def _finish_form(self) -> None:
         if self._form is not None:
@@ -167,8 +203,35 @@ class _DocumentParser(HTMLParser):
             )
             self._form = None
 
+    def handle_data(self, data: str) -> None:
+        if self._form is None:
+            return
+        if self._textarea_index is not None:
+            item = self._form.parameters[self._textarea_index]
+            self._form.parameters[self._textarea_index] = ParameterCandidate(
+                item.name, item.location, item.input_type,
+                "", item.selected,
+            )
+        elif self._option_index is not None:
+            self._option_chunks.append(data)
+
     def handle_endtag(self, tag: str) -> None:
-        if tag == "form":
+        if tag == "textarea":
+            self._textarea_index = None
+        elif tag == "option" and self._form is not None and self._option_index is not None:
+            item = self._form.parameters[self._option_index]
+            if item.selected or not item.default_value:
+                value = self._option_value if self._option_value is not None else "".join(self._option_chunks).strip()
+                self._form.parameters[self._option_index] = ParameterCandidate(
+                    item.name, item.location, item.input_type, value[:2048], item.selected,
+                )
+            self._option_index = None
+            self._option_chunks = []
+            self._option_value = None
+        elif tag == "select":
+            self._select_index = None
+            self._option_index = None
+        elif tag == "form":
             self._finish_form()
 
 
@@ -177,8 +240,10 @@ def parse_html_document(html: str, document_url: str) -> DiscoveryResult:
 
     Only HTTP(S) URL candidates are returned. External-origin URLs may appear
     in the inventory; callers must enforce the active target scope before use.
-    Field values are deliberately not retained, including hidden/password
-    values, to avoid collecting credentials or submitted personal data.
+    User-entered values and credentials are not retained. A small set of safe,
+    noncredential hidden, CSRF, select, and submit defaults is held ephemerally for authorized
+    POST form checks; these fields are excluded from repr and equality and
+    are never included in discovery inventories or persistence.
     """
     if not isinstance(html, str):
         raise TypeError("html must be a string")

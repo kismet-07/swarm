@@ -1,266 +1,617 @@
 # SWARM
 
-SWARM is an independent modular desktop platform for authorized web application, API, and database security assessments.
+SWARM (Security Workflow and Assessment Research Management) is an independent modular desktop platform for authorized web application, API, and database security assessments. The current development target is Linux/Kali Linux.
 
-> **Current status:** The validated passive Discovery parsers and inventory persistence remain in place, alongside the legacy local DVWA SQLi adapter. The redesigned GUI now connects Scanner to a spawned, network-only GET crawler with exact host/port/path-prefix enforcement, DNS pinning, TLS verification, same-scope redirect handling, bounded response capture, real progress events, and Core-owned persistence. Initial active detection checks missing HTTP security headers only. This is the first operational Scanner slice, not comprehensive vulnerability coverage. SQL Injection and XSS handoff workspaces are present but their specialized verification engines are not yet implemented. The new Scanner implementation and tests are pending user validation in Kali Linux.
+> **Repository status:** The desktop GUI, Findings workflow, same-origin crawler, two-phase Worker 1/Worker 2 scan lifecycle, and dedicated native SQL Injection Workbench are implemented. Worker 1 completes the authorized crawl and input inventory before Worker 2 begins bounded GET query and safe URL-encoded POST form checks; JSON/XML request-body discovery and active checks remain planned. The SQLi workbench remains operator-controlled and reports structured per-technique evidence, per-probe Activity progress, and an explicit final summary. For confirmed MySQL UNION findings, the operator-triggered database explorer receives the persisted UNION column count from the finding and independently re-verifies that exact result shape in the worker before enumerating schemas, tables, and columns or performing bounded, explicitly selected column extraction. The assessment engine has bounded MySQL Boolean-blind and XPATH error-based fallbacks for recovering the current database identifier when UNION is structurally incompatible. Both require repeatable, independently validated results and enforce request limits. Boolean/error fallbacks do not yet provide schema/table/column enumeration or GUI explorer support; those operations still require a verified UNION result shape. Time-based detection is not treated as a metadata extraction channel. Other advanced SQLi capabilities remain partial or planned. The broader advanced SQLi capabilities listed in the roadmap are **not implemented** until their checkboxes are completed and verified. Do not infer support from a planned item.
 
-## Approved architecture
+## Target Architecture — Product Baseline
 
-SWARM is a modular monolith. The first GUI workflow now uses a spawned, network-only assessment worker; the generic worker supervisor and versioned IPC layer remain future work.
+This section is the product and engineering baseline for SWARM. Future implementation work must preserve these requirements. A feature must not be described as implemented until its code, persistence, UI behavior, and regression tests are present.
+
+### Core operating model
+
+SWARM runs a strict two-phase scan. Worker 1 first crawls the complete authorized scope and inventories reachable pages, endpoints, GET parameters, and POST form inputs. Discovered inputs are buffered in a bounded in-memory queue; Worker 2 performs no active vulnerability probes during this phase. Only after Worker 1 completes does Worker 2 start, prioritize the buffered inputs, and run bounded initial detection. The progress bar resets between phases. Findings appear as Worker 2 validates candidates, and scan completion waits for Worker 2 to finish.
 
 ```text
-SWARM Desktop GUI
-       |
-SWARM Core Services
-(Project, Target, Authorization, Scope, Orchestrator, Storage)
-       |
-Worker Supervisor / authenticated local IPC
-       |
-One SWARM Scan Worker per active scan
-       |
-Discovery / HTTP / SQL / Evidence Engines
-       |
-Core persists structured results
-       |
-SQLite + controlled local evidence files
+                         ┌─────────────────────────┐
+                         │      User / GUI         │
+                         │ Target, scope, session  │
+                         └────────────┬────────────┘
+                                      │
+                         ┌────────────▼────────────┐
+                         │ Central Scan Scheduler  │
+                         │ bounded queues, dedupe, │
+                         │ limits, cancellation    │
+                         └────────────┬─────────────┘
+                                      │
+                 ┌──────────────────┐
+                 │ Worker 1         │
+                 │ Discovery/Crawler│
+                 │ pages, routes,   │
+                 │ forms, APIs,     │
+                 │ parameters       │
+                 └────────┬─────────┘
+                          │
+                 ┌────────▼─────────┐
+                 │ Bounded discovery│
+                 │ input queue      │
+                 └────────┬─────────┘
+                          │ stream discoveries
+                 ┌────────▼─────────┐
+                 │ Worker 2         │
+                 │ Initial Detection│
+                 │ passive + bounded│
+                 │ active checks    │
+                 └────────┬─────────┘
+                                                  │
+                                      ┌───────────▼───────────┐
+                                      │ Live Candidate Queue  │
+                                      │ Findings / Prioritize │
+                                      └───────────┬───────────┘
+                                                  │ user selects
+                            ┌─────────────────────▼────────────────────┐
+                            │ Specialized Verification Workbenches     │
+                            │ SQLi · XSS · CSRF · CORS · Traversal ·   │
+                            │ XXE · SSTI · Command Injection · SSRF ·  │
+                            │ IDOR and future modules                   │
+                            └─────────────────────┬────────────────────┘
+                                                  │
+                                      ┌───────────▼───────────┐
+                                      │ Final Classification  │
+                                      │ confirmed / false     │
+                                      │ positive / inconclusive│
+                                      └───────────────────────┘
 ```
 
-Architecture rules:
-- The Core application owns SQLite writes. Scan workers do not open the database; they return bounded, schema-validated result metadata over IPC. Core revalidates the worker result before persistence.
-- Initial concurrency policy: one active scan, additional jobs queued.
-- Every active network request must pass centralized authorization and scope enforcement.
-- Scope is default-deny; explicit exclusions override allow rules.
-- Authorization and scope must be revalidated before scans, at stage boundaries, and before every request.
-- The previous GUI-only DVWA form and cookie prompt have been removed. Authorization grants remain internal Core records for auditability and finding provenance; they are no longer exposed as a DVWA-specific form in the GUI.
+### Worker responsibilities
 
-## Technology baseline
+**Worker 1 — Discovery and crawling**
+- Crawl reachable, in-scope pages and endpoints continuously.
+- Discover links, query parameters, forms, POST fields, API routes, JavaScript endpoint candidates, robots.txt and sitemap references.
+- Record request/response metadata and provenance for each discovered item.
+- Build a bounded, value-redacted input inventory for Worker 2. Do not start vulnerability probes during discovery.
 
-| Area | Technology |
-|---|---|
-| Python | 3.14.x primary; 3.13 secondary |
-| Desktop GUI | PySide6 |
-| HTTP | Initial pinned-socket HTTP/1.1 probe; HTTPX remains a planned engine dependency |
-| Validation | Pydantic |
-| ORM | SQLAlchemy 2.1 |
-| Migrations | Alembic migrations |
-| Local database | SQLite |
-| Tests | Pytest |
-| Initial development OS | Kali Linux |
-| Additional OS | Windows deferred; Linux/Kali is the current development target |
+**Worker 2 — Initial vulnerability detection**
+- Wait until Worker 1 has completed the full crawl and input inventory; then consume prioritized GET parameters and eligible POST form fields from the bounded queue.
+- Run applicable passive analysis and bounded, low-impact initial checks for supported vulnerability classes.
+- Create a candidate only when there is a meaningful signal; discovery by itself is not a vulnerability.
+- Attach evidence, affected endpoint/input, method/location, confidence and potential severity.
+- Send each candidate to the live Findings prioritization view immediately as soon as Worker 2 identifies it.
+- Do not label a candidate as confirmed solely from an initial signal.
 
-## Implemented
+**Central scheduler and persistence**
+- Own bounded queues, worker lifecycle, per-target concurrency/rate limits, deduplication, retry policy, timeouts and cancellation.
+- Enforce the same target scope and safe HTTP transport for every worker and verification engine.
+- Workers perform network work; a central persistence layer owns database writes and transactions.
+- A failure in one worker or one assessment must not discard other workers' completed results.
+- Scan completion must account for queued and active detection/verification tasks; do not report fully complete while work remains.
 
-### Milestone 1: Application bootstrap
+### Detection severity and confidence policy
 
-**Status: User-reported working in Kali Linux.**
+- Severity represents potential impact, not certainty. Confidence represents evidence strength; status represents workflow state.
+- A repeatable active boolean or quote-induced database-error differential is an SQLi candidate with **HIGH potential severity**, even while its status remains **Awaiting Verification**. Confidence must reflect the strength of the differential and must not be used to lower severity.
+- A passive database-error signature is a **LOW-severity triage/disclosure signal**, not proof that the selected parameter is injectable. It remains distinct in its title and evidence until active parameter influence is demonstrated.
+- Worker 2 findings are candidates. The SQLi Workbench is reserved for explicit operator-triggered verification; Worker 2 must report only to the general Scan Activity and Findings workflow.
 
-- PySide6 desktop application shell.
-- `python -m swarm` launch entry point.
-- Initial application metadata and GUI tests.
+### POST form source/action context
 
-### Milestone 2: Configuration, SQLite, and first lab HTTP probe
+- A POST finding records both the form's action endpoint and the source page that contained the form.
+- The operator SQLi Workbench re-fetches the source page, finds the form by its action endpoint and selected field, and submits only bounded synthetic values.
+- Safe ephemeral CSRF defaults may be used for that assessment session. Challenge/answer controls and original submitted values are not replayed or persisted.
+- If the source page or matching form is no longer available, report a clear assessment error instead of silently treating the POST action URL as the form page.
 
-**Status: Implemented and verified in Kali Linux by the user.**
+### Findings and prioritization
 
-- Typed, immutable Pydantic settings with conservative HTTP timeout and response-size limits.
-- SQLite engine lifecycle and Core-owned SQLAlchemy session factory.
-- SQLite foreign-key enforcement, WAL mode, five-second busy timeout, and NORMAL synchronous mode.
-- Initial relational schema: projects, targets, authorization grants, and HTTP observations.
-- Alembic migration environment, initial schema revision, and application migration runner.
-- Existing development databases are adopted only after checking the expected tables, columns, foreign keys, and indexes; partial or unexpected schemas fail closed rather than being stamped as migrated.
-- Explicit CLI authorization confirmation and a required authorization note.
-- Exact-origin scope for IP literals and fully-qualified DNS hostnames. Wildcards, credentials, alternate hosts, schemes, ports, query strings, fragments, and non-root paths are rejected.
-- DNS answers are resolved once. Every returned address must be globally routable; private, loopback, link-local, reserved, multicast, unspecified, and IPv4-mapped IPv6 answers are blocked.
-- The TCP socket connects directly to the validated IP literal, avoiding a second DNS lookup. HTTPS uses the exact authorized hostname for TLS SNI and certificate verification.
-- One GET request only. Redirects are not followed. The transport does not use environment proxies.
-- Response body is not stored. Only status, elapsed time, inspected byte count, and SHA-256 digest are persisted.
-- Automated tests cover settings, scope boundaries, DNS validation, pinned-IP connection behavior, SQLite pragmas/schema, and persistence.
+The first/main page is the **live vulnerability prioritization workspace**. It shows Worker 2 candidates immediately as they are identified during the second phase. It must contain vulnerability candidates/findings only; discovered endpoints and parameter inventory are stored separately and never rendered as Findings rows. Sort by Critical, High, Medium, Low, then Info severity, and apply consistent severity color coding.
 
-**Migration status: verified in Kali Linux.** The existing `swarm.db` reports Alembic revision `0001_initial`; both previously recorded PortSwigger observations remain present with their expected HTTP status and response size; SQLite reports no foreign-key violations; and fresh-database, idempotency, legacy-adoption, and partial-schema migration tests passed. The complete post-migration suite passed with 29 tests. The CLI remains a development lab probe, not a complete scanner and not yet the final worker-process architecture.
+Each candidate should expose:
+- Vulnerability type and concise title.
+- Endpoint, HTTP method, parameter and input location.
+- Potential severity, confidence and detection source.
+- Current state: `detected`, `verifying`, `confirmed`, `false_positive`, or `inconclusive`.
+- Evidence summary and timestamp.
+- Action to open the matching top-menu verification workbench with the candidate context preloaded.
 
-## Run the PortSwigger lab probe
+Keep discovered inputs separate from vulnerability candidates. A parameter found by the crawler is an inventory item, not a SQLi/XSS finding. Keep candidates separate from confirmed findings. Severity is based on demonstrated impact and evidence; an initial signal must not automatically become HIGH.
 
-Sync this branch in Kali, activate the project's virtual environment, and install the editable package:
+### Top vulnerability menus are verification workbenches
+
+The top vulnerability menus are dedicated, specialized verification tools. They are not decorative shortcuts and must not be treated as independent generic scanners. Each workbench receives the selected candidate's endpoint, method, parameter/input location, request context and initial evidence. It then performs its own repeatable checks, records evidence, and returns a final classification.
+
+Planned verification modules:
+- **SQLi:** SQL injection verification and DBMS fingerprinting.
+- **Database Enumeration (within SQLi):** database names, schemas, tables, columns and explicitly selected data extraction, only after SQLi is verified and the operator explicitly starts each operation.
+- **XSS:** reflection/context analysis and execution verification.
+- **CSRF:** token and request-origin validation.
+- **CORS:** origin reflection, credential and policy validation.
+- **Directory Traversal:** traversal verification.
+- **XXE:** XML entity processing verification.
+- **SSTI:** template expression evaluation verification.
+- **Command Injection:** command execution verification.
+- **SSRF:** server-side request behavior verification.
+- **IDOR:** object-level authorization verification.
+
+### SQLi workbench capability target
+
+The SQLi workbench is intended to provide an independent, native assessment workflow with SQLmap/Havij-style capability concepts; it must not wrap or invoke SQLmap/Havij as its engine or copy their implementation/source.
+
+Target capabilities, implemented incrementally and accurately marked in the feature status table:
+- Boolean-based, error-based, UNION-based, time-based and inline injection assessment.
+- Context and DBMS-specific syntax handling, response normalization and repeatability checks.
+- DBMS fingerprinting and version identification.
+- Explicit database/schema/table/column enumeration.
+- Explicit, operator-selected and bounded data extraction.
+- Per-technique evidence, reproducibility, cancellation and assessment history.
+
+**Enumeration and extraction are never automatic side effects of detection.** They are separate operator-initiated actions after verification. Enforce row/byte/time limits, cancellation, sensitive-data handling, and audit records. Never claim a DBMS/version/schema/table/column or extracted value unless evidence supports it.
+
+### Metadata channel states and safe request-body discovery
+
+The SQLi assessment keeps injection confirmation and DBMS fingerprinting separate from metadata-channel availability. A confirmed Boolean, error, or time-based SQLi signal does not by itself establish that metadata can be extracted. The reporting/validation boundary is implemented in `src/swarm/engines/sql/metadata_channels.py`; it does not execute SQLi probes or retrieve database contents.
+
+- Channel states: `not_tested`, `unsupported`, `verification_failed`, `available`, `extraction_inconclusive`, and `extraction_completed`.
+- The SQLi assessment report now includes an `extraction_channels` list. A channel is available only with verification evidence, an independent non-reflected result, and at least one validated result. HTTP 200 or a DBMS fingerprint is insufficient.
+- Time-based detection is excluded from metadata-channel selection. Available channels are ordered error-based, Boolean-based, then UNION-based.
+- The module includes bounded JSON/XML body-field discovery that returns field paths only. It excludes sensitive field names, rejects XML DTD/entity declarations, and does not retain or return field values.
+- JSON/XML discovery is a tested utility and is **not yet wired into Worker 2 active checks**. Error-based and Boolean-based metadata extraction adapters are **not implemented**. This change adds no metadata extraction or application-record retrieval.
+
+### Engineering invariants
+
+1. Worker 1 completes discovery before Worker 2 is allowed to start.
+2. Worker 2 evaluates each eligible discovered endpoint/input, subject to documented limits; skipped items and reasons are visible.
+3. Candidates appear on the main Findings/prioritization page immediately.
+4. Candidate verification is delegated to the corresponding specialized workbench.
+5. Only sufficient reproducible evidence can produce a confirmed vulnerability.
+6. False positives and inconclusive assessments remain auditable and are not silently deleted.
+7. Scope validation, DNS pinning, TLS verification, redirect policy and request limits apply to every worker and module.
+8. Secrets, session cookies, raw credentials and sensitive payload values are not written to logs or ordinary finding metadata.
+9. Bounded concurrency, deduplication, timeouts, retry ceilings and graceful cancellation are mandatory.
+10. UI responsiveness and database integrity must be maintained under large scans.
+11. The progress bar completes the discovery phase, resets, then reports vulnerability-check progress. Do not report overall completion until Worker 2 has finished.
+12. README feature status must reflect actual implementation and tested behavior, not the target architecture.
+
+### Implementation roadmap
+
+**Phase A implementation note:** `swarm.core.orchestration.scheduler` remains a standalone scheduler foundation and is not yet the GUI scanner's lifecycle controller. The current scan process runs Worker 1 to completion, then starts a separate Worker 2 detection thread over the bounded collected input inventory. Worker 2 performs active verification on discovered GET query inputs only. POST input discovery remains available in Worker 1 and Findings, but Worker 2 POST checks and direct POST workbench assessments are explicitly deferred; no POST payloads are sent in this GET-focused build. GET detection starts with generic repeatable Boolean differential and DBMS error-signature checks without assuming MySQL; dialect-specific probes are enabled only when baseline or repeatable error evidence identifies a DBMS. Detection is bounded to 75 parameters / 3,600 HTTP requests per scan. JSON, header, and cookie injection checks remain outstanding. Scan Activity reports GET coverage, deferred POST input counts, and budget skips. The existing central scheduler is not yet wired into this process pipeline. Transport timeouts remain mandatory because Python threads cannot be force-killed.
+
+- [~] **Phase A — Scheduler foundation (partial):** typed task contracts, bounded per-kind queues, deduplication, per-target concurrency, worker isolation, cooperative cancellation/deadlines, bounded retries, serialized result persistence, progress events, and outstanding-task accounting are implemented as a standalone core scheduler. GUI/scanner integration, hard termination of blocked third-party calls, and full lifecycle integration remain incomplete.
+- [~] **Phase B — Sequential Worker 1 then Worker 2:** Worker 1 completes the crawl and collects GET baselines before Worker 2 starts. Current detection runs the native SQLi engine on up to 75 eligible GET inputs (3,600-request ceiling). GET begins with DBMS-neutral Boolean and error checks; supported dialect-specific time/stacked/metadata checks require DBMS evidence. Active POST checks cover safe synthetic URL-encoded form fields; JSON/XML request bodies and other input locations remain deferred. GET includes Boolean, error, time-based, UNION marker, inline scalar-expression, read-only stacked-constant, and metadata-only checks where the selected profile supports them. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
+- [~] **Phase C — Live Findings prioritization (partial):** repeatable boolean SQLi candidates are validated and persisted into Findings as soon as Worker 2 emits them; the list contains vulnerability findings only, is severity sorted, and uses Awaiting Verification status for initial Worker 2 results. Final-result persistence deduplicates the same evidence. Discovered endpoint/parameter inventory remains stored separately.
+- [ ] **Phase D — Verification handoff:** top-menu modules load the selected candidate context, run asynchronously, and return confirmed/false-positive/inconclusive outcomes.
+- [~] **Phase E — SQLi verification expansion:** bounded MySQL metadata enumeration is integrated into the SQLi Workbench with explicit operator confirmation and confirmed-finding prerequisites. The database-list action enumerates information_schema.schemata without requiring DATABASE(); the operator selects a database before table enumeration. Automatic UNION shape discovery tests 1–20 columns, supported quoting contexts, and rendered result positions, suppressing original rows for first-row-only pages. Bounded operator-initiated extraction of explicitly selected columns (maximum five columns and 50 rows) is implemented; key metadata, export, and non-MySQL adapters remain open. Controlled MariaDB/PHP fixture and authorized MySQL lab validation passed; GUI acceptance on Kali remains pending.
+- [ ] **Phase F — Other specialized engines:** implement and test XSS, CSRF, CORS, traversal, XXE, SSTI, command injection, SSRF and IDOR verification.
+- [ ] **Phase G — Reliability and scale:** crash isolation, recovery, audit history, load tests, false-positive controls, and large Findings/candidate queues.
+
+## Status legend
+
+- [x] Implemented in the repository (tests exist; user validation is noted separately where known).
+- [ ] Not implemented yet.
+- [~] Partially implemented or implemented with a stated limitation.
+
+## Product scope at a glance
+
+| Area | Current status | Boundary |
+|---|---|---|
+| Desktop application and GUI | [x] Implemented | PySide6 |
+| SQLite persistence and Alembic migrations | [x] Implemented | Single-user desktop model; no native SQLite RLS |
+| Passive discovery and imports | [x] Implemented | HTML, static JavaScript, robots/sitemaps, OpenAPI 3.0/3.1, HAR 1.2 |
+| Canonical endpoint inventory | [x] Implemented | Candidate metadata only; no authorization is implied |
+| Same-origin website crawler | [x] Implemented | Bounded GET crawling; scope/DNS/TLS safeguards |
+| HTTP security-header checks | [x] Implemented | Narrow active check set |
+| Dedicated SQLi Workbench | [x] Implemented | Resizable side-by-side Response and SQLi Assessment panes; Headers, Body, styled passive Preview; direct operator-entered GET/POST assessment without a prior crawl; Findings handoff |
+| SQLi technique coverage | [~] GET and safe URL-encoded POST active checks plus evidence-selected DBMS profiles; JSON/XML/header/cookie injection locations deferred | GET: Boolean, error, time-based, UNION marker, inline scalar-expression, read-only stacked constant marker, version/database metadata where supported; other DBMS profiles remain partial |
+| General-scan and Workbench POST form injection | [~] MySQL-focused coverage implemented | Worker 2 actively checks selected safe read-oriented URL-encoded form fields; non-selected synthetic fields and safe CSRF defaults are preserved; JSON/XML adapters remain planned |
+| JSON/header/cookie injection locations | [ ] Not implemented | Cookie may be used as session context, not an injection point |
+| Stacked, out-of-band, second-order SQLi | [ ] Not implemented | Roadmap |
+| Schema/table/column enumeration | [~] GUI-integrated; controlled fixture and authorized MySQL lab validated | Explicit Workbench action; requires a confirmed SQLi finding; automatically discovers UNION width and visible result position; lists schemas first, then lets the operator select a database for table/column enumeration using bounded information_schema queries; UNION-less dual-query endpoints report an explicit limitation |
+| Application-record extraction | [~] Operator-selected, bounded | Explicit confirmation after metadata enumeration; maximum five columns and 50 rows; repeatable responses; no automatic record dump or background extraction |
+| XSS and other vulnerability modules | [~] UI handoff/placeholders | Dedicated active verification is not yet implemented for all categories |
+| Generic worker supervisor and versioned IPC | [ ] Not implemented | Current scanner/assessment workers are specialized |
+| Reporting and export | [ ] Not implemented | Future milestone |
+| Windows packaging | [ ] Deferred | Linux/Kali first |
+
+## Implemented capabilities
+
+### 1. Application, configuration, and persistence
+
+- [x] PySide6 desktop application shell and `python -m swarm` entry point.
+- [x] Typed Pydantic settings.
+- [x] SQLAlchemy persistence with SQLite and Alembic migrations.
+- [x] SQLite foreign-key enforcement, WAL mode, busy timeout, and controlled transaction ownership.
+- [x] Core process owns database writes; network workers return bounded results for validation and persistence.
+- [x] Existing database adoption checks expected schema structure rather than blindly stamping migration state.
+- [x] Project/target relationships and persisted HTTP observations, findings, and discovery inventory.
+- [x] Findings pagination using bounded page queries.
+- [x] Finding status and false-positive workflow.
+- [x] Clear Findings and application-data clear actions with confirmation.
+
+**Database security note:** SQLite does not provide PostgreSQL-style row-level security (RLS) or SECURITY DEFINER functions. The current single-user desktop application relies on Core-controlled repository access, project/target relationships, validation, and SQLite constraints. If SWARM becomes a multi-user PostgreSQL service, add RLS policies, least-privilege roles, and narrowly scoped SECURITY DEFINER functions only where justified.
+
+### 2. Authorization, scope, and HTTP transport
+
+- [x] Exact-origin target scope with explicit host, scheme, port, and path handling.
+- [x] Default-deny scope behavior; explicit exclusions override allow rules.
+- [x] DNS validation and pinned-IP connections to avoid a second DNS lookup.
+- [x] HTTPS hostname/SNI and certificate verification.
+- [x] Crawler redirects are not followed automatically; POST verification follows at most one same-scope 301/302/303 redirect as GET, with scope revalidation.
+- [x] Request timeout and response-size bounds.
+- [x] Centralized scope-validated transport reused by active SQLi assessment.
+- [x] Optional session-cookie context for scanner/Workbench requests; cookie values are not persisted in findings or ordinary logs.
+- [~] Authorization and scope checks exist in the current workflow, but a generic supervisor that enforces them across every future worker and module remains future work.
+
+### 3. Passive discovery and imports
+
+- [x] HTML parser: links, form actions, methods, and parameter names/types; no JavaScript execution.
+- [x] Static JavaScript endpoint extraction for supported literal `fetch`, Axios, and XMLHttpRequest patterns.
+- [x] robots.txt parser for sitemap declarations and Allow/Disallow rules.
+- [x] Sitemap XML urlset and sitemapindex parser with bounded input and XML hardening.
+- [x] OpenAPI 3.0.x and 3.1.x JSON/YAML import, including operations, parameters, request media types, servers, and security metadata.
+- [x] HAR 1.2 offline import with request metadata extraction and sensitive-value filtering.
+- [x] Canonical passive inventory merges sources and retains provenance.
+- [x] Inventory persistence with endpoint identity, parameter metadata, content types, and source metadata.
+- [x] Imported URLs and API definitions remain untrusted candidates; they do not grant scope or authorization.
+
+**Discovery limitations:** JavaScript parsing is heuristic, not a JavaScript interpreter. OpenAPI external/local references are not resolved. HAR files are not replayed. Discovery parsers do not themselves schedule network requests.
+
+### 4. Scanner and Findings GUI
+
+- [x] Scanner and Findings navigation.
+- [x] Bounded same-origin/same-port/path-prefix GET crawler.
+- [x] Discovers links, GET forms, static JavaScript endpoints, robots.txt sitemap declarations, and sitemap locations.
+- [~] Displays discovered non-GET form/API candidates; Worker 2 submits only bounded read-oriented POST search/lookup forms with synthetic field values.
+- [x] Optional visible session-cookie input passed to the worker through a one-shot local pipe.
+- [x] Findings pagination and full-URL display.
+- [x] Finding actions include copy URL, mark false positive, and handoff to assessment workspaces.
+- [x] Scan cancellation and progress display in the current scanner workflow.
+- [~] Active general-scanner vulnerability checks are limited to HTTP security-header observations. Discovery breadth is not the same as vulnerability coverage.
+- [ ] General scanner-wide active SQLi/XSS testing across all discovered endpoints.
+- [ ] Full Repeater/request-history workflow for arbitrary methods and bodies.
+
+### 5. Dedicated SQL Injection Workbench — implemented
+
+The SQLi Workbench is a separate selected-request assessment workflow. It does not rerun the general crawler when assessing a selected parameter.
+
+- [x] Workbench request context: method, URL, selected parameter, and optional session-cookie header.
+- [x] Active assessment of observed GET query parameters.
+- [x] Parameter-context classification for numeric, single-quoted, double-quoted, unquoted-token, and other printable GET values.
+- [x] Boolean-based differential testing with repeated true/false comparisons, DBMS-specific comment syntax, and an initial DBMS-specific integer-predicate family.
+- [x] Error-signal checks correlated against the baseline response. Error signals are candidates and are not automatically treated as confirmed vulnerabilities.
+- [x] Time-based blind checks for MySQL, PostgreSQL, Microsoft SQL Server, and Oracle when a supported DBMS profile is selected. Repeated controls and delay observations are used to reduce timing-noise false positives.
+- [x] GET assessments report HTTP 403/406/429/503 probe interference as an inconclusive filtering/rate-limit condition; SWARM does not attempt to evade the control or interpret blocked probes as proof of safety.
+- [x] UNION-based column-count probing bounded to twenty columns, using distinct per-column SWARM canaries, supported quoting contexts, and repeatable marker reflection. MySQL shape discovery suppresses the original row with a false predicate so first-row-only pages render the canary row instead of hiding it behind application data.
+- [x] UNION and metadata marker extraction rejects SQL-error bodies and payload-only reflections, strips complete reflected input, and requires two matching metadata responses before reporting version, database, schema, table, column, or extracted values.
+- [x] Structured SQLi assessment reports record endpoint, parameter, method, context, DBMS confidence, per-technique status and request counts, response status/size/duration characteristics, UNION width and visible columns, timing baseline/delay, error signatures, failure/skip reasons, total duration, and final confidence/severity.
+- [x] SQLi Activity displays bounded per-probe progress (technique, probe number/control, HTTP status, response size, duration, outcome, and failure explanation) plus explicit per-technique and final-summary events so completion is unambiguous.
+- [x] DBMS fingerprint profiles for MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2.
+- [x] GET Worker 2 no longer assumes MySQL when the baseline has no DBMS evidence; it runs generic bounded checks first and enables dialect-specific probes only when passive or repeatable error evidence identifies a profile. Fingerprint confidence is `possible` for one explicit vendor-specific signature and `probable` for two or more distinct signatures. A single signature may select that vendor's bounded verification profile, but does not upgrade the fingerprint beyond `possible`; SQLi confirmation still requires independent active evidence.
+- [x] Metadata-only version/banner and current-database-name checks for supported DBMS profiles.
+- [x] Activity events for technique progress and payload evidence.
+- [x] GUI-side validation of SQLi evidence before persistence.
+- [x] Passive SQL error triage is only attributed to a parameter when the URL contains exactly one query parameter; multi-parameter responses are not falsely attributed to every input.
+- [x] Deduplicate identical SQLi signals within one persisted scan result.
+- [x] Require two distinct same-vendor DBMS error signatures before enabling dialect-specific GET payload families.
+- [x] Reject UNION marker matches when the complete submitted SQL fragment is reflected in the response; a marker-only result is still a candidate and requires lab validation.
+- [x] Findings do not persist raw payload values or original parameter values.
+- [x] Request budgets and the shared scope-validated transport constrain active requests.
+
+**Current SQLi limitations:**
+
+- Active injection locations currently include GET query parameters and selected read-oriented URL-encoded POST form fields. MySQL is the first profile with a shared expanded technique suite across both methods.
+- SQLmap-compatible --level and --risk controls are not implemented. The current 75-input / 3,600-request cap is SWARM's own bounded scan budget, not level=1 or risk=1. Worker 2 also has a five-minute execution ceiling to prevent indefinite scans.
+- Scan Activity displays the generated SQL fragment for each probe. The original parameter value is represented as `<input>` rather than copied into activity history; credentials, session cookies, CSRF tokens and raw request values remain excluded from persisted evidence.
+- The Workbench cookie field supplies session context; it does not mean cookie values are actively fuzzed.
+- POST form checks are limited to eligible read-oriented forms and use synthetic values plus safe ephemeral form defaults. JSON/XML bodies, custom headers, and cookie parameters are not yet active injection locations. POST Boolean confirmation compares repeatable true and false response classes directly; it does not require the successful true condition to match the unauthenticated baseline, which is important for login forms such as Mutillidae's username/password handler. MySQL POST also includes explicit comment-terminated Boolean variants for trailing login predicates.
+- UNION testing during assessment confirms a reflected canary; it does not retrieve application records. Application data extraction is a separate, explicitly confirmed operator action in the database explorer and is limited to selected columns (maximum five columns and 50 rows, with repeatable responses).
+- Automatic assessment metadata is limited to version/banner and current database name for supported profiles. Schema, table, and column enumeration is an operator-triggered MySQL explorer action available only after a UNION-based SQLi finding is confirmed.
+- Metadata extraction is channel-aware rather than treating UNION as the only possible SQLi channel. The GET assessment now includes a bounded MySQL Boolean-blind fallback for the current database identifier when UNION is structurally incompatible: it reuses a repeatable true/false response oracle, performs bounded binary comparisons, and requires each comparison to repeat consistently. This fallback does not yet enumerate schemas/tables/columns in the GUI explorer. Error-based and time-based metadata extraction adapters, plus Boolean-based schema/table/column enumeration, remain open work; time-based detection alone is not treated as metadata extraction evidence.
+- Only a read-only constant-SELECT stacked-query capability marker is implemented for MySQL. Data-changing stacked queries, out-of-band SQLi, and second-order SQLi are not implemented.
+- The general crawler's SQLi triage remains narrower than the dedicated Workbench.
+- Automated background extraction is not implemented; there is no automatic data dump.
+
+## Development phases
+
+The following three phases consolidate the detailed milestones below. They are the active delivery sequence; a phase is complete only when its code, automated tests, and Kali GUI validation are complete.
+
+| Phase | Scope | Status |
+|---|---|---|
+| **Phase 1 — Injection coverage and DBMS syntax** | URL-encoded POST, JSON/XML, selected custom headers and cookie parameters; context-aware encoding; broader DBMS syntax/payload families; evidence validation | [~] In progress — MySQL GET and URL-encoded POST technique suite implemented; JSON/XML/header/cookie injection adapters remain open; other DBMS profiles need equivalent depth |
+| **Phase 2 — Advanced SQLi techniques** | Carefully controlled stacked-query assessment, second-order and out-of-band assessment; stronger timing and blind inference | [~] Partial — read-only MySQL stacked constant-marker check exists; higher-impact techniques remain unimplemented |
+| **Phase 3 — Database enumeration and controlled extraction** | Schema/database, table, column and key metadata; explicit bounded application-record extraction | [~] Partial — MySQL schema/table/column enumeration and bounded explicitly selected extraction are implemented for confirmed UNION findings; key metadata, restricted-user handling, export, and non-MySQL adapters remain open |
+
+### Phase 1 delivery checklist
+
+- [x] Keep existing GET query parameter testing as the regression baseline.
+- [x] Add bounded DBMS-specific boolean predicate families for MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2.
+- [x] Add MySQL GET and URL-encoded POST coverage for Boolean, error, time-based, UNION-marker, inline scalar-expression, read-only stacked constant-marker, and metadata-only version/database checks.
+- [x] Route Worker 2 and the operator SQLi Workbench through the shared MySQL-focused assessment engine; keep Worker 2 in the background and the Workbench operator-triggered.
+- [x] Raise the bounded initial-detection request budget to 3,600 requests across at most 75 prioritized eligible inputs.
+- [~] Selected URL-encoded POST form parameter injection for bounded read-oriented forms; JSON/XML body adapters, broader form coverage and location-specific controls remain open.
+- [ ] JSON scalar property injection, including bounded nested paths.
+- [ ] Selected custom header injection with transport/framing headers excluded.
+- [ ] Cookie parameter injection, distinct from the session cookie used for authentication.
+- [ ] Preserve duplicate parameter names, ordering, encodings, and content type.
+- [ ] Apply location-specific context classification and sensitive-name exclusions.
+- [ ] Add per-location request budgets and repeatable true/false evidence.
+- [ ] Add positive/negative regression fixtures for every supported request location and DBMS dialect.
+- [ ] Add SQLi evidence viewer with baseline/true/false/error observations.
+
+## End-to-end roadmap: from current state to completion
+
+The checklist below is the implementation plan. Items remain unchecked until code, regression tests, and GUI validation demonstrate the capability. Work should proceed in order because later phases depend on earlier request/session and evidence infrastructure.
+
+### Milestone A — Stabilize the current baseline
+
+- [x] Dedicated native SQLi engine integrated with the SQLi assessment worker.
+- [x] Boolean-differential technique.
+- [x] Baseline-correlated error-signal technique.
+- [x] Time-based technique for supported DBMS profiles.
+- [~] Bounded UNION marker technique; reflected full-payload echoes are rejected, but Kali validation against representative vulnerable and non-vulnerable applications remains required.
+- [x] DBMS fingerprinting and limited metadata checks.
+- [x] SQLi evidence validation and persistence.
+- [ ] User completes Kali validation of the latest SQLi Workbench build.
+- [ ] Add/verify integration fixtures for representative vulnerable and non-vulnerable responses across supported DBMS profiles.
+- [ ] Verify cancellation, request-budget exhaustion, timeouts, and worker failure behavior in the GUI.
+- [ ] Record a tagged baseline release after user acceptance.
+
+### Scanner persistence and repeated-scan integrity
+
+- [x] Keep HTTP response status codes separate from security-finding lifecycle status during result persistence.
+- [x] Resolve duplicate SQLi evidence against each finding's own evidence document, not a loop variable left over from the last validated finding.
+- [x] Regression-test repeated persistence of a passive database-error candidate: the finding remains a single LOW candidate in `awaiting_verification` and the transaction commits.
+- [x] Preserve operator-confirmed and false-positive dispositions when duplicate detector evidence is refreshed.
+
+### Strict two-phase scan lifecycle
+- [x] Refresh the `ck_security_finding_status` constraint in migration `0005` for databases that applied an earlier development version of migration `0004`; preserve existing findings and allow the documented `awaiting_verification` lifecycle state.
+- [x] Stream generated SQL fragments as Worker 2 emits them instead of buffering payload messages until detection completes; original input values remain represented as `<input>`. The GUI processes a bounded event batch per timer tick so worker output does not monopolize navigation and painting.
+- [x] GUI event polling is limited to 25 events per 100 ms tick, activity auto-scroll occurs once per batch, and activity widgets are bounded to 500 visible entries to keep the main window interactive during Worker 2.
+
+- [x] Lifecycle regression test uses a real asynchronous thread with start-order instrumentation; a synchronous fake thread would deadlock because the worker consumes a stop sentinel queued after `start()` returns.
+
+
+- [x] Worker 1 completes the full authorized crawl and GET/POST input inventory before Worker 2 starts any active vulnerability probes.
+- [x] Worker 2 remains visibly in a waiting state throughout Worker 1 discovery; discovered inputs are buffered in a bounded queue only.
+- [x] After Worker 1 completes, reset the progress bar and switch its label to "Checking for possible vulnerabilities..." for Worker 2.
+- [x] Sort queued detection inputs by the existing input priority before checking them.
+- [x] Label crawler requests and progress explicitly as Worker 1; keep Worker 2 probe activity in the general Scan Activity panel, never in the operator SQLi workbench.
+- [x] Report progress for safety-budget-skipped inputs as well as checked and unsupported inputs.
+
+### Scanner result and SQLi handoff hardening
+
+- [x] Keep origin-wide security-header findings represented by an endpoint inside the authorized path prefix (for example, `/mutillidae/`), so result validation cannot reject an otherwise successful scan for an out-of-prefix root URL.
+- [x] Preserve the HTTP method from SQLi finding evidence when opening the workbench; POST findings no longer get misclassified as GET.
+- [x] POST SQLi assessment re-fetches the authorized form page, reconstructs only safe synthetic form fields, retains ephemeral CSRF defaults, and omits challenge/answer controls.
+- [x] Sidebar navigation explicitly handles item clicks while a vulnerability workbench is active.
+- [x] Response tabs include a styled passive visual Preview. Scripts, embedded content, remote links, and remote assets are not executed or loaded; safe structure and inline styles are retained, and form controls are displayed inertly.
+
+### Milestone B — Request Editor and multi-step session workflow
+
+This is the foundation for POST/JSON/header/cookie testing and second-order SQLi.
+
+- [x] Request Editor controls are integrated into the SQLi Workbench and load selected finding context.
+- [x] SQLi Workbench accepts a manually entered authorized GET/POST endpoint and parameter; a prior crawler run or Findings candidate is not required. Direct assessment creates an explicit authorization record after operator confirmation.
+- [x] Editable method, URL, headers, and body fields.
+- [x] Manual send/replay in a background Qt thread; no GUI-thread network I/O.
+- [x] Response status, bounded headers, bounded text body, and sanitized visual HTML preview.
+- [x] In-memory recent request history (metadata only; no body/cookie persistence).
+- [x] Session-cookie context is handed to the request thread and cleared from the GUI after handoff.
+- [~] Manual replay currently supports GET, POST, HEAD, and OPTIONS; GET/HEAD bodies are rejected.
+- [~] Header validation blocks Host/framing/connection/Cookie overrides; cookies use the dedicated field.
+- [ ] Copy request and response in a reproducible format.
+- [ ] Preserve arbitrary content encodings and binary bodies.
+- [ ] Multi-step session workflow and dynamic CSRF token refresh.
+- [ ] Support CSRF token extraction/refresh workflows where the application flow makes this possible.
+- [ ] Handle expired sessions and token rotation with clear, actionable errors.
+- [ ] Correlate requests within a multi-step workflow and retain only the minimum sensitive state in memory.
+- [ ] Add safe cancellation, per-request timeout, response-size cap, and request budget.
+- [ ] Revalidate authorization and scope before every request and every redirect decision.
+- [ ] Add tests for duplicate parameters, multiple forms, redirects, cookies, CSRF rotation, and malformed requests.
+
+**Current acceptance boundary:** manual replay is available for one in-scope request at a time, with no automatic redirects, no database persistence of the response, bounded request/response sizes, and metadata-only in-memory history. Multi-step workflows, CSRF automation, copy-as-cURL, binary/multipart support, and complete request-history replay remain open.
+
+### Milestone C — Active injection-location coverage
+
+- [ ] URL query parameters (existing location; regression coverage maintained).
+- [~] Selected read-oriented URL-encoded POST form parameters; broaden form coverage and verification.
+- [ ] Multipart form fields (file upload contents excluded by default).
+- [ ] JSON object properties, including nested objects and arrays with bounded traversal.
+- [ ] Custom request headers, excluding transport/security-sensitive headers by default.
+- [ ] Cookie parameters, distinct from the session cookie used to authenticate the request.
+- [ ] Duplicate parameter names and parameter ordering preserved.
+- [ ] Parameter location and content type displayed in findings/evidence.
+- [ ] Context classification adapted to each location and encoding.
+- [ ] Per-location request budgets and sensitive-field exclusions.
+- [ ] Tests for encoding, escaping, duplicate keys, nested JSON, and content-type mismatches.
+
+**Acceptance criteria:** the user can choose which discovered request location to assess; SWARM changes only the selected parameter and preserves the rest of the request.
+
+### MySQL metadata enumeration implementation status
+
+- [x] Add a separate engine entry point for operator-triggered MySQL metadata enumeration after verification.
+- [x] Enumerate at most 50 visible schema names, 100 tables in the selected database, and 100 columns/types in a selected table.
+- [x] Encode selected database/table identifiers as hex literals rather than interpolating identifier text into SQL.
+- [x] Require two matching metadata responses for each query and reject payload-only reflection.
+- [x] Require a repeatable UNION canary and discovered visible result column before metadata queries; do not require current DATABASE() to list available schemas.
+- [x] Decode current database names from a hex-delimited result marker; reject reflected SQL syntax errors and malformed identifiers.
+- [x] Prepend a false predicate before UNION metadata SELECTs so first-row-only pages render the metadata canary rather than the original row.
+- [x] Reject SQL-error bodies and stripped reflected input when extracting canaries or metadata, and require two matching responses for each metadata query.
+- [x] Query only MySQL `information_schema`; no application-table rows are selected unless the operator explicitly starts selected-column extraction.
+- [x] Replace manual database/table/UNION-count fields with a click-driven database explorer tree and Get Databases / Get Tables / Get Columns actions.
+- [x] Infer a repeatable UNION column count automatically within a fixed twenty-column probe ceiling and locate rendered result columns using distinct canaries.
+- [x] Add explicit confirmation for database metadata enumeration and selected-column data extraction; keep Get Databases disabled until the exact selected finding has completed a successful SQLi assessment with confirmed active evidence. Persist the assessment result on that finding only; findings that share an endpoint/parameter must not inherit one another's database metadata or UNION evidence. After assessment, Get Databases may display a separately validated current-database identifier from supported Boolean/error metadata evidence, or enumerate metadata when verified UNION evidence is available. Tables, columns, and data extraction still require verified UNION result-shape evidence.
+- [x] Add a bounded Dump Data action for operator-selected columns (maximum five columns and 50 rows, repeatable responses).
+- [x] Restore the latest observed non-sensitive GET parameter value when handing a finding to the SQLi workbench.
+- [x] Accept both four-probe and six-probe MySQL error evidence when the DBMS fingerprint is first established during the active probe sequence.
+- [x] Add isolated worker execution, cancellation through the existing worker lifecycle, bounded metadata display, rich explorer probe progress, and request/duration completion reporting.
+- [x] Regression-test a controlled local MariaDB/PHP fixture with a first-row-only page and a dual-query same-parameter page, plus the authorized MySQL `store` lab (`book.php` 7-column UNION metadata/explorer and `bookPerPub.php?pubid=6` dual-query limitation).
+- [ ] Add metadata and dump export/persistence.
+- [ ] Validate against Mutillidae and a second authorized MySQL lab on Kali.
+
+### Milestone D — Database metadata enumeration
+
+- [x] Extend metadata support beyond current database name and version with bounded schema/table/column enumeration.
+- [x] Enumerate accessible database/schema names in `information_schema.schemata`.
+- [x] Enumerate table names within the validated current database/schema.
+- [x] Enumerate column names and data types for a selected table.
+- [ ] Identify primary-key metadata where supported.
+- [ ] Add DBMS-specific adapters and capability declarations.
+- [ ] Handle permission-denied and unsupported metadata paths as explicit outcomes.
+- [ ] Add pagination, cancellation, request budgets, and result caps.
+- [ ] Store structured metadata and dump results separately from vulnerability findings.
+- [ ] Add exportable metadata results with evidence provenance.
+- [ ] Test supported DBMS versions and restricted database users.
+
+**Acceptance criteria:** metadata results are reproducible, bounded, clearly associated with the injection point and DBMS confidence, and do not silently imply access to objects the database user cannot see.
+
+### Milestone E — Stacked-query assessment
+
+- [ ] Add DBMS-specific stacked-query capability detection.
+- [ ] Detect whether the request/driver context can execute multiple statements.
+- [ ] Use controlled non-destructive verification rather than modifying application data.
+- [ ] Separate syntax acceptance from proof of second-statement execution.
+- [ ] Handle response splitting, multi-result behavior, and asynchronous execution differences.
+- [ ] Add strict request limits, timeouts, cancellation, and evidence validation.
+- [ ] Add positive and negative integration fixtures for supported DBMS profiles.
+
+**Acceptance criteria:** SWARM reports stacked-query support only when it has reproducible evidence of a second statement being executed; a syntax error or ordinary response difference is not sufficient.
+
+### Milestone F — Second-order SQLi assessment
+
+- [ ] Add a multi-step workflow model linking input submission to later retrieval.
+- [ ] Let the user identify the input point and the follow-up page/action to observe.
+- [ ] Preserve session continuity and refresh dynamic CSRF tokens.
+- [ ] Correlate a unique test marker across the workflow without persisting secret values.
+- [ ] Compare follow-up responses against controls and baseline observations.
+- [ ] Distinguish stored/reflected content from evidence of SQL execution.
+- [ ] Add repeatability checks, cancellation, and workflow time limits.
+- [ ] Add integration fixtures for delayed execution and negative controls.
+
+**Acceptance criteria:** a second-order result requires evidence that the submitted test input affected a later SQL execution path, not merely that the value was stored or displayed.
+
+### Milestone G — Out-of-band SQLi assessment
+
+- [ ] Define an opt-in callback integration and its configuration lifecycle.
+- [ ] Support unique per-test correlation identifiers.
+- [ ] Support DNS and HTTP interaction evidence through a configured interaction service.
+- [ ] Correlate callbacks to the originating target, request, parameter, and test.
+- [ ] Handle delayed callbacks, polling, expiration, duplicate events, and clock skew.
+- [ ] Prevent one test's callback from being attributed to another.
+- [ ] Store callback metadata and timestamps with minimal retained data.
+- [ ] Add clear configuration health checks and negative controls.
+- [ ] Add tests for delayed, missing, duplicated, and unrelated interactions.
+
+**Acceptance criteria:** an out-of-band result is confirmed only when a unique callback is correlated to the exact test; absence of a callback is reported as inconclusive, not proof of safety.
+
+### Milestone H — Controlled application-record extraction
+
+This milestone follows metadata enumeration and is not part of the current SQLi engine.
+
+- [ ] Require explicit user selection of database/schema, table, and columns.
+- [ ] Show a preview of the exact extraction scope before starting.
+- [ ] Add strict row, byte, time, and request limits with safe defaults.
+- [ ] Support pagination and resumable progress without duplicate rows.
+- [ ] Add cancellation and partial-result handling.
+- [ ] Redact likely secrets and sensitive columns by default.
+- [ ] Keep extracted data separate from ordinary vulnerability findings.
+- [ ] Encrypt sensitive local result storage or avoid persisting raw values unless explicitly enabled.
+- [ ] Add export controls and an audit record of user-selected extraction scope.
+- [ ] Add tests for permission errors, large result sets, truncation, cancellation, and redaction.
+
+**Acceptance criteria:** extraction is explicitly user-directed, bounded, auditable, cancellable, and does not run automatically as a side effect of vulnerability detection.
+
+### Milestone I — General scanner integration
+
+- [ ] Allow the general crawler to submit discovered candidates to specialized assessment engines.
+- [ ] Add configurable, bounded SQLi triage across supported discovered request types.
+- [ ] Keep passive discovery, active testing, and confirmed findings as separate states.
+- [ ] Add XSS engine implementation and verification.
+- [ ] Add CSRF, CORS, traversal, XXE, SSTI, command injection, SSRF, and IDOR modules as independently verified engines.
+- [ ] Add per-module capability declarations so the UI never advertises a placeholder as active.
+- [ ] Deduplicate findings across crawler and dedicated assessment workflows.
+- [ ] Preserve provenance from discovery candidate to request, test, evidence, and finding.
+
+### Milestone J — Reliability, security, and operations
+
+- [ ] Generic worker supervisor and versioned, authenticated local IPC.
+- [ ] One active job plus bounded queue policy, with explicit concurrency controls.
+- [ ] Reliable cancellation and cleanup after crashes or forced termination.
+- [ ] OS-level worker restrictions and credential isolation.
+- [ ] Central authorization/scope revalidation for every module and request.
+- [ ] Evidence redaction and secret-handling review.
+- [ ] Database migration upgrade, downgrade, backup, and recovery tests.
+- [ ] GUI responsiveness tests with large endpoint and finding inventories.
+- [ ] Performance tests for long scans and large result sets.
+- [ ] Dependency, packaging, and reproducible-build checks.
+- [ ] Security review of IPC, local storage, logs, and imported files.
+
+### Milestone K — Reporting and release readiness
+
+- [ ] Assessment summary with scope, timestamps, modules, and coverage.
+- [ ] Findings report with severity, confidence, reproduction steps, and evidence.
+- [ ] Distinguish confirmed, candidate, informational, and false-positive states.
+- [ ] Export formats and redaction controls.
+- [ ] Project-level assessment history and comparison.
+- [ ] Kali Linux clean-install and upgrade validation.
+- [ ] Windows packaging and validation (only after Linux baseline is stable).
+- [ ] User acceptance test plan and release checklist.
+- [ ] Versioned release notes and tagged release.
+
+## Definition of done
+
+A feature is not considered implemented merely because a button, menu item, or placeholder exists. Each feature must meet all applicable conditions:
+
+1. Implementation is integrated into the intended module and shared Core services.
+2. Authorization and scope are enforced before every network request.
+3. Input, output, request count, response size, execution time, and concurrency are bounded.
+4. Sensitive values are not unintentionally persisted or logged.
+5. Positive, negative, malformed-input, timeout, cancellation, and regression tests exist.
+6. Findings distinguish candidates from verified vulnerabilities and include reproducible evidence.
+7. GUI workflows remain responsive and expose progress, failure, and cancellation.
+8. README status is updated only after implementation and tests are complete.
+9. Kali validation is recorded separately from CI results; CI passing does not imply user-environment validation.
+
+## Development and validation
+
+Install the project and development dependencies in the active virtual environment:
 
 ```bash
-git switch main
-git pull --ff-only origin main
 python -m pip install -e ".[dev]"
 ```
 
-Run unit tests:
+Run focused tests:
 
 ```bash
-python -m pytest -v
+python -m pytest tests/unit/test_sql_engine.py -v
+python -m pytest tests/unit/test_sql_dbms.py -v
+python -m pytest tests/unit/test_gui.py -v
 ```
 
-Then probe only your active PortSwigger Academy lab instance or another system you are explicitly authorized to test:
+Run the full suite and dependency check:
 
 ```bash
-python -m swarm.lab_probe \
-  --target "https://your-lab-id.web-security-academy.net/" \
-  --authorization-note "My active PortSwigger Web Security Academy lab instance" \
-  --i-am-authorized
-```
-
-The probe sends exactly one GET request to the exact origin-root URL. It does not crawl, fuzz, submit forms, follow redirects, or attempt exploitation. DNS resolution is pinned to a validated public IP for the connection; TLS certificate verification remains enabled.
-
-Database default: `~/.local/share/swarm/swarm.db`.
-
-Optional local configuration:
-- `SWARM_DATABASE_PATH`
-- `SWARM_HTTP_TIMEOUT_SECONDS` (default 10 seconds, maximum 30)
-- `SWARM_MAX_RESPONSE_BYTES` (default 1 MiB, maximum 10 MiB)
-
-## Security boundaries
-
-The MVP excludes destructive testing, unrestricted data extraction, arbitrary OS command execution, stealth/evasion, and automatic exploitation.
-
-Further work must address credential isolation, browser traffic enforcement, IPC authentication/schema limits, OS-level worker restrictions, evidence redaction, and migration upgrade/downgrade regression coverage before broader scanning is enabled.
-
-SQLite does not provide PostgreSQL-style native RLS. The single-user desktop MVP uses application-layer boundaries. A future multi-user PostgreSQL service would require RLS, least-privilege roles, and carefully constrained SECURITY DEFINER functions where justified.
-
-### Milestone 3: Passive HTML and JavaScript discovery
-
-**Status: HTML and static JavaScript parsers verified in Kali Linux.**
-
-- Parses caller-supplied HTML without making network requests or executing JavaScript.
-- Extracts HTTP(S) links, form actions, methods, and parameter names/types.
-- Honors the first valid HTML base URL and normalizes relative references.
-- Does not retain submitted field values, including password and hidden-field values.
-- Applies input-size and candidate-count bounds.
-- Extracted URLs remain untrusted candidates. The future orchestrator must apply centralized authorization and scope enforcement before any request.
-- HTML parser regression coverage: 13 discovery-specific tests at the HTML-only validation checkpoint.
-- Static JavaScript endpoint extraction recognizes direct quoted URL arguments to `fetch()`, `axios` HTTP methods, and `XMLHttpRequest.open()`; it preserves explicit static `fetch` methods, deduplicates results, and applies a 2 MiB input and 2,000-result cap.
-- JavaScript extraction is heuristic, not a JavaScript interpreter. Dynamic expressions and template literals are ignored; false positives are possible. It performs no execution or network access.
-- Combined Discovery regression coverage: 23 tests passed in Kali Linux. The complete project suite passed with 52 tests and 0 failures; `pip check` reported no broken requirements.
-
-### Milestone 4: Passive robots.txt and sitemap discovery
-
-**Status: Implemented and verified in Kali Linux by the user.**
-
-- Parses caller-supplied robots.txt text without fetching it.
-- Extracts absolute HTTP(S) sitemap declarations and deduplicates them.
-- Groups User-agent declarations with Allow and Disallow path patterns.
-- Does not interpret robots rules as authorization or scope permission.
-- Parses sitemap XML urlset documents and sitemapindex documents, including namespaced XML.
-- Rejects DTD/entity declarations and malformed XML; ignores invalid or non-HTTP(S) location values.
-- Applies bounded input sizes and candidate limits: 512 KiB / 10,000 rules for robots.txt, and 5 MiB / 5,000 locations for sitemap XML.
-- No network requests, crawling, XML external entity resolution, or recursive sitemap fetching are performed.
-- Regression coverage: 34 Discovery tests and 63 project-wide tests passed in Kali Linux; `pip check` reported no broken requirements.
-
-
-
-### Milestone 5: Passive OpenAPI 3.0/3.1 import
-
-**Status: Implemented and user-validated in Kali Linux; focused and full test suites were reported green.**
-
-- Imports caller-supplied OpenAPI 3.0.x and 3.1.x documents in JSON or YAML format.
-- Parses API title/version, server URL templates, paths, HTTP operations, operation IDs, path/query/header/cookie parameters, request-body media types, security schemes, and security requirements.
-- Supports path-level parameters with operation-level overrides and operation/path/root server precedence.
-- Uses PyYAML 6.0.5 with SafeLoader. YAML aliases, duplicate mapping keys, unsafe Python object tags, multiple YAML documents, excessive nesting, and excessive node counts are rejected.
-- JSON duplicate object keys are rejected. JSON/YAML parsing is bounded to 2 MiB, 100,000 nodes, and 64 levels of nesting.
-- Limits include 5,000 paths, 10,000 operations, 1,000 combined parameters per operation, 32 servers, 100 security schemes, and 100 request media types per operation.
-- Local and remote `$ref` values are not resolved. No external document or server URL is fetched; no code is executed.
-- Server URLs and operation paths are untrusted metadata only. They do not grant authorization or scope. Every future request must pass the central authorization and scope checks.
-- OpenAPI 2.0/Swagger is not supported by this milestone.
-
-### Milestone 6: Passive HAR 1.2 import
-
-**Status: Implemented and user-validated in Kali Linux; focused and full test suites reported green.**
-
-- Parses caller-supplied HAR 1.2 JSON offline. It performs no network requests and does not execute imported content.
-- Extracts request method, sanitized URL, request header names, cookie names, query/body parameter names, request content type, response status, and response content type.
-- Removes query-string values from returned URLs; retains parameter names only. Header, cookie, form/body, and response-body values are never copied into result objects.
-- Path segments are preserved and may contain identifiers. Treat all imported URLs as untrusted candidates and enforce centralized authorization and exact scope before any future request.
-- Invalid/non-HTTP URLs and invalid methods are counted as skipped entries. Malformed document structure fails the import instead of silently discarding entries.
-- Limits: 10 MiB input, 5,000 entries, 100,000 JSON nodes, 64 nesting levels, 8,192 characters per URL, 200 header/cookie names, and 256 query/body parameter names per location.
-- Rejects duplicate JSON keys and non-standard JSON constants. Response content, request body text, header values, cookie values, and parameter values are not retained.
-- No HAR network replay, authentication replay, or request scheduling is implemented.
-### Milestone 7: Canonical passive Discovery inventory
-
-**Status: Implemented and user-validated in Kali Linux; focused inventory tests, Discovery regression tests, the full project test suite, and `pip check` were reported green.**
-
-- Merges HTML links/forms, static JavaScript candidates, sitemap locations, OpenAPI operations, and HAR request metadata into one immutable inventory.
-- Deduplicates by URL kind, HTTP method, and normalized URL/path while preserving source provenance.
-- Keeps OpenAPI path templates distinct from absolute request URLs and retains server templates as metadata.
-- Unions parameter names and merges available OpenAPI required/schema metadata without retaining parameter values.
-- Preserves HAR header/cookie names, response status, and request content types without importing captured values.
-- Blanks query-string values in every absolute URL stored in the normalized inventory. URL path segments remain intact and may contain identifiers.
-- Preserves OpenAPI security alternatives, including AND/OR grouping and per-scheme scopes.
-- Enforces an aggregate 20,000-endpoint cap and a 512-parameter-per-endpoint cap. Invalid candidates are counted, not scheduled.
-- This layer performs no network requests, scope authorization, database writes, or request scheduling.
-### Milestone 8: Discovery inventory persistence
-
-**Status: Implemented and user-validated in Kali Linux.**
-
-- Adds Alembic revision `0002_discovery_inventory`; revision `0001_initial` remains unchanged.
-- Persists endpoint candidates under an existing target, with project ownership inherited through the target relationship.
-- Uses a canonical endpoint identity that excludes query strings, so query parameter ordering and newly observed query names do not create duplicate endpoint records.
-- Merges source provenance and parameter metadata across repeated imports; records first-seen and last-seen timestamps.
-- Persists request content types, server templates, operation IDs, request header names, cookie names, response statuses, and OpenAPI security alternatives/scopes.
-- Query-string values are rejected at the persistence boundary; server query values are blanked. Header, cookie, body, and parameter values are not stored.
-- Uses foreign-key cascades from targets through endpoint metadata. Repositories do not commit; the SWARM Core caller owns the transaction. Persistence rejects imports exceeding 20,000 endpoints, 250,000 parameters, 200,000 metadata values, 50,000 security schemes, or 100,000 scopes.
-- Imported endpoints remain untrusted candidates. Persistence does not grant authorization or schedule network requests.
-- SQLite has no native row-level security. The single-user desktop application enforces project/target ownership through Core-controlled repository access and SQLite foreign keys. No SECURITY DEFINER functions are applicable to this SQLite design.
-
-
-### Legacy local-lab adapter
-
-The repository retains the narrowly scoped DVWA boolean-SQLi adapter as a regression fixture for the original live-lab milestone. It is not exposed in the redesigned GUI and is not the general-purpose Scanner or SQL Injection engine. It still requires a local DVWA session cookie when invoked through its legacy CLI. Do not use it as a substitute for the planned general website assessment workflow.
-
-### Milestone 10: Scanner and Findings GUI refactor
-
-**Status: Implemented on `feature/gui-first-assessment`; pending user validation in Kali Linux.**
-
-- Window title: **Security Workflow and Assessment Research Management**.
-- Sidebar branding displays **SWARM** only.
-- Replaces **SQLi Lab** with **Scanner**.
-- Removes the visible Authorization Record, explicit DVWA ownership checkbox, and DVWA cookie input.
-- Scanner target input is labeled **Authorized Target**, with the **SWARM IT** action placed at the right end of the same row.
-- The Scanner activity panel occupies the main workspace and displays each full in-scope request URL immediately before its GET request, then updates that row with the returned HTTP status. The progress indicator and scan status are grouped in a bottom footer.
-- Connects the Scanner action to a spawned, network-only worker. The Core GUI process owns database writes and validates worker results before persistence.
-- Performs bounded same-origin, same-port, path-prefix GET crawling (maximum 25 pages, depth 2, bounded links and response bodies), with DNS pinning and TLS verification. Redirects are manually revalidated and only same-scope destinations are queued; forms are not submitted, and query values are not replayed.
-- Reports actual page progress and completion state in the footer progress bar. Persists HTTP observation metadata and findings through the Core process.
-- Initial active detection coverage is limited to missing HTTP security headers (CSP, HSTS on HTTPS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy). This is not yet a comprehensive vulnerability scanner and does not currently test SQL injection, XSS, authentication, authorization, or business logic.
-- Findings displays a **Full URL** column and supports a right-click context menu: Copy URL, Mark as False Positive, Send to SQL Injection, and Send to XSS. The URL retains the recorded query string for exact manual reproduction.
-- Adds **Clear Findings**, which requires confirmation and permanently deletes all finding records while retaining projects, targets, and observations.
-- Adds Dashboard **Clear**, which requires confirmation and deletes every application data table (projects, targets, authorizations, findings, HTTP observations, and discovery inventory) in one transaction. Alembic migration history and the database schema are retained.
-- While a scan is active, the action changes to **CANCEL**. A Yes/No confirmation defaults to No. Yes terminates the worker and removes the empty project/target/authorization records created for that scan; No leaves the scan running.
-- Adds finding lifecycle status and a sidebar count for findings with status `new`.
-- SQL Injection and XSS open as dedicated assessment workspaces populated with the selected finding context, following the Burp-style handoff model. They are not permanent sidebar entries.
-- Adds Alembic revision `0004_finding_status`; existing findings receive status `new`.
-- The visible authorization form is removed. Internal authorization records remain in the data model for auditability and to preserve the finding-to-authorization relationship.
-
-**Implementation boundary:** the first active Scanner worker is now connected, but its detection coverage is deliberately narrow and requires user validation in Kali. It currently performs GET crawling and HTTP security-header checks only; it does not generate or send SQLi/XSS payloads. Therefore, payload logging and payload-based vulnerability evidence will be supplied by the specialized SQL Injection/XSS engines when those engines are implemented. The current header checks are hardening observations, not proof of exploitable vulnerabilities.
-
-## Product module direction
-
-SWARM will expose separate assessment modules over shared Core services:
-
-1. **SQL Injection Engine (first priority):** independently implemented, SQLMap-like SQL injection assessment. The long-term direction includes boolean-, error-, time-, and UNION-based techniques, DBMS identification, dialect-aware adapters, parameter discovery, and reproducible verification. Each technique and DBMS capability must be implemented and regression-tested before being advertised as supported. The current DVWA adapter is only a fixed local integration test, not a general SQLi engine.
-2. **Web Vulnerability Scanner (separate module):** broader authorized web application assessment from a supplied target. It will use passive discovery and controlled crawling to inventory pages, endpoints, forms, parameters, JavaScript references, and APIs, then run category-specific vulnerability checks. It must not become a monolithic scanner or bypass the SQLi engine's specialized verification.
-
-Both modules share project/target management, authorization, centralized scope enforcement, orchestration, HTTP transport, evidence, findings, and reporting. A discovered SQLi candidate may be handed from the web scanner to the SQLi engine, but every active request remains subject to the same authorization and scope checks. The web scanner is a future module and is not implemented by Milestone 9.
-
-## Not implemented yet
-
-- GUI project/target/authorization management.
-- Generic worker supervisor, versioned/authenticated IPC, cancellation, and job queue.
-- Comprehensive web vulnerability coverage and specialized SQLi/XSS verification.
-- HTTP methods beyond the single GET lab probe.
-- General-purpose evidence management and reporting.
-- General-purpose SQL injection detection beyond the fixed DVWA lab check.
-- Windows packaging and cross-platform validation (deferred; current development is Linux/Kali-first).
-
-Do not treat a planned feature as supported until implementation and tests verify it.
-
-## Development commands
-
-```bash
-python -m swarm
-python -m pytest -v
+python -m pytest -q
 python -m pip check
 ```
 
-Use SWARM only against systems for which explicit authorization has been obtained.
+Launch SWARM:
+
+```bash
+python -m swarm
+```
+
+For branch updates, use the active development branch rather than assuming the default branch:
+
+```bash
+git switch feature/gui-sqli-payload-evidence
+git pull --ff-only origin feature/gui-sqli-payload-evidence
+```
+
+## Current baseline
+
+- Development branch: `feature/gui-sqli-payload-evidence`
+- Latest implementation commit: branch tip after the SQLi metadata/first-row/dual-query hardening commit; see `git log`.
+- Strict two-phase lifecycle is the current scan contract; older concurrent Worker 1/Worker 2 descriptions are superseded.
+- Latest automated full-suite result: `352 passed in 62.78s`, including the controlled MariaDB/PHP SQLi integration fixture (`book.php` first-row-only UNION metadata and `bookPerPub.php` dual-query limitation) and GUI/worker regression tests.
+- Authorized MySQL `store` lab validation: `book.php?bookisbn=...` confirms Boolean/error/time/UNION 7 columns, version/database metadata, and schema/table explorer; `bookPerPub.php?pubid=6` confirms Boolean/error/time while reporting UNION negative and skipping enumeration.
+- Kali VM GUI acceptance confirmation of this latest SQLi build: pending user confirmation.
+
+Update this section whenever the branch baseline or verified test status changes.
