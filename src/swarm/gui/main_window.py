@@ -300,6 +300,8 @@ class MainWindow(QMainWindow):
         self._scan_target_id = None
         self._scan_authorization_id = None
         self._sqli_assessment_parameter = None
+        self._sqli_assessment_finding_id = None
+        self._sqli_assessment_endpoint_identity = None
         self._request_replay_thread = None
         self._request_history: list[str] = []
         self._findings_page = 0
@@ -792,6 +794,7 @@ class MainWindow(QMainWindow):
         self._sqli_context.update({
             "url": request_url, "parameter": parameter, "method": method,
             "form_page_url": form_page_url if isinstance(form_page_url, str) else "",
+            "assessment_verified": "true" if finding.get("assessment_verified") == "true" else "false",
         })
         self.sqli_method.setCurrentText(method if method in {"GET", "POST"} else "GET")
         self.sqli_form_page_url.setText(form_page_url if isinstance(form_page_url, str) else "")
@@ -799,7 +802,7 @@ class MainWindow(QMainWindow):
         self.sqli_parameter.setText(parameter)
         self.sqli_metadata_tree.clear()
         self.sqli_metadata_table.setRowCount(0)
-        recovered_database = finding.get("database_name", "")
+        recovered_database = finding.get("database_name", "") if finding.get("assessment_verified") == "true" else ""
         has_database_metadata = (
             isinstance(recovered_database, str)
             and bool(re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", recovered_database))
@@ -808,9 +811,10 @@ class MainWindow(QMainWindow):
             method == "GET"
             and finding.get("type") == "sql_injection"
             and finding.get("status") == "confirmed"
+            and finding.get("assessment_verified") == "true"
             and bool(finding.get("id") and parameter and request_url)
         )
-        database_action_ready = explorer_ready and (
+        database_action_ready = explorer_ready and finding.get("assessment_verified") == "true" and (
             self._verified_union_column_count(finding) is not None or has_database_metadata
         )
         self.sqli_get_databases_button.setEnabled(database_action_ready)
@@ -867,6 +871,7 @@ class MainWindow(QMainWindow):
             self.sqli_method.currentText() == "GET"
             and context.get("type") == "sql_injection"
             and context.get("status") == "confirmed"
+            and context.get("assessment_verified") == "true"
             and bool(context.get("id") and context.get("parameter"))
             and self._scan_process is None
         )
@@ -938,6 +943,8 @@ class MainWindow(QMainWindow):
                 raise ValueError("Select at least one column under the chosen table before dumping.")
             if not context.get("target_id") or not context.get("id") or not endpoint or not parameter:
                 raise ValueError("Load a SQLi candidate from Findings before using the database explorer.")
+            if context.get("assessment_verified") != "true":
+                raise ValueError("Run and complete SQLi assessment for this exact finding before using Get Databases.")
             union_columns = self._verified_union_column_count(context)
             if union_columns is None:
                 recovered_database = context.get("database_name", "")
@@ -1719,45 +1726,47 @@ class MainWindow(QMainWindow):
                 "method": str(item.data(Qt.ItemDataRole.UserRole + 6) or ""),
                 "database_name": "",
                 "union_columns": "",
+                "assessment_verified": "false",
             }
         target_id = ""
         method = "GET"
         form_page_url = ""
         database_name = ""
         union_columns = 0
+        assessment_verified = False
         with self.database.sessions() as session:
             record = session.get(SecurityFinding, finding_id)
             if record is not None:
                 target_id = str(record.target_id)
-                siblings = session.scalars(
-                    select(SecurityFinding).where(
-                        SecurityFinding.target_id == record.target_id,
-                        SecurityFinding.vulnerability_type == "sql_injection",
-                        SecurityFinding.parameter == record.parameter,
-                    ).order_by(SecurityFinding.created_at.desc()).limit(100)
-                ).all()
-                for sibling in siblings:
-                    try:
-                        evidence = json.loads(sibling.evidence_json or "{}")
-                    except (TypeError, ValueError):
-                        continue
-                    if not isinstance(evidence, dict):
-                        continue
+                try:
+                    evidence = json.loads(record.evidence_json or "{}")
+                except (TypeError, ValueError):
+                    evidence = {}
+                if isinstance(evidence, dict):
                     if evidence.get("method") in {"GET", "POST"}:
                         method = evidence["method"]
-                    if method == "POST" and isinstance(evidence.get("form_page_url"), str):
-                        form_page_url = evidence["form_page_url"]
-                    value = evidence.get("database_name")
-                    if _valid_dbms_database_metadata_evidence(evidence):
-                        database_name = value
+                    candidate_form_page = evidence.get("form_page_url")
+                    if isinstance(candidate_form_page, str):
+                        form_page_url = candidate_form_page
+                    assessment = evidence.get("sqli_assessment")
+                    parts = urlsplit(record.endpoint or "")
+                    endpoint_identity = urlunsplit((
+                        parts.scheme.lower(), parts.netloc.lower(), parts.path or "/", "", ""
+                    ))
                     if (
-                        evidence.get("detection") == "active_union_marker"
-                        and evidence.get("marker_reflected") is True
-                        and isinstance(evidence.get("column_count"), int)
-                        and not isinstance(evidence.get("column_count"), bool)
-                        and 1 <= evidence["column_count"] <= 20
+                        isinstance(assessment, dict)
+                        and assessment.get("verified") is True
+                        and assessment.get("method") == method == "GET"
+                        and assessment.get("parameter") == record.parameter
+                        and assessment.get("endpoint_identity") == endpoint_identity
                     ):
-                        union_columns = evidence["column_count"]
+                        assessment_verified = True
+                        value = assessment.get("database_name")
+                        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", value):
+                            database_name = value
+                        columns = assessment.get("union_columns")
+                        if isinstance(columns, int) and not isinstance(columns, bool) and 1 <= columns <= 20:
+                            union_columns = columns
         return {
             "id": str(finding_id),
             "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
@@ -1769,6 +1778,7 @@ class MainWindow(QMainWindow):
             "form_page_url": form_page_url,
             "database_name": database_name,
             "union_columns": str(union_columns) if union_columns else "",
+            "assessment_verified": "true" if assessment_verified else "false",
         }
 
     def _show_finding_context_menu(self, position) -> None:
@@ -1917,6 +1927,11 @@ class MainWindow(QMainWindow):
             self._sqli_assessment_parameter = None
             return
 
+        endpoint_parts = urlsplit(endpoint)
+        self._sqli_assessment_finding_id = candidate.get("id") or None
+        self._sqli_assessment_endpoint_identity = urlunsplit((
+            endpoint_parts.scheme.lower(), endpoint_parts.netloc.lower(), endpoint_parts.path or "/", "", ""
+        ))
         from swarm.gui.scanner_worker import sqli_assessment_process_entry
         context = multiprocessing.get_context("spawn")
         self._scan_queue = context.Queue(maxsize=16)
@@ -3408,6 +3423,8 @@ class MainWindow(QMainWindow):
         self._scan_target_id = None
         self._scan_authorization_id = None
         self._sqli_assessment_parameter = None
+        self._sqli_assessment_finding_id = None
+        self._sqli_assessment_endpoint_identity = None
         self._sqli_explorer_operation = None
         self.sqli_assess_button.setText("Start SQLi Assessment")
         if hasattr(self, "sqli_get_databases_button"):
