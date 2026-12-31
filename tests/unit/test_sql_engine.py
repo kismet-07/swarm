@@ -383,15 +383,15 @@ def test_mysql_metadata_enumeration_supports_verified_boolean_oracle_without_uni
         if "LENGTH(COALESCE((" in payload:
             threshold = int(re.search(r"\)\)>(\d+)", payload).group(1))
             return response(candidate, true_body if len(schema_value) > threshold else false_body)
-        match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>(\d+)", payload)
+        match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)+>(\d+)", payload)
         if match:
             position, threshold = map(int, match.groups())
             return response(candidate, true_body if ord(schema_value[position - 1]) > threshold else false_body)
-        below = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)<32", payload)
+        below = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)+<32", payload)
         if below:
             position = int(below.group(1))
             return response(candidate, true_body if ord(schema_value[position - 1]) < 32 else false_body)
-        above = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>126", payload)
+        above = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)+>126", payload)
         if above:
             position = int(above.group(1))
             return response(candidate, true_body if ord(schema_value[position - 1]) > 126 else false_body)
