@@ -1464,19 +1464,26 @@ def enumerate_mysql_metadata(
         allowed_pairs = {(true_suffix, false_suffix) for _name, true_suffix, false_suffix in _boolean_pairs(context, "mysql")}
         if (boolean_true_suffix, boolean_false_suffix) not in allowed_pairs:
             raise ValueError("Persisted Boolean syntax does not match a supported assessment predicate pair.")
-        boolean_true_hash = _digest(baseline, selected, selected + boolean_true_suffix)
-        boolean_false_hash = _digest(baseline, selected, selected + boolean_false_suffix)
         # Recheck the exact true/false syntax against this worker's fresh baseline.
-        controls = []
+        baseline_hash = _digest(baseline, selected, selected)
+        control_hashes = []
         for suffix in (boolean_true_suffix, boolean_true_suffix, boolean_false_suffix, boolean_false_suffix):
             candidate = selected + suffix
             observation = request(_make_url(url, parameter, candidate))
             boolean_requests += 1
             report(candidate, boolean_requests, observation)
-            digest = _digest(observation, selected, candidate)
-            controls.append(True if digest == boolean_true_hash else False if digest == boolean_false_hash else None)
-        if controls != [True, True, False, False]:
+            if observation.status_code != baseline.status_code or _body_has_sql_error(
+                observation.body.decode("utf-8", errors="replace")
+            ):
+                raise ValueError("Persisted Boolean response classes did not pass repeatable worker-side verification.")
+            control_hashes.append(_digest(observation, selected, candidate))
+        if (
+            control_hashes[0] != baseline_hash or control_hashes[1] != baseline_hash
+            or control_hashes[2] != control_hashes[3] or control_hashes[2] == baseline_hash
+        ):
             raise ValueError("Persisted Boolean response classes did not pass repeatable worker-side verification.")
+        boolean_true_hash = baseline_hash
+        boolean_false_hash = control_hashes[2]
 
     def boolean_predicate_result(predicate: str) -> bool | None:
         nonlocal boolean_requests, boolean_budget_exhausted
