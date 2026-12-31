@@ -654,8 +654,16 @@ def sqli_assessment_process_entry(
                 for item in findings],
         })
     except Exception as exc:
-        event_queue.put({"type": "error", "error_type": type(exc).__name__, "stage": "sqli_assessment",
-                         "reason": str(exc)[:240] if isinstance(exc, ValueError) else ""})
+        # Preserve actionable transport/runtime diagnostics while redacting
+        # query-string values and any supplied session cookie.
+        reason = str(exc)
+        if cookie_header:
+            reason = reason.replace(cookie_header, "[redacted-cookie]")
+        reason = re.sub(r"([?&][^=&\\s]+)=([^&\\s]*)", r"\\1=[redacted]", reason)
+        event_queue.put({
+            "type": "error", "error_type": type(exc).__name__,
+            "stage": "sqli_assessment", "reason": reason[:240],
+        })
     finally:
         cookie_header = ""
 

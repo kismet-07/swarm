@@ -1123,6 +1123,10 @@ def test_mysql_boolean_dump_extracts_selected_row_with_bounded_oracle():
     )
     assert rows == (("Alice",),)
     assert len(calls) <= 32000
+    assert any(
+        "COALESCE((SELECT CONCAT('1',HEX(CONCAT_WS(" in payload
+        for payload in calls
+    )
 
 
 def test_boolean_current_database_detects_postgresql_without_error_fingerprint():
@@ -1175,7 +1179,8 @@ def test_mysql_dump_marker_extraction_handles_html_split_markers():
     url = "https://example.test/item?id=7"
     observation = response(
         url,
-        b"<div>SWARM_DUMP_BEGIN:</div><span>416c696365</span><i>:SWARM_DUMP_END</i>",
+        b"<div>SWARM_DUMP_</div><span>DUMP_BEGIN:416c</span>"
+        b"<b>696365</b><i>:SWARM_DUMP_</i><em>END</em>",
     )
     assert _mysql_dump_result_value(observation, "7' UNION SELECT marker") == "416c696365"
 
@@ -1203,3 +1208,29 @@ def test_mysql_boolean_dump_reports_unknown_response_class_without_guessing():
             columns=("username",), boolean_true_suffix=" AND 1=1",
             boolean_false_suffix=" AND 1=2", baseline=response(url, baseline_body),
         )
+
+
+
+def test_boolean_oracle_accepts_stable_true_class_distinct_from_baseline():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import assess_get_parameter
+
+    url = "https://example.test/item?id=7"
+    baseline = response(url, b"<html>baseline template</html>")
+    true_body = b"<html>record template with true branch</html>"
+    false_body = b"<html>empty result branch</html>"
+
+    def request(candidate):
+        from urllib.parse import parse_qs, unquote_plus, urlsplit
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if payload.endswith(" AND 1=1"):
+            return response(candidate, true_body)
+        if payload.endswith(" AND 1=2"):
+            return response(candidate, false_body)
+        return response(candidate, baseline.body)
+
+    result = assess_get_parameter(url, "id", baseline, request)
+    assert any(
+        '"detection":"active_boolean_differential"' in finding.evidence_json
+        for finding in result.findings
+    )

@@ -531,3 +531,32 @@ def test_sqli_metadata_worker_uses_generic_boolean_dbms_detection(monkeypatch):
     metadata = next(item for item in received if item.get("type") == "metadata_result")
     assert metadata["database_name"] == "kingdom_gourmet"
     assert metadata["extraction_mode"] == "boolean-postgresql"
+
+
+
+def test_sqli_assessment_worker_exposes_redacted_runtime_error_reason(monkeypatch):
+    import queue
+    from swarm.engines.scanner import engine as scanner_engine
+    from swarm.gui import scanner_worker
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("transport failed for https://example.test/item?id=7&token=secret")
+
+    monkeypatch.setattr(scanner_engine, "fetch_scanner_observation", fail)
+    events = queue.Queue()
+    scanner_worker.sqli_assessment_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "https://example.test/", 1, None,
+        "https://example.test/item?id=7&token=secret", "id", "GET",
+    )
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    error = next(item for item in received if item.get("type") == "error")
+    assert error["error_type"] == "RuntimeError"
+    assert "transport failed" in error["reason"]
+    assert "token=secret" not in error["reason"]
+    assert "token=[redacted]" in error["reason"]
