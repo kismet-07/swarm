@@ -3246,7 +3246,7 @@ class MainWindow(QMainWindow):
                                 assessed_evidence
                             ):
                                 assessed_database_name = assessed_evidence["database_name"]
-                            if detection == "active_boolean_differential":
+                            if detection == "active_boolean_differential" and assessed_item.get("_status") == "confirmed":
                                 true_suffix = assessed_evidence.get("boolean_true_suffix", "")
                                 false_suffix = assessed_evidence.get("boolean_false_suffix", "")
                                 if (
