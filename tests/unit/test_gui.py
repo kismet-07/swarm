@@ -1634,6 +1634,8 @@ def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_se
     window._sqli_context = {
         "id": str(selected_finding_id),
         "target_id": str(target_record.id),
+        "type": "sql_injection",
+        "status": "awaiting_verification",
         "parameter": "bookisbn",
         "assessment_verified": "false",
         "database_name": "",
@@ -1742,6 +1744,7 @@ def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_se
         assert assessment_evidence["union_columns"] == 7
 
     assert window._sqli_context["assessment_verified"] == "true"
+    assert window._sqli_context["status"] == "confirmed"
     assert window._sqli_context["database_name"] == "store"
     assert window._sqli_context["union_columns"] == "7"
 
