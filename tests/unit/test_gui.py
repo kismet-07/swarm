@@ -1101,6 +1101,23 @@ def test_sqli_response_preview_has_headers_body_and_visual_preview_tabs(window):
     assert window.sqli_response_preview.isReadOnly()
 
 
+def test_sqli_workbench_displays_persisted_current_database_metadata(window):
+    window._load_sqli_request({
+        "id": "finding-metadata",
+        "url": "http://127.0.0.1/mutillidae/index.php?id=1",
+        "parameter": "id",
+        "type": "sql_injection",
+        "status": "confirmed",
+        "target_id": "",
+        "method": "GET",
+        "database_name": "mutillidae",
+        "union_columns": "",
+    })
+    assert "current database 'mutillidae'" in window.sqli_result.text()
+    assert "schema/table enumeration still requires verified UNION evidence" in window.sqli_result.text()
+    assert not window.sqli_get_databases_button.isEnabled()
+
+
 def test_sqli_workbench_allows_direct_assessment_without_findings(window, monkeypatch):
     window.target_input.setText("https://example.com/mutillidae/")
     window.sqli_method.setCurrentText("GET")

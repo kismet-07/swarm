@@ -814,6 +814,13 @@ class MainWindow(QMainWindow):
         self.sqli_history.clear()
         self._request_history.clear()
         self.sqli_activity.clear()
+        recovered_database = finding.get("database_name", "")
+        database_note = (
+            f" Persisted DBMS metadata: current database '{recovered_database}'. "
+            "This is database-name evidence only; schema/table enumeration still requires verified UNION evidence."
+            if isinstance(recovered_database, str) and recovered_database else
+            " No validated current-database metadata is stored for this finding."
+        )
         self.sqli_result.setText(
             f"{method} request loaded. Review the endpoint and parameter. "
             + (
@@ -822,6 +829,7 @@ class MainWindow(QMainWindow):
                 if not finding.get("parameter") else
                 "Observed headers/body are not currently retained by the scanner inventory; enter any required request details here."
             )
+            + database_note
         )
         self.pages.setCurrentIndex(2)
         self.page_title.setText("SQL Injection Assessment")
