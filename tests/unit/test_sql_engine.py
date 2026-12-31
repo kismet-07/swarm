@@ -1336,3 +1336,21 @@ def test_mysql_dump_preserves_null_and_empty_column_values():
     from swarm.engines.sql.engine import _decode_mysql_dump_fields
 
     assert _decode_mysql_dump_fields("N:V", 2) == ("[NULL]", "")
+
+
+
+def test_mysql_dump_accepts_large_text_field_within_safety_limit():
+    from swarm.engines.sql.engine import _decode_mysql_dump_fields
+
+    raw = ("news-body-" * 900).encode("utf-8")
+    encoded = "V" + raw.hex()
+    decoded = _decode_mysql_dump_fields(encoded, 1)
+    assert decoded == (raw.decode("utf-8"),)
+
+
+def test_mysql_dump_rejects_field_over_65536_byte_safety_limit():
+    from swarm.engines.sql.engine import _decode_mysql_dump_fields
+
+    raw = b"x" * 65537
+    with pytest.raises(ValueError, match="65536-byte safety limit"):
+        _decode_mysql_dump_fields("V" + raw.hex(), 1)

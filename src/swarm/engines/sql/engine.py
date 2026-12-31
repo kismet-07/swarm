@@ -1404,7 +1404,7 @@ def _mysql_dump_result_value(
     value = "".join(value.split())
     if value == "NO_ROW":
         return value
-    if len(value) > 65536 or not (
+    if len(value) > 262144 or not (
         re.fullmatch(r"(?:N|V[0-9a-fA-F]*)(?::(?:N|V[0-9a-fA-F]*))*", value)
         or re.fullmatch(r"(?:[0-9a-fA-F]{2})+", value)
     ):
@@ -1434,8 +1434,8 @@ def _decode_mysql_dump_fields(encoded: str, column_count: int) -> tuple[str, ...
         if not token.startswith("V") or not re.fullmatch(r"(?:[0-9a-fA-F]{2})*", token[1:]):
             raise ValueError("Dump row contained a malformed column token.")
         raw_hex = token[1:]
-        if len(raw_hex) > 8192:
-            raise ValueError("Dump row field exceeded the 4096-byte safety limit.")
+        if len(raw_hex) > 131072:
+            raise ValueError("Dump row field exceeded the 65536-byte safety limit.")
         raw = bytes.fromhex(raw_hex)
         try:
             value = raw.decode("utf-8")
