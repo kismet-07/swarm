@@ -1076,9 +1076,18 @@ class MainWindow(QMainWindow):
                 raise ValueError("Select at least one column under the chosen table before dumping.")
             if not context.get("target_id") or not context.get("id") or not endpoint or not parameter:
                 raise ValueError("Load a SQLi candidate from Findings before using the database explorer.")
-            if (context.get("assessment_verified") != "true"
-                    or context.get("assessment_session_verified") != "true"):
-                raise ValueError("Run and complete SQLi assessment for this exact finding in the current workbench session before using Get Databases.")
+            context_finding_id = str(context.get("id", ""))
+            if (
+                context.get("assessment_verified") != "true"
+                or context.get("assessment_session_verified") != "true"
+                or not context_finding_id
+                or context_finding_id not in self._sqli_assessment_verified_findings
+                or not self._sqli_context_matches_request(context)
+            ):
+                raise ValueError(
+                    "Run and complete SQLi assessment for this exact finding, endpoint, and parameter "
+                    "in the current workbench session before using the database explorer."
+                )
             union_columns = self._verified_union_column_count(context)
             boolean_true_suffix = context.get("boolean_true_suffix", "")
             boolean_false_suffix = context.get("boolean_false_suffix", "")
