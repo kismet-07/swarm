@@ -231,8 +231,12 @@ def test_sqli_database_explorer_requires_confirmed_finding_and_verified_union_ch
     window._load_sqli_request(candidate)
     assert not window.sqli_get_databases_button.isEnabled()
 
-    # A persisted, repeatable UNION result shape is required as a second gate.
+    # A completed assessment must be bound to this exact finding before
+    # either metadata channel can enable Get Databases.
     candidate["union_columns"] = "7"
+    window._load_sqli_request(candidate)
+    assert not window.sqli_get_databases_button.isEnabled()
+    candidate["assessment_verified"] = "true"
     window._load_sqli_request(candidate)
     assert window.sqli_get_databases_button.isEnabled()
 
@@ -251,11 +255,16 @@ def test_selected_finding_context_reads_union_shape_from_persisted_evidence(wind
     finding_id = _insert_finding(window)
     evidence = {
         "method": "GET",
-        "detection": "active_union_marker",
-        "technique": "union_column_probe",
-        "marker_reflected": True,
-        "payload_values_stored": False,
-        "column_count": 20,
+        "detection": "active_time_delay",
+        "technique": "time_based_blind",
+        "sqli_assessment": {
+            "verified": True,
+            "method": "GET",
+            "endpoint_identity": "/search",
+            "parameter": "q",
+            "database_name": "",
+            "union_columns": 20,
+        },
     }
     with window.database.sessions.begin() as session:
         finding = session.get(SecurityFinding, finding_id)
@@ -1039,6 +1048,7 @@ def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
         # This fixture represents a finding with a repeatably verified UNION
         # result shape; confirmation alone must not enable metadata actions.
         "union_columns": "3",
+        "assessment_verified": "true",
     }
     window._sqli_explorer_operation = "databases"
     window._display_sqli_metadata({
