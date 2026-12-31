@@ -500,7 +500,7 @@ def test_mysql_dump_uses_the_verified_visible_union_result_column():
 
     url = "https://example.test/item?id=7"
     dump_payloads = []
-    encoded = (b"alice\\x1fsecret").hex()
+    encoded = (b"alice\x1fsecret").hex()
 
     def request(candidate):
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
