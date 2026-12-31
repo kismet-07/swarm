@@ -1627,7 +1627,8 @@ def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_se
         )
         session.add(selected_finding)
         session.flush()
-        window._sqli_assessment_finding_id = selected_finding.id
+        selected_finding_id = selected_finding.id
+        window._sqli_assessment_finding_id = selected_finding_id
         window._sqli_assessment_endpoint_identity = "http://127.0.0.1/store/book.php"
 
     window._scan_target = ScannerTarget.from_url("http://127.0.0.1/store/")
@@ -1725,7 +1726,7 @@ def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_se
     })
 
     with window.database.sessions() as session:
-        selected = session.get(SecurityFinding, window._sqli_assessment_finding_id)
+        selected = session.get(SecurityFinding, selected_finding_id)
         assessment_evidence = json.loads(selected.evidence_json)["sqli_assessment"]
         assert selected.status == "confirmed"
         assert assessment_evidence["verified"] is True
