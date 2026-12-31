@@ -839,7 +839,7 @@ class MainWindow(QMainWindow):
         self.sqli_activity.clear()
         database_note = (
             f" Persisted DBMS metadata: current database '{recovered_database}'. "
-            "This is database-name evidence only; schema/table enumeration still requires verified UNION evidence."
+            "The Explorer requires a fresh matching assessment in this workbench session and a verified UNION or Boolean metadata channel."
             if isinstance(recovered_database, str) and recovered_database else
             " No validated current-database metadata is stored for this finding."
         )
