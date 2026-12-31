@@ -589,7 +589,7 @@ class MainWindow(QMainWindow):
             lambda _current, _previous: self._update_sqli_explorer_controls()
         )
         self.sqli_metadata_tree.itemChanged.connect(
-            lambda _item, _column: self._update_sqli_explorer_controls()
+            self._handle_sqli_metadata_item_changed
         )
         tree_layout.addWidget(self.sqli_metadata_tree, 1)
         data_panel = QFrame()
@@ -865,6 +865,59 @@ class MainWindow(QMainWindow):
             return None
         return value
 
+    @staticmethod
+    def _selected_sqli_columns(table_item) -> tuple[str, ...]:
+        """Return only checked, validated column names beneath one table node."""
+        if table_item is None:
+            return ()
+        return tuple(
+            str(table_item.child(index).data(0, Qt.ItemDataRole.UserRole + 1))
+            for index in range(table_item.childCount())
+            if table_item.child(index).data(0, Qt.ItemDataRole.UserRole) == "column"
+            and table_item.child(index).checkState(0) == Qt.CheckState.Checked
+        )
+
+    def _refresh_sqli_column_selection_preview(self, table_item) -> None:
+        """Keep the results pane aligned with the columns currently selected for dumping."""
+        if table_item is None:
+            self.sqli_metadata_table.clearContents()
+            self.sqli_metadata_table.setRowCount(0)
+            return
+        selected = [
+            table_item.child(index)
+            for index in range(table_item.childCount())
+            if table_item.child(index).data(0, Qt.ItemDataRole.UserRole) == "column"
+            and table_item.child(index).checkState(0) == Qt.CheckState.Checked
+        ]
+        self.sqli_metadata_table.clearContents()
+        self.sqli_metadata_table.setColumnCount(2)
+        self.sqli_metadata_table.setHorizontalHeaderLabels(["Selected column", "Type"])
+        self.sqli_metadata_table.setRowCount(len(selected))
+        for row, child in enumerate(selected):
+            self.sqli_metadata_table.setItem(row, 0, QTableWidgetItem(child.text(0)))
+            self.sqli_metadata_table.setItem(row, 1, QTableWidgetItem(child.text(1)))
+
+    def _handle_sqli_metadata_item_changed(self, item, _column: int) -> None:
+        """Refresh dump eligibility and the selected-column preview after a checkbox change."""
+        self._update_sqli_explorer_controls()
+        if (
+            getattr(self, "_sqli_explorer_operation", None) == "columns"
+            and item is not None
+            and item.data(0, Qt.ItemDataRole.UserRole) == "column"
+        ):
+            table_item = item.parent()
+            self._refresh_sqli_column_selection_preview(table_item)
+            selected_count = len(self._selected_sqli_columns(table_item))
+            if selected_count > 5:
+                self.sqli_result.setText(
+                    f"{selected_count} columns selected. Dump Data supports at most 5 columns; uncheck "
+                    "at least one column."
+                )
+            else:
+                self.sqli_result.setText(
+                    f"{selected_count} of {table_item.childCount()} columns selected for dumping."
+                )
+
     def _update_sqli_explorer_controls(self) -> None:
         context = self._sqli_context or {}
         ready = (
@@ -879,13 +932,8 @@ class MainWindow(QMainWindow):
         if kind == "column" and item is not None:
             item = item.parent()
             kind = "table"
-        has_checked_column = bool(
-            item is not None and any(
-                item.child(index).data(0, Qt.ItemDataRole.UserRole) == "column"
-                and item.child(index).checkState(0) == Qt.CheckState.Checked
-                for index in range(item.childCount())
-            )
-        )
+        selected_column_count = len(self._selected_sqli_columns(item)) if item is not None else 0
+        has_valid_column_selection = 1 <= selected_column_count <= 5
         database_name = context.get("database_name", "")
         has_database_metadata = (
             isinstance(database_name, str)
@@ -895,7 +943,7 @@ class MainWindow(QMainWindow):
         self.sqli_get_databases_button.setEnabled(union_ready or (ready and has_database_metadata))
         self.sqli_get_tables_button.setEnabled(union_ready and kind == "database")
         self.sqli_get_columns_button.setEnabled(union_ready and kind == "table")
-        self.sqli_dump_button.setEnabled(union_ready and kind == "table" and has_checked_column)
+        self.sqli_dump_button.setEnabled(union_ready and kind == "table" and has_valid_column_selection)
 
     def _selected_sqli_tree_node(self):
         item = self.sqli_metadata_tree.currentItem()
@@ -930,14 +978,7 @@ class MainWindow(QMainWindow):
         if operation in {"columns", "dump"} and node_kind != "table":
             self.sqli_result.setText("Select a table in the explorer tree first.")
             return
-        selected_columns = ()
-        if operation == "dump" and item is not None:
-            selected_columns = tuple(
-                str(item.child(index).data(0, Qt.ItemDataRole.UserRole + 1))
-                for index in range(item.childCount())
-                if item.child(index).data(0, Qt.ItemDataRole.UserRole) == "column"
-                and item.child(index).checkState(0) == Qt.CheckState.Checked
-            )
+        selected_columns = self._selected_sqli_columns(item) if operation == "dump" else ()
         try:
             if operation == "dump" and not selected_columns:
                 raise ValueError("Select at least one column under the chosen table before dumping.")
@@ -1119,8 +1160,12 @@ class MainWindow(QMainWindow):
                 self.sqli_metadata_table.setItem(index, 0, QTableWidgetItem(name))
                 self.sqli_metadata_table.setItem(index, 1, QTableWidgetItem(data_type))
             selected.setExpanded(True)
-            self.sqli_dump_button.setEnabled(bool(columns))
-            self.sqli_result.setText(f"Column discovery complete: {len(columns)} columns in {table_name}.")
+            self._refresh_sqli_column_selection_preview(selected)
+            self.sqli_dump_button.setEnabled(1 <= len(columns) <= 5)
+            self.sqli_result.setText(
+                f"Column discovery complete: {len(columns)} columns in {table_name}. "
+                f"All {len(columns)} columns are initially selected; uncheck any columns you do not want to dump."
+            )
         self.sqli_activity.append(f"EXPLORER · {operation}: {len(schemas)} databases, {len(tables)} tables, {len(columns)} columns returned.")
 
     def _display_sqli_dump_result(self, event: dict) -> None:
