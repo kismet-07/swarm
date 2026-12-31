@@ -1201,7 +1201,6 @@ class MainWindow(QMainWindow):
                 node.setData(0, Qt.ItemDataRole.UserRole + 1, name)
                 self.sqli_metadata_tree.addTopLevelItem(node)
             self.sqli_metadata_tree.expandAll()
-            self.sqli_get_tables_button.setEnabled(True)
             self.sqli_result.setText(f"Database discovery complete: {len(schemas)} visible databases/schemas.")
         elif operation == "tables":
             selected, kind, selected_name = self._selected_sqli_tree_node()
@@ -1225,7 +1224,6 @@ class MainWindow(QMainWindow):
                 child.setData(0, Qt.ItemDataRole.UserRole + 1, name)
                 parent.addChild(child)
             parent.setExpanded(True)
-            self.sqli_get_columns_button.setEnabled(True)
             self.sqli_result.setText(f"Table discovery complete: {len(tables)} tables in {database_name}.")
         elif operation == "columns":
             selected, kind, table_name = self._selected_sqli_tree_node()
@@ -1252,7 +1250,6 @@ class MainWindow(QMainWindow):
                 self.sqli_metadata_table.setItem(index, 1, QTableWidgetItem(data_type))
             selected.setExpanded(True)
             self._refresh_sqli_column_selection_preview(selected)
-            self.sqli_dump_button.setEnabled(1 <= len(columns) <= 5)
             self.sqli_result.setText(
                 f"Column discovery complete: {len(columns)} columns in {table_name}. "
                 f"All {len(columns)} columns are initially selected; uncheck any columns you do not want to dump."
