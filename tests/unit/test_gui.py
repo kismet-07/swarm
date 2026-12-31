@@ -7,7 +7,7 @@ import multiprocessing
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTreeWidgetItem
 
 from swarm.config import Settings
 from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow, _safe_response_header_value, _safe_preview_html, _safe_integrity_error_detail, _valid_dbms_database_metadata_evidence
@@ -1082,6 +1082,81 @@ def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
     assert table.child(0).checkState(0) == Qt.CheckState.Checked
     assert window.sqli_dump_button.isEnabled()
     assert window.sqli_metadata_table.rowCount() == 2
+
+
+def test_sqli_column_selection_updates_dump_preview_and_selected_columns(window):
+    window._sqli_context = {
+        "id": "finding-selection",
+        "type": "sql_injection",
+        "status": "confirmed",
+        "parameter": "id",
+        "union_columns": "3",
+        "assessment_verified": "true",
+    }
+    window._sqli_explorer_operation = "columns"
+    database = QTreeWidgetItem(["mutillidae", "DATABASE / SCHEMA"])
+    database.setData(0, Qt.ItemDataRole.UserRole, "database")
+    database.setData(0, Qt.ItemDataRole.UserRole + 1, "mutillidae")
+    window.sqli_metadata_tree.addTopLevelItem(database)
+    table = QTreeWidgetItem(["accounts", "TABLE"])
+    table.setData(0, Qt.ItemDataRole.UserRole, "table")
+    table.setData(0, Qt.ItemDataRole.UserRole + 1, "accounts")
+    database.addChild(table)
+    window.sqli_metadata_tree.setCurrentItem(table)
+
+    window._display_sqli_metadata({
+        "database_name": "mutillidae",
+        "schemas": [],
+        "tables": [],
+        "columns": [
+            {"name": "id", "type": "int"},
+            {"name": "username", "type": "varchar(64)"},
+            {"name": "password", "type": "varchar(255)"},
+        ],
+        "evidence": [],
+    })
+    assert window.sqli_metadata_table.rowCount() == 3
+
+    table.child(0).setCheckState(0, Qt.CheckState.Unchecked)
+
+    assert window._selected_sqli_columns(table) == ("username", "password")
+    assert window.sqli_metadata_table.rowCount() == 2
+    assert window.sqli_metadata_table.item(0, 0).text() == "username"
+    assert window.sqli_metadata_table.item(1, 0).text() == "password"
+    assert window.sqli_selected_columns_label.text() == "Selected columns for dump: username, password"
+    assert window.sqli_dump_button.isEnabled()
+    assert "2 of 3 columns selected" in window.sqli_result.text()
+
+
+def test_sqli_dump_button_rejects_more_than_five_selected_columns(window):
+    window._sqli_context = {
+        "id": "finding-selection",
+        "type": "sql_injection",
+        "status": "confirmed",
+        "parameter": "id",
+        "union_columns": "3",
+        "assessment_verified": "true",
+    }
+    window._sqli_explorer_operation = "columns"
+    database = QTreeWidgetItem(["mutillidae", "DATABASE / SCHEMA"])
+    database.setData(0, Qt.ItemDataRole.UserRole, "database")
+    database.setData(0, Qt.ItemDataRole.UserRole + 1, "mutillidae")
+    window.sqli_metadata_tree.addTopLevelItem(database)
+    table = QTreeWidgetItem(["accounts", "TABLE"])
+    table.setData(0, Qt.ItemDataRole.UserRole, "table")
+    table.setData(0, Qt.ItemDataRole.UserRole + 1, "accounts")
+    database.addChild(table)
+    window.sqli_metadata_tree.setCurrentItem(table)
+    window._display_sqli_metadata({
+        "database_name": "mutillidae",
+        "schemas": [],
+        "tables": [],
+        "columns": [{"name": f"column_{index}", "type": "varchar(32)"} for index in range(6)],
+        "evidence": [],
+    })
+
+    assert window._selected_sqli_columns(table) == tuple(f"column_{index}" for index in range(6))
+    assert not window.sqli_dump_button.isEnabled()
 
 
 def test_sqli_dump_result_is_rendered_as_data_grid(window):
