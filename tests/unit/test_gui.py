@@ -272,6 +272,35 @@ def test_sqli_explorer_enables_boolean_metadata_but_not_dump(window):
     assert not window.sqli_dump_button.isEnabled()
 
 
+def test_boolean_metadata_column_results_never_enable_dump_data(window):
+    window._sqli_context = {
+        "id": "finding-boolean-columns", "type": "sql_injection", "status": "confirmed",
+        "parameter": "id", "url": "http://127.0.0.1/item.php?id=1",
+        "assessment_verified": "true", "assessment_session_verified": "true",
+        "dbms": "mysql", "boolean_true_suffix": "' AND '1'='1",
+        "boolean_false_suffix": "' AND '1'='2",
+    }
+    window._sqli_assessment_verified_findings.add("finding-boolean-columns")
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
+    window.sqli_parameter.setText("id")
+    database = QTreeWidgetItem(["store", "DATABASE / SCHEMA"])
+    database.setData(0, Qt.ItemDataRole.UserRole, "database")
+    database.setData(0, Qt.ItemDataRole.UserRole + 1, "store")
+    window.sqli_metadata_tree.addTopLevelItem(database)
+    table = QTreeWidgetItem(["users", "TABLE"])
+    table.setData(0, Qt.ItemDataRole.UserRole, "table")
+    table.setData(0, Qt.ItemDataRole.UserRole + 1, "users")
+    database.addChild(table)
+    window.sqli_metadata_tree.setCurrentItem(table)
+    window._sqli_explorer_operation = "columns"
+    window._display_sqli_metadata({
+        "database_name": "store", "schemas": [], "tables": [],
+        "columns": [{"name": "username", "type": "varchar(64)"}], "evidence": [],
+    })
+    assert window.sqli_get_columns_button.isEnabled()
+    assert not window.sqli_dump_button.isEnabled()
+
+
 def test_persisted_database_name_never_enables_get_databases_without_channel(window):
     window._sqli_context = {
         "id": "finding-historical-db", "type": "sql_injection", "status": "confirmed",
