@@ -7,7 +7,7 @@ import multiprocessing
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTreeWidgetItem
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QSplitter, QTreeWidgetItem
 
 from swarm.config import Settings
 from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow, _safe_response_header_value, _safe_preview_html, _safe_integrity_error_detail, _valid_dbms_database_metadata_evidence
@@ -1247,7 +1247,7 @@ def test_sqli_column_selection_updates_dump_preview_and_selected_columns(window)
     assert window.sqli_metadata_table.rowCount() == 2
     assert window.sqli_metadata_table.item(0, 0).text() == "username"
     assert window.sqli_metadata_table.item(1, 0).text() == "password"
-    assert window.sqli_selected_columns_label.text() == "Selected columns for dump: username, password"
+    assert window.sqli_metadata_table.rowCount() == 2
     assert window.sqli_dump_button.isEnabled()
     assert "2 of 3 columns selected" in window.sqli_result.text()
 
@@ -1286,6 +1286,36 @@ def test_sqli_dump_button_allows_all_enumerated_columns(window):
 
     assert window._selected_sqli_columns(table) == tuple(f"column_{index}" for index in range(6))
     assert window.sqli_dump_button.isEnabled()
+
+
+def test_sqli_page_uses_compact_two_column_layout_and_educational_warning(window):
+    assert window.sqli_assess_button.text() == "Check SQLi"
+    assert window.sqli_dump_button.text() == "Get Data"
+    assert window.sqli_url.maximumHeight() <= 30
+    assert window.sqli_parameter.maximumHeight() <= 30
+    assert window.sqli_cookie.maximumHeight() <= 30
+    assert window.findChild(QSplitter, "sqliWorkspaceSplitter") is not None
+    assert window.findChild(QSplitter, "sqliVerticalWorkspaceSplitter") is not None
+    assert window.findChild(QLabel, "warningPanel") is not None
+    assert not hasattr(window, "sqli_selected_columns_label")
+
+
+def test_sqli_busy_button_uses_cancel_label_and_red_style(window):
+    window._start_sqli_button_loading(window.sqli_assess_button, "Check SQLi", cancellable=True)
+    assert window.sqli_assess_button.text() == "Cancel"
+    assert "background-color: #b42318" in window.sqli_assess_button.styleSheet()
+    assert not window.sqli_busy_indicator.isHidden()
+    window._stop_sqli_button_loading()
+    assert window.sqli_assess_button.text() == "Check SQLi"
+    assert window.sqli_busy_indicator.isHidden()
+
+
+def test_sqli_explorer_busy_button_shows_loading_animation(window):
+    window._start_sqli_button_loading(window.sqli_get_databases_button, "Get Databases")
+    assert not window.sqli_get_databases_button.isEnabled()
+    assert window.sqli_get_databases_button.text().startswith(("◐", "◓", "◑", "◒"))
+    window._stop_sqli_button_loading()
+    assert window.sqli_get_databases_button.text() == "Get Databases"
 
 
 def test_sqli_dump_result_is_rendered_as_data_grid(window):

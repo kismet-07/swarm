@@ -421,7 +421,7 @@ class MainWindow(QMainWindow):
             button.setChecked(name == tool_name)
         self.active_tool = tool_name
         if tool_name == "SQLi":
-            self.tool_status.setText("SQL Injection workbench. Send a discovered endpoint from Findings or edit a request below.")
+            self.tool_status.setText("")
             self.pages.setCurrentIndex(2)
             self.page_title.setText("SQL Injection Assessment")
         else:
@@ -525,104 +525,106 @@ class MainWindow(QMainWindow):
     def _build_sqli_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 8, 0, 0)
-        title = QLabel("SQL Injection Workbench")
-        title.setObjectName("sectionTitle")
-        intro = QLabel("Havij-style SQLi database explorer · SWARM discovers the injection shape and builds each query automatically.")
-        intro.setWordWrap(True)
-        intro.setObjectName("muted")
-        layout.addWidget(title)
-        layout.addWidget(intro)
-
+        layout.setContentsMargins(0, 6, 0, 0)
+        layout.setSpacing(6)
+        warning = QLabel("WARNING: SWARM is intended for educational purposes and authorized security testing only. Use only against systems you own or have explicit permission to assess.")
+        warning.setObjectName("warningPanel")
+        warning.setWordWrap(True)
+        warning.setStyleSheet("padding: 7px 10px; border: 1px solid #b7791f; border-radius: 5px; background-color: #3a2b12; color: #ffe2a8;")
+        layout.addWidget(warning)
+        workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
+        workspace_splitter.setObjectName("sqliWorkspaceSplitter")
+        workspace_splitter.setChildrenCollapsible(False)
         context_card = QFrame()
         context_card.setObjectName("contentCard")
-        context_layout = QVBoxLayout(context_card)
-        context_line = QHBoxLayout()
+        context_layout = QFormLayout(context_card)
+        context_layout.setContentsMargins(10, 10, 10, 10)
+        context_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        context_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.sqli_method = QComboBox()
         self.sqli_method.addItems(["GET", "POST"])
+        self.sqli_method.setMaximumHeight(30)
         self.sqli_url = QLineEdit()
         self.sqli_url.setPlaceholderText("Authorized injection endpoint")
+        self.sqli_url.setMaximumHeight(30)
         self.sqli_parameter = QLineEdit()
         self.sqli_parameter.setPlaceholderText("Injection parameter")
-        context_line.addWidget(self.sqli_method)
-        context_line.addWidget(self.sqli_url, 4)
-        context_line.addWidget(self.sqli_parameter, 1)
-        context_layout.addLayout(context_line)
+        self.sqli_parameter.setMaximumHeight(30)
         self.sqli_cookie = QLineEdit()
         self.sqli_cookie.setPlaceholderText("Optional session Cookie header · memory only")
-        context_layout.addWidget(self.sqli_cookie)
+        self.sqli_cookie.setMaximumHeight(30)
+        context_layout.addRow("Method", self.sqli_method)
+        context_layout.addRow("Endpoint", self.sqli_url)
+        context_layout.addRow("Parameter", self.sqli_parameter)
+        context_layout.addRow("Cookie", self.sqli_cookie)
         self.sqli_method.currentTextChanged.connect(self._update_sqli_method_fields)
-        layout.addWidget(context_card)
-
+        workspace_splitter.addWidget(context_card)
+        explorer_panel = QFrame()
+        explorer_panel.setObjectName("contentCard")
+        explorer_layout = QVBoxLayout(explorer_panel)
+        explorer_layout.setContentsMargins(8, 8, 8, 8)
+        explorer_layout.setSpacing(6)
         toolbar = QHBoxLayout()
-        self.sqli_assess_button = QPushButton("Detect SQLi")
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        toolbar.setSpacing(5)
+        self.sqli_assess_button = QPushButton("Check SQLi")
         self.sqli_assess_button.setObjectName("primaryButton")
         self.sqli_assess_button.clicked.connect(self._handle_sqli_assess_button)
         self.sqli_get_databases_button = QPushButton("Get Databases")
         self.sqli_get_tables_button = QPushButton("Get Tables")
         self.sqli_get_columns_button = QPushButton("Get Columns")
-        self.sqli_dump_button = QPushButton("Dump Data")
+        self.sqli_dump_button = QPushButton("Get Data")
         self.sqli_clear_button = QPushButton("Clear")
         for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setObjectName("secondaryButton")
-        toolbar.addWidget(self.sqli_assess_button)
-        toolbar.addWidget(self.sqli_get_databases_button)
-        toolbar.addWidget(self.sqli_get_tables_button)
-        toolbar.addWidget(self.sqli_get_columns_button)
-        toolbar.addWidget(self.sqli_dump_button)
-        toolbar.addStretch()
+            button.setMinimumWidth(82)
+        self.sqli_clear_button.setObjectName("secondaryButton")
+        for button in (self.sqli_assess_button, self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
+            toolbar.addWidget(button, 1)
         toolbar.addWidget(self.sqli_clear_button)
-        layout.addLayout(toolbar)
+        explorer_layout.addLayout(toolbar)
+        self.sqli_busy_indicator = QProgressBar()
+        self.sqli_busy_indicator.setObjectName("sqliBusyIndicator")
+        self.sqli_busy_indicator.setRange(0, 0)
+        self.sqli_busy_indicator.setTextVisible(False)
+        self.sqli_busy_indicator.setFixedHeight(7)
+        self.sqli_busy_indicator.setMaximumWidth(110)
+        self.sqli_busy_indicator.hide()
+        explorer_layout.addWidget(self.sqli_busy_indicator)
+        explorer_layout.addWidget(QLabel("DATABASES / TABLES / COLUMNS"))
+        self.sqli_metadata_tree = QTreeWidget()
+        self.sqli_metadata_tree.setObjectName("sqliMetadataTree")
+        self.sqli_metadata_tree.setHeaderLabels(["Database / Table / Column", "Details"])
+        self.sqli_metadata_tree.setAlternatingRowColors(True)
+        self.sqli_metadata_tree.currentItemChanged.connect(lambda _current, _previous: self._update_sqli_explorer_controls())
+        self.sqli_metadata_tree.itemChanged.connect(self._handle_sqli_metadata_item_changed)
+        explorer_layout.addWidget(self.sqli_metadata_tree, 1)
+        workspace_splitter.addWidget(explorer_panel)
+        workspace_splitter.setStretchFactor(0, 2)
+        workspace_splitter.setStretchFactor(1, 5)
+        workspace_splitter.setSizes([360, 850])
         self.sqli_get_databases_button.clicked.connect(lambda: self._start_sqli_explorer("databases"))
         self.sqli_get_tables_button.clicked.connect(lambda: self._start_sqli_explorer("tables"))
         self.sqli_get_columns_button.clicked.connect(lambda: self._start_sqli_explorer("columns"))
         self.sqli_dump_button.clicked.connect(lambda: self._start_sqli_explorer("dump"))
         self.sqli_clear_button.clicked.connect(self._clear_sqli_request)
-        # Editing the request must revoke visible Explorer eligibility immediately;
-        # the launch-time guard remains as a second enforcement boundary.
         self.sqli_url.textChanged.connect(lambda _value: self._update_sqli_explorer_controls())
         self.sqli_parameter.textChanged.connect(lambda _value: self._update_sqli_explorer_controls())
         for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setEnabled(False)
-
-        explorer_splitter = QSplitter(Qt.Orientation.Horizontal)
-        explorer_splitter.setObjectName("sqliWorkspaceSplitter")
-        explorer_splitter.setChildrenCollapsible(False)
-        tree_panel = QFrame()
-        tree_panel.setObjectName("contentCard")
-        tree_layout = QVBoxLayout(tree_panel)
-        tree_layout.addWidget(QLabel("DATABASES / TABLES / COLUMNS"))
-        self.sqli_metadata_tree = QTreeWidget()
-        self.sqli_metadata_tree.setObjectName("sqliMetadataTree")
-        self.sqli_metadata_tree.setHeaderLabels(["Database / Table / Column", "Details"])
-        self.sqli_metadata_tree.setAlternatingRowColors(True)
-        self.sqli_metadata_tree.currentItemChanged.connect(
-            lambda _current, _previous: self._update_sqli_explorer_controls()
-        )
-        self.sqli_metadata_tree.itemChanged.connect(
-            self._handle_sqli_metadata_item_changed
-        )
-        tree_layout.addWidget(self.sqli_metadata_tree, 1)
         data_panel = QFrame()
         data_panel.setObjectName("contentCard")
         data_layout = QVBoxLayout(data_panel)
+        data_layout.setContentsMargins(8, 8, 8, 8)
         data_layout.addWidget(QLabel("RESULTS / DUMP DATA"))
-        self.sqli_selected_columns_label = QLabel("Selected columns for dump: none")
-        self.sqli_selected_columns_label.setObjectName("sqliSelectedColumns")
-        self.sqli_selected_columns_label.setWordWrap(True)
-        data_layout.addWidget(self.sqli_selected_columns_label)
         self.sqli_metadata_table = QTableWidget(0, 0)
         self.sqli_metadata_table.setObjectName("sqliMetadataResults")
         self.sqli_metadata_table.setAlternatingRowColors(True)
         self.sqli_metadata_table.horizontalHeader().setStretchLastSection(True)
+        self.sqli_metadata_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.sqli_metadata_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.sqli_metadata_table.setMinimumHeight(180)
         data_layout.addWidget(self.sqli_metadata_table, 1)
-        explorer_splitter.addWidget(tree_panel)
-        explorer_splitter.addWidget(data_panel)
-        explorer_splitter.setStretchFactor(0, 2)
-        explorer_splitter.setStretchFactor(1, 3)
-        explorer_splitter.setSizes([380, 650])
-        layout.addWidget(explorer_splitter, 1)
-
         self.sqli_lower_tabs = QTabWidget()
         activity_page = QWidget()
         activity_layout = QVBoxLayout(activity_page)
@@ -634,7 +636,7 @@ class MainWindow(QMainWindow):
         self.sqli_activity.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         self.sqli_activity.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.sqli_activity.setPlaceholderText("Scan activity logs")
-        self.sqli_activity.setMinimumHeight(110)
+        self.sqli_activity.setMinimumHeight(65)
         activity_layout.addWidget(self.sqli_activity, 1)
         self.sqli_lower_tabs.addTab(activity_page, "Activity")
         response_page = QWidget()
@@ -660,7 +662,6 @@ class MainWindow(QMainWindow):
         self.sqli_response_tabs.addTab(self.sqli_response_preview, "Preview")
         response_layout.addWidget(self.sqli_response_tabs)
         self.sqli_lower_tabs.addTab(response_page, "HTTP Response")
-
         advanced_page = QWidget()
         advanced_layout = QVBoxLayout(advanced_page)
         self.sqli_form_page_url = QLineEdit()
@@ -681,21 +682,76 @@ class MainWindow(QMainWindow):
         self.sqli_send_button = QPushButton("Send Manual Request")
         self.sqli_send_button.clicked.connect(self._send_sqli_request)
         advanced_layout.addWidget(self.sqli_send_button)
-        self.sqli_history = QListWidget()
-        self.sqli_history.setMaximumHeight(70)
-        advanced_layout.addWidget(QLabel("Recent request history · metadata only"))
-        advanced_layout.addWidget(self.sqli_history)
-        self.sqli_lower_tabs.addTab(advanced_page, "Advanced Request")
-        layout.addWidget(self.sqli_lower_tabs)
-        self.sqli_result = QLabel("Load an authorized SQLi candidate from Findings, then click Detect SQLi or Get Databases.")
+        self.sqli_lower_tabs.addTab(advanced_page, "Request Editor")
+        vertical_splitter = QSplitter(Qt.Orientation.Vertical)
+        vertical_splitter.setObjectName("sqliVerticalWorkspaceSplitter")
+        vertical_splitter.setChildrenCollapsible(False)
+        vertical_splitter.addWidget(workspace_splitter)
+        vertical_splitter.addWidget(data_panel)
+        vertical_splitter.addWidget(self.sqli_lower_tabs)
+        vertical_splitter.setStretchFactor(0, 2)
+        vertical_splitter.setStretchFactor(1, 5)
+        vertical_splitter.setStretchFactor(2, 1)
+        vertical_splitter.setSizes([230, 430, 115])
+        layout.addWidget(vertical_splitter, 1)
+        self._sqli_busy_button = None
+        self._sqli_busy_label = ""
+        self._sqli_busy_frame = 0
+        self._sqli_busy_cancellable = False
+        self._sqli_button_animation_timer = QTimer(self)
+        self._sqli_button_animation_timer.setInterval(120)
+        self._sqli_button_animation_timer.timeout.connect(self._animate_sqli_busy_button)
+        self.sqli_result = QLabel("")
         self.sqli_result.setObjectName("statusPanel")
         self.sqli_result.setWordWrap(True)
-        # Completion and progress details are already retained in Activity logs.
-        # Keep the label as an internal status sink, but do not render a duplicate footer.
         self._sqli_context: dict[str, str] | None = None
         self._sqli_explorer_operation = None
         self._update_sqli_method_fields(self.sqli_method.currentText())
         return page
+
+    def _animate_sqli_busy_button(self) -> None:
+        if self._sqli_busy_button is None:
+            return
+        if self._sqli_busy_cancellable:
+            self._sqli_busy_button.setText("Cancel")
+            return
+        frames = ("◐", "◓", "◑", "◒")
+        self._sqli_busy_button.setText(f"{frames[self._sqli_busy_frame % len(frames)]} {self._sqli_busy_label}")
+        self._sqli_busy_frame += 1
+
+    def _start_sqli_button_loading(self, button: QPushButton, label: str, *, cancellable: bool = False) -> None:
+        self._sqli_busy_button = button
+        self._sqli_busy_label = label
+        self._sqli_busy_frame = 0
+        self._sqli_busy_cancellable = cancellable
+        if cancellable:
+            button.setText("Cancel")
+            button.setEnabled(True)
+            button.setStyleSheet("background-color: #b42318; color: white; border: 1px solid #8f1d16;")
+        else:
+            button.setEnabled(False)
+            self._animate_sqli_busy_button()
+        self.sqli_busy_indicator.show()
+        self._sqli_button_animation_timer.start()
+
+    def _stop_sqli_button_loading(self) -> None:
+        self._sqli_button_animation_timer.stop()
+        self.sqli_busy_indicator.hide()
+        if self._sqli_busy_button is not None and not self._sqli_busy_cancellable:
+            labels = {
+                self.sqli_get_databases_button: "Get Databases",
+                self.sqli_get_tables_button: "Get Tables",
+                self.sqli_get_columns_button: "Get Columns",
+                self.sqli_dump_button: "Get Data",
+            }
+            self._sqli_busy_button.setText(labels.get(self._sqli_busy_button, self._sqli_busy_label))
+            self._sqli_busy_button.setEnabled(True)
+        self._sqli_busy_button = None
+        self._sqli_busy_label = ""
+        self._sqli_busy_cancellable = False
+        self.sqli_assess_button.setStyleSheet("")
+        self.sqli_assess_button.setText("Check SQLi")
+
     def _update_sqli_method_fields(self, method: str) -> None:
         self.sqli_post_fields.setVisible(method == "POST")
         self._update_sqli_explorer_controls()
@@ -910,9 +966,9 @@ class MainWindow(QMainWindow):
     def _refresh_sqli_column_selection_preview(self, table_item) -> None:
         """Keep the results pane aligned with the columns currently selected for dumping."""
         if table_item is None:
-            self.sqli_selected_columns_label.setText("Selected columns for dump: none")
             self.sqli_metadata_table.clearContents()
             self.sqli_metadata_table.setRowCount(0)
+            self.sqli_metadata_table.setColumnCount(0)
             return
         selected = [
             table_item.child(index)
@@ -920,10 +976,6 @@ class MainWindow(QMainWindow):
             if table_item.child(index).data(0, Qt.ItemDataRole.UserRole) == "column"
             and table_item.child(index).checkState(0) == Qt.CheckState.Checked
         ]
-        names = [child.text(0) for child in selected]
-        self.sqli_selected_columns_label.setText(
-            "Selected columns for dump: " + (", ".join(names) if names else "none")
-        )
         self.sqli_metadata_table.clearContents()
         self.sqli_metadata_table.setColumnCount(2)
         self.sqli_metadata_table.setHorizontalHeaderLabels(["Selected column", "Type"])
@@ -1177,6 +1229,13 @@ class MainWindow(QMainWindow):
         self.sqli_metadata_tree.setEnabled(False)
         for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setEnabled(False)
+        busy_button, busy_label = {
+            "databases": (self.sqli_get_databases_button, "Get Databases"),
+            "tables": (self.sqli_get_tables_button, "Get Tables"),
+            "columns": (self.sqli_get_columns_button, "Get Columns"),
+            "dump": (self.sqli_dump_button, "Get Data"),
+        }[operation]
+        self._start_sqli_button_loading(busy_button, busy_label)
         try:
             self._scan_process.start()
             credential_receiver.close()
@@ -1414,6 +1473,9 @@ class MainWindow(QMainWindow):
         return summary[:1400]
 
     def _clear_sqli_request(self) -> None:
+        if self._scan_process is not None:
+            self.sqli_result.setText("Wait for the active SQLi assessment or Explorer operation to finish before clearing the request.")
+            return
         if self._request_replay_thread is not None and self._request_replay_thread.isRunning():
             self.sqli_result.setText("Wait for the current manual request to finish before clearing the request.")
             return
@@ -1430,7 +1492,9 @@ class MainWindow(QMainWindow):
         self.sqli_metadata_table.setRowCount(0)
         for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setEnabled(False)
-        self.sqli_assess_button.setText("Start SQLi Assessment")
+        if hasattr(self, "_sqli_button_animation_timer"):
+            self._stop_sqli_button_loading()
+        self.sqli_assess_button.setText("Check SQLi")
         self.sqli_assess_button.setEnabled(True)
 
     def _send_sqli_request(self) -> None:
@@ -2155,8 +2219,7 @@ class MainWindow(QMainWindow):
                if method == "POST" else "Maximum: bounded GET verification probes.")
         )
         self.sqli_activity.append("Starting isolated SQLi assessment worker...")
-        self.sqli_assess_button.setText("CANCEL ASSESSMENT")
-        self.sqli_assess_button.setEnabled(True)
+        self._start_sqli_button_loading(self.sqli_assess_button, "Check SQLi", cancellable=True)
         try:
             self._scan_process.start()
             credential_receiver.close()
@@ -3716,7 +3779,9 @@ class MainWindow(QMainWindow):
         self._sqli_assessment_finding_id = None
         self._sqli_assessment_endpoint_identity = None
         self._sqli_explorer_operation = None
-        self.sqli_assess_button.setText("Start SQLi Assessment")
+        if hasattr(self, "_sqli_button_animation_timer"):
+            self._stop_sqli_button_loading()
+        self.sqli_assess_button.setText("Check SQLi")
         if hasattr(self, "sqli_get_databases_button"):
             self.sqli_metadata_tree.setEnabled(True)
             self._update_sqli_explorer_controls()

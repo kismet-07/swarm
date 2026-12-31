@@ -612,6 +612,20 @@ git pull --ff-only origin feature/gui-sqli-payload-evidence
 
 This section records observed behavior separately from automated test status. Do not treat a passing CI run as proof that every authorized lab works.
 
+### SQLi Workbench GUI refresh
+
+- [x] Remove the redundant SQLi workbench instructional/status line and the in-page "SQL Injection Workbench" heading.
+- [x] Replace the product-comparison tagline with an educational-purpose and authorized-testing warning.
+- [x] Compact the method, endpoint, parameter, and optional cookie inputs in a left-side request panel.
+- [x] Move the DATABASES / TABLES / COLUMNS explorer and its actions to the right-side panel.
+- [x] Keep the five primary actions together: Check SQLi, Get Databases, Get Tables, Get Columns, and Get Data.
+- [x] Rename the assessment action to Check SQLi; while an assessment runs, the same button reads Cancel and uses a red danger style.
+- [x] Remove the "Selected columns for dump" text summary.
+- [x] Give RESULTS / DUMP DATA a separate, vertically resizable pane with table scrollbars for large result sets.
+- [x] Reduce the Activity pane's minimum height so the results grid has more room.
+- [x] Add an indeterminate loading indicator and animated busy state to the active Explorer action button.
+- [ ] Validate the refreshed SQLi layout and busy/cancel states in the Kali GUI at common window sizes; automated GUI tests do not replace visual acceptance.
+
 ### SQLi Explorer and data extraction
 
 - [x] Remove the arbitrary five-column GUI/engine mismatch. The UI supports up to 100 selected columns.
