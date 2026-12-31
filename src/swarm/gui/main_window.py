@@ -596,6 +596,10 @@ class MainWindow(QMainWindow):
         data_panel.setObjectName("contentCard")
         data_layout = QVBoxLayout(data_panel)
         data_layout.addWidget(QLabel("RESULTS / DUMP DATA"))
+        self.sqli_selected_columns_label = QLabel("Selected columns for dump: none")
+        self.sqli_selected_columns_label.setObjectName("sqliSelectedColumns")
+        self.sqli_selected_columns_label.setWordWrap(True)
+        data_layout.addWidget(self.sqli_selected_columns_label)
         self.sqli_metadata_table = QTableWidget(0, 0)
         self.sqli_metadata_table.setObjectName("sqliMetadataResults")
         self.sqli_metadata_table.setAlternatingRowColors(True)
@@ -880,6 +884,7 @@ class MainWindow(QMainWindow):
     def _refresh_sqli_column_selection_preview(self, table_item) -> None:
         """Keep the results pane aligned with the columns currently selected for dumping."""
         if table_item is None:
+            self.sqli_selected_columns_label.setText("Selected columns for dump: none")
             self.sqli_metadata_table.clearContents()
             self.sqli_metadata_table.setRowCount(0)
             return
@@ -889,6 +894,10 @@ class MainWindow(QMainWindow):
             if table_item.child(index).data(0, Qt.ItemDataRole.UserRole) == "column"
             and table_item.child(index).checkState(0) == Qt.CheckState.Checked
         ]
+        names = [child.text(0) for child in selected]
+        self.sqli_selected_columns_label.setText(
+            "Selected columns for dump: " + (", ".join(names) if names else "none")
+        )
         self.sqli_metadata_table.clearContents()
         self.sqli_metadata_table.setColumnCount(2)
         self.sqli_metadata_table.setHorizontalHeaderLabels(["Selected column", "Type"])
