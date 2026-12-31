@@ -239,8 +239,8 @@ def test_sqli_database_explorer_requires_confirmed_finding_and_verified_union_ch
     candidate["assessment_verified"] = "true"
     window._load_sqli_request(candidate)
     assert not window.sqli_get_databases_button.isEnabled()
-    window._sqli_context["assessment_session_verified"] = "true"
-    window._update_sqli_explorer_controls()
+    window._sqli_assessment_verified_findings.add("finding-1")
+    window._load_sqli_request(candidate)
     assert window.sqli_get_databases_button.isEnabled()
 
 
