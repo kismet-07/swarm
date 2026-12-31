@@ -560,3 +560,46 @@ def test_sqli_assessment_worker_exposes_redacted_runtime_error_reason(monkeypatc
     assert "transport failed" in error["reason"]
     assert "token=secret" not in error["reason"]
     assert "token=[redacted]" in error["reason"]
+
+
+
+def test_sqli_metadata_worker_routes_mysql_error_channel_to_database_only(monkeypatch):
+    import queue
+    from swarm.engines.scanner import engine as scanner_engine
+    from swarm.engines.sql import engine as sql_engine
+    from swarm.engines.sql.engine import MySQLMetadataResult
+    from swarm.gui import scanner_worker
+
+    endpoint = "http://127.0.0.1/item.php?id=7"
+    baseline = _response(endpoint, b"<html>record</html>")
+    monkeypatch.setattr(
+        scanner_engine, "fetch_scanner_observation",
+        lambda target, url, settings, cookie=None: baseline,
+    )
+    captured = {}
+
+    def fake_error_database(url, parameter, request, **kwargs):
+        captured.update(kwargs)
+        return MySQLMetadataResult(
+            database_name="pem_lab", schemas=("pem_lab",), tables=(),
+            columns=(), evidence=({"channel": "error-based"},),
+            extraction_mode="error-mysql",
+        )
+
+    monkeypatch.setattr(sql_engine, "enumerate_mysql_error_database", fake_error_database)
+    events = queue.Queue()
+    scanner_worker.sqli_metadata_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/", endpoint, "id", "databases",
+        error_dbms="mysql",
+    )
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    metadata = next(item for item in received if item.get("type") == "metadata_result")
+    assert metadata["database_name"] == "pem_lab"
+    assert metadata["extraction_mode"] == "error-mysql"
+    assert metadata["tables"] == []

@@ -1234,3 +1234,30 @@ def test_boolean_oracle_accepts_stable_true_class_distinct_from_baseline():
         '"detection":"active_boolean_differential"' in finding.evidence_json
         for finding in result.findings
     )
+
+
+
+def test_mysql_error_database_channel_repeats_and_decodes_only_current_database():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import enumerate_mysql_error_database
+
+    url = "https://example.test/item?id=7"
+    database_hex = "73746f7265"
+    calls = []
+
+    def request(candidate):
+        calls.append(candidate)
+        return response(
+            candidate,
+            f"XPATH syntax error: '~SWARM_ERR_BEGIN:{database_hex}:SWARM_ERR_END'".encode(),
+        )
+
+    result = enumerate_mysql_error_database(
+        url, "id", request, baseline=response(url, b"<html>record</html>"),
+    )
+    assert result.database_name == "store"
+    assert result.schemas == ("store",)
+    assert result.tables == ()
+    assert result.columns == ()
+    assert result.extraction_mode == "error-mysql"
+    assert len(calls) == 2

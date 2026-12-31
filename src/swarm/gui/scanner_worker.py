@@ -677,6 +677,7 @@ def sqli_metadata_process_entry(
     boolean_true_suffix: str | None = None,
     boolean_false_suffix: str | None = None,
     boolean_dbms: str | None = None,
+    error_dbms: str | None = None,
 ) -> None:
     """Run explicitly requested, bounded MySQL information_schema enumeration."""
     cookie_header = ""
@@ -701,9 +702,14 @@ def sqli_metadata_process_entry(
             and boolean_true_suffix.isascii() and boolean_false_suffix.isascii()
             and not any(ord(ch) < 0x20 for ch in boolean_true_suffix + boolean_false_suffix)
         )
-        if not union_ready and not boolean_ready:
+        error_ready = error_dbms == "mysql"
+        if not union_ready and not boolean_ready and not error_ready:
             raise ValueError(
-                "The explorer worker requires verified UNION shape or persisted repeatable Boolean assessment evidence."
+                "The explorer worker requires verified UNION, Boolean, or MySQL error-channel assessment evidence."
+            )
+        if error_ready and not union_ready and not boolean_ready and operation != "databases":
+            raise ValueError(
+                "The verified MySQL error channel supports current-database identification only."
             )
         if operation == "dump" and not union_ready and not (boolean_ready and boolean_dbms == "mysql"):
             raise ValueError("Dump Data requires a verified UNION or MySQL Boolean extraction channel.")
@@ -756,7 +762,15 @@ def sqli_metadata_process_entry(
         else:
             if operation not in {"databases", "tables", "columns"}:
                 raise ValueError("Unsupported SQLi explorer operation.")
-            if boolean_ready and not union_ready and boolean_dbms != "mysql":
+            if error_ready and not union_ready and not boolean_ready:
+                if operation != "databases":
+                    raise ValueError("The verified MySQL error channel supports current-database identification only.")
+                from swarm.engines.sql.engine import enumerate_mysql_error_database
+                result = enumerate_mysql_error_database(
+                    endpoint_url, parameter, request, baseline=baseline,
+                    probe_callback=report_probe,
+                )
+            elif boolean_ready and not union_ready and boolean_dbms != "mysql":
                 if operation != "databases":
                     raise ValueError("This Boolean-blind DBMS profile currently supports current-database identification only.")
                 from swarm.engines.sql.engine import enumerate_boolean_current_database

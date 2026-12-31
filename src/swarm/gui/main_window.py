@@ -1029,7 +1029,8 @@ class MainWindow(QMainWindow):
             and isinstance(context.get("boolean_false_suffix"), str)
             and bool(context.get("boolean_false_suffix"))
         )
-        metadata_ready = union_ready or boolean_ready
+        error_ready = ready and context.get("error_dbms") == "mysql"
+        metadata_ready = union_ready or boolean_ready or error_ready
         self.sqli_get_databases_button.setEnabled(metadata_ready)
         mysql_metadata_ready = union_ready or (boolean_ready and context.get("dbms") == "mysql")
         self.sqli_get_tables_button.setEnabled(mysql_metadata_ready and kind == "database")
@@ -1094,11 +1095,15 @@ class MainWindow(QMainWindow):
                 isinstance(boolean_true_suffix, str) and bool(boolean_true_suffix)
                 and isinstance(boolean_false_suffix, str) and bool(boolean_false_suffix)
             )
-            if union_columns is None and not boolean_ready:
+            error_dbms = context.get("error_dbms") if context.get("error_dbms") == "mysql" else ""
+            error_ready = bool(error_dbms)
+            if union_columns is None and not boolean_ready and not error_ready:
                 raise ValueError(
-                    "This finding has neither a verified UNION shape nor a repeatable Boolean extraction channel. "
-                    "Database/schema enumeration is unavailable."
+                    "This finding has neither a verified UNION, Boolean, nor MySQL error extraction channel. "
+                    "Database identification is unavailable."
                 )
+            if error_ready and union_columns is None and not boolean_ready and operation != "databases":
+                raise ValueError("The verified MySQL error channel supports current-database identification only.")
             if operation == "dump" and union_columns is None and not (boolean_ready and context.get("dbms") == "mysql"):
                 raise ValueError("Dump Data requires a verified UNION or repeatable MySQL Boolean extraction channel.")
             if self.sqli_method.currentText() != "GET":
@@ -1132,7 +1137,7 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self, "Confirm SQLi database enumeration",
             f"Run {operation} enumeration against {scope} at {endpoint}? "
-            "SWARM will reverify the persisted UNION or Boolean response evidence, then use bounded metadata queries.",
+            "SWARM will independently reverify the stored extraction channel. MySQL error-based mode returns only the current database identifier.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1151,11 +1156,15 @@ class MainWindow(QMainWindow):
             args=(self._scan_queue, self.settings.model_dump(mode="python"), target_url, endpoint, parameter,
                   operation, database_name, table_name, selected_columns, credential_receiver,
                   self._verified_union_column_count(context), self._verified_union_quote_style(context),
-                  boolean_true_suffix, boolean_false_suffix, context.get("dbms")),
+                  boolean_true_suffix, boolean_false_suffix, context.get("dbms"), error_dbms),
             name="swarm-sqli-database-explorer", daemon=True,
         )
         self.sqli_activity.append(f"EXPLORER · Starting {operation} enumeration for {scope}...")
-        if union_columns is None:
+        if union_columns is None and error_ready and not boolean_ready:
+            self.sqli_activity.append(
+                "EXPLORER · Channel: MySQL error-based extraction; current database identification only."
+            )
+        elif union_columns is None and boolean_ready:
             self.sqli_activity.append(
                 "EXPLORER · Channel: repeatably verified Boolean-blind extraction; any data dump is bounded to 10 rows."
             )
@@ -1878,6 +1887,7 @@ class MainWindow(QMainWindow):
         boolean_true_suffix = ""
         boolean_false_suffix = ""
         assessment_dbms = ""
+        assessment_error_dbms = ""
         assessment_verified = False
         with self.database.sessions() as session:
             record = session.get(SecurityFinding, finding_id)
@@ -1918,6 +1928,8 @@ class MainWindow(QMainWindow):
                         candidate_true_suffix = assessment.get("boolean_true_suffix", "")
                         candidate_false_suffix = assessment.get("boolean_false_suffix", "")
                         candidate_dbms = assessment.get("dbms", "")
+                        candidate_error_dbms = assessment.get("error_dbms", "")
+                        assessment_error_dbms = candidate_error_dbms if candidate_error_dbms == "mysql" else ""
                         if (
                             isinstance(candidate_true_suffix, str) and isinstance(candidate_false_suffix, str)
                             and 0 < len(candidate_true_suffix) <= 96 and 0 < len(candidate_false_suffix) <= 96
@@ -1941,6 +1953,7 @@ class MainWindow(QMainWindow):
             "union_quote_style": union_quote_style,
             "boolean_true_suffix": boolean_true_suffix,
             "boolean_false_suffix": boolean_false_suffix,
+            "error_dbms": assessment_error_dbms,
             "dbms": assessment_dbms,
             "assessment_verified": "true" if assessment_verified else "false",
         }
@@ -3299,6 +3312,7 @@ class MainWindow(QMainWindow):
                         assessed_union_quote_style = ""
                         assessed_boolean_true_suffix = ""
                         assessed_boolean_false_suffix = ""
+                        assessed_error_dbms = ""
                         assessment_report = payload.get("sqli_report")
                         assessed_dbms = (
                             assessment_report.get("dbms", "")
@@ -3325,6 +3339,16 @@ class MainWindow(QMainWindow):
                             if not isinstance(assessed_evidence, dict):
                                 continue
                             detection = assessed_evidence.get("detection")
+                            if (
+                                assessed_item.get("_status") == "confirmed"
+                                and detection == "active_error_signal"
+                                and assessed_dbms == "mysql"
+                                and any(
+                                    isinstance(signal, dict) and signal.get("vendor") == "mysql"
+                                    for signal in assessed_evidence.get("dbms_signals", [])
+                                )
+                            ):
+                                assessed_error_dbms = "mysql"
                             if (
                                 assessed_item.get("_status") == "confirmed"
                                 and detection in {
@@ -3376,6 +3400,7 @@ class MainWindow(QMainWindow):
                             "union_quote_style": assessed_union_quote_style,
                             "boolean_true_suffix": assessed_boolean_true_suffix,
                             "boolean_false_suffix": assessed_boolean_false_suffix,
+                            "error_dbms": assessed_error_dbms,
                             "dbms": assessed_dbms,
                         }
                         selected_record.evidence_json = json.dumps(
@@ -3407,6 +3432,7 @@ class MainWindow(QMainWindow):
                                 "union_quote_style": assessed_union_quote_style,
                                 "boolean_true_suffix": assessed_boolean_true_suffix,
                                 "boolean_false_suffix": assessed_boolean_false_suffix,
+                                "error_dbms": assessed_error_dbms,
                                 "dbms": assessed_dbms,
                             })
                         if confirmed_active_signal and selected_record.status != "false_positive":

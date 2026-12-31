@@ -2125,3 +2125,27 @@ def test_sqli_explorer_enables_dump_after_boolean_mysql_columns_are_selected(win
 
     window._update_sqli_explorer_controls()
     assert window.sqli_dump_button.isEnabled()
+
+
+
+def test_mysql_error_channel_enables_database_identification_only(window):
+    window._sqli_context = {
+        "id": "finding-error-channel",
+        "type": "sql_injection",
+        "status": "confirmed",
+        "parameter": "id",
+        "url": "http://127.0.0.1/item.php?id=7",
+        "assessment_verified": "true",
+        "assessment_session_verified": "true",
+        "error_dbms": "mysql",
+        "dbms": "mysql",
+    }
+    window._sqli_assessment_verified_findings.add("finding-error-channel")
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=7")
+    window.sqli_parameter.setText("id")
+    window._update_sqli_explorer_controls()
+
+    assert window.sqli_get_databases_button.isEnabled()
+    assert not window.sqli_get_tables_button.isEnabled()
+    assert not window.sqli_get_columns_button.isEnabled()
+    assert not window.sqli_dump_button.isEnabled()
