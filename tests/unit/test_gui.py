@@ -238,6 +238,9 @@ def test_sqli_database_explorer_requires_confirmed_finding_and_verified_union_ch
     assert not window.sqli_get_databases_button.isEnabled()
     candidate["assessment_verified"] = "true"
     window._load_sqli_request(candidate)
+    assert not window.sqli_get_databases_button.isEnabled()
+    window._sqli_context["assessment_session_verified"] = "true"
+    window._update_sqli_explorer_controls()
     assert window.sqli_get_databases_button.isEnabled()
 
 
@@ -1049,6 +1052,7 @@ def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
         # result shape; confirmation alone must not enable metadata actions.
         "union_columns": "3",
         "assessment_verified": "true",
+        "assessment_session_verified": "true",
     }
     window._sqli_explorer_operation = "databases"
     window._display_sqli_metadata({
@@ -1092,6 +1096,7 @@ def test_sqli_column_selection_updates_dump_preview_and_selected_columns(window)
         "parameter": "id",
         "union_columns": "3",
         "assessment_verified": "true",
+        "assessment_session_verified": "true",
     }
     window._sqli_explorer_operation = "columns"
     database = QTreeWidgetItem(["mutillidae", "DATABASE / SCHEMA"])
@@ -1136,6 +1141,7 @@ def test_sqli_dump_button_rejects_more_than_five_selected_columns(window):
         "parameter": "id",
         "union_columns": "3",
         "assessment_verified": "true",
+        "assessment_session_verified": "true",
     }
     window._sqli_explorer_operation = "columns"
     database = QTreeWidgetItem(["mutillidae", "DATABASE / SCHEMA"])
@@ -1200,15 +1206,11 @@ def test_sqli_workbench_displays_persisted_current_database_metadata(window):
         "assessment_verified": "true",
     })
     assert "current database 'mutillidae'" in window.sqli_result.text()
-    assert "schema/table enumeration still requires verified UNION evidence" in window.sqli_result.text()
-    assert window.sqli_get_databases_button.isEnabled()
+    assert "schema/table enumeration" in window.sqli_result.text()
+    assert not window.sqli_get_databases_button.isEnabled()
 
     window._start_sqli_explorer("databases")
-    assert window.sqli_metadata_tree.topLevelItemCount() == 1
-    database = window.sqli_metadata_tree.topLevelItem(0)
-    assert database.text(0) == "mutillidae"
-    assert database.text(1) == "CURRENT DATABASE · validated metadata"
-    assert not window.sqli_get_tables_button.isEnabled()
+    assert window.sqli_metadata_tree.topLevelItemCount() == 0
     assert window._scan_process is None
 
 
@@ -1302,6 +1304,9 @@ def test_sqli_database_button_requires_assessment_of_the_selected_finding(window
     window._load_sqli_request(second_context)
     assert not window.sqli_get_databases_button.isEnabled()
     window._load_sqli_request(first_context)
+    assert not window.sqli_get_databases_button.isEnabled()
+    window._sqli_context["assessment_session_verified"] = "true"
+    window._update_sqli_explorer_controls()
     assert window.sqli_get_databases_button.isEnabled()
 
 
