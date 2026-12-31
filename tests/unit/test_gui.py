@@ -1123,6 +1123,7 @@ def test_sqli_column_selection_updates_dump_preview_and_selected_columns(window)
     assert window.sqli_metadata_table.rowCount() == 2
     assert window.sqli_metadata_table.item(0, 0).text() == "username"
     assert window.sqli_metadata_table.item(1, 0).text() == "password"
+    assert window.sqli_selected_columns_label.text() == "Selected columns for dump: username, password"
     assert window.sqli_dump_button.isEnabled()
     assert "2 of 3 columns selected" in window.sqli_result.text()
 
