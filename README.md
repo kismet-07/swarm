@@ -180,7 +180,7 @@ The SQLi assessment keeps injection confirmation and DBMS fingerprinting separat
 - [~] **Phase B — Sequential Worker 1 then Worker 2:** Worker 1 completes the crawl and collects GET baselines before Worker 2 starts. Current detection runs the native SQLi engine on up to 75 eligible GET inputs (3,600-request ceiling). GET begins with DBMS-neutral Boolean and error checks; supported dialect-specific time/stacked/metadata checks require DBMS evidence. Active POST checks cover safe synthetic URL-encoded form fields; JSON/XML request bodies and other input locations remain deferred. GET includes Boolean, error, time-based, UNION marker, inline scalar-expression, read-only stacked-constant, and metadata-only checks where the selected profile supports them. Scheduler lifecycle integration, broader input locations and full per-task persistence remain outstanding.
 - [~] **Phase C — Live Findings prioritization (partial):** repeatable boolean SQLi candidates are validated and persisted into Findings as soon as Worker 2 emits them; the list contains vulnerability findings only, is severity sorted, and uses Awaiting Verification status for initial Worker 2 results. Final-result persistence deduplicates the same evidence. Discovered endpoint/parameter inventory remains stored separately.
 - [ ] **Phase D — Verification handoff:** top-menu modules load the selected candidate context, run asynchronously, and return confirmed/false-positive/inconclusive outcomes.
-- [~] **Phase E — SQLi verification expansion:** bounded MySQL metadata enumeration is integrated into the SQLi Workbench with explicit operator confirmation and confirmed-finding prerequisites. The database-list action enumerates information_schema.schemata without requiring DATABASE(); the operator selects a database before table enumeration. Automatic UNION shape discovery tests 1–20 columns, supported quoting contexts, and rendered result positions, suppressing original rows for first-row-only pages. Bounded operator-initiated extraction of explicitly selected columns (maximum 100 columns and 50 rows) is implemented. The GUI result validator now matches the engine's 100-column and 64 KiB raw-field bounds; regression tests cover eight-column results and large text cells. FVGFL content-table extraction has been reported successful by the operator; FVGFL news-table acceptance remains pending. Key metadata, export, and non-MySQL adapters remain open.
+- [~] **Phase E — SQLi verification expansion:** bounded MySQL metadata enumeration is integrated into the SQLi Workbench with explicit operator confirmation and confirmed-finding prerequisites. The database-list action enumerates information_schema.schemata without requiring DATABASE(); the operator selects a database before table enumeration. Automatic UNION shape discovery tests 1–20 columns, supported quoting contexts, and rendered result positions, suppressing original rows for first-row-only pages. Bounded operator-initiated extraction of explicitly selected columns (maximum 100 columns and 50 rows) is implemented. The GUI result validator matches the engine's 100-column and 64 KiB raw-field bounds. Operator acceptance: Mutillidae dumped all 10 selected columns with complete, non-duplicated values; FVGFL `news` (8 columns) and `content` (2 columns) both dumped successfully. PostgreSQL support remains a separate adapter gap; metadata and record extraction for PostgreSQL are not implemented. Key metadata, export, and non-MySQL adapters remain open.
 - [ ] **Phase F — Other specialized engines:** implement and test XSS, CSRF, CORS, traversal, XXE, SSTI, command injection, SSRF and IDOR verification.
 - [ ] **Phase G — Reliability and scale:** crash isolation, recovery, audit history, load tests, false-positive controls, and large Findings/candidate queues.
 
@@ -614,40 +614,43 @@ This section records observed behavior separately from automated test status. Do
 
 ### SQLi Explorer and data extraction
 
-- [x] Remove the arbitrary five-column GUI/engine mismatch. The intended UI limit is 100 selected columns.
+- [x] Remove the arbitrary five-column GUI/engine mismatch. The UI supports up to 100 selected columns.
 - [x] Align GUI cell validation with the engine's bounded field size. Text cells may contain up to 65,536 characters; binary values are rendered as hex and may use up to 131,074 display characters.
-- [x] Preserve the specific dump-result validation reason in the activity error instead of displaying only the generic InvalidDumpResult label.
-- [ ] Re-test FVGFL fvgfl_master.news with all eight columns selected. The reported failure was InvalidDumpResult; code inspection found the GUI still rejected more than five columns and cells over 4,096 characters even though the engine accepted up to 100 columns and 65,536 raw bytes per field. The GUI validation mismatch is corrected in the current branch; live confirmation is pending.
-- [x] FVGFL fvgfl_master.content: operator reported successful extraction of its two columns on the latest tested build.
-- [ ] Re-test FVGFL news after the GUI validator correction. Verify complete values and compare row/field counts against the lab application.
-- [ ] Re-test Boolean-blind MySQL dumping against the store lab. Earlier runs reported non-repeatable or unclassified Boolean response classes; current successful status has not been confirmed.
-- [ ] Re-test UNION dumping against Mutillidae after the GUI validator correction. Earlier UNION extraction was reported working.
+- [x] Preserve specific dump-result validation errors instead of collapsing them into the generic InvalidDumpResult label.
+- [x] Mutillidae UNION dump: operator confirmed all 10 selected columns dumped successfully, with values complete and neither truncated nor duplicated.
+- [x] FVGFL `fvgfl_master.news`: operator confirmed all eight columns dumped successfully.
+- [x] FVGFL `fvgfl_master.content`: operator confirmed both columns dumped successfully.
+- [x] Duplicate dump markers: parser accepts repeated template rendering only when every normalized marker value is identical; conflicting duplicates remain rejected. Mutillidae live validation passed after this correction.
+- [ ] PostgreSQL metadata enumeration and record extraction: not implemented. The lab named `store` in the latest operator test is PostgreSQL, not MySQL. Its earlier successful test must not be counted as MySQL Boolean-blind dump validation.
+- [ ] Verify Boolean-blind MySQL data dumping against a separately identified MySQL lab. Do not infer DBMS from a lab/project name such as `store`.
 - [ ] Add metadata/dump result export, resumable pagination, and structured result persistence; these remain unimplemented.
 
 ### Other observed lab status
 
-- **PostgreSQL store lab:** time-based SQLi detection was reported working. PostgreSQL metadata enumeration and record extraction are not yet implemented.
-- **Mutillidae:** UNION-based SQLi/dump was reported working; time-based detection was reported not working; possible DBMS-specific error detection was reported working. The latest dump attempt failed because the response contained two dump marker pairs. The parser is being tightened to accept duplicate template rendering only when every recovered marker value is identical; conflicting duplicates remain rejected. Live retest is pending.
+- **PostgreSQL `store` lab:** operator clarified that this lab is PostgreSQL, not MySQL. Earlier testing was mistakenly described as a MySQL test. The operator reports the tested workflow worked, but SWARM's PostgreSQL metadata enumeration and record-dump adapter are not implemented; record the exact successful operation as detection/assessment only unless a PostgreSQL extraction path is independently confirmed.
+- **Mutillidae:** UNION-based extraction of all 10 selected columns is now operator-verified. Values were checked and reported complete and not duplicated. Time-based detection was previously reported not working; possible DBMS-specific error detection was reported working.
+- **FVGFL:** database, table, and column enumeration are working. Both `fvgfl_master.news` (8 columns) and `fvgfl_master.content` (2 columns) have now been operator-verified as successfully dumped.
 - **Kingdom Gourmet:** testing was stopped by the operator after repeated HTTP 403/WAF interference and inability to extract metadata. No WAF bypass capability should be claimed.
 - **PEM (pem.org.my):** latest reported assessment was inconclusive, with no verified Boolean, error, or UNION extraction channel. Database enumeration is therefore correctly unavailable. Further validation is pending.
 - **Zloffshore:** treat the earlier signal as unconfirmed/likely false positive. PHP warnings caused by a failed database query do not independently establish exploitable SQL injection.
-- **FVGFL:** database, table, and column enumeration were reported working. The content table dump was reported successful; the news table still requires live retest after the GUI validation fix.
 
 ### Engineering rules for follow-up work
 
 - Never increase extraction limits merely to hide a decoding or rendering defect. Keep engine and GUI limits consistent and bounded.
 - Never claim successful extraction based only on HTTP 200 status or response-size changes. Validate marker recovery, repeatability, row shape, and field integrity.
 - Keep current-session assessment gating and exact finding/endpoint/parameter binding intact.
-- Record CI results and Kali/lab acceptance separately. The latest CI pass does not close the FVGFL news acceptance item.
+- Record CI results and Kali/lab acceptance separately. Mutillidae and both FVGFL table dumps are operator-verified; PostgreSQL adapter coverage and MySQL Boolean-blind validation remain separate items.
 
 ## Current baseline
 
 - Development branch: `fix/sqli-boolean-dump-union-shape-dialect-enumeration`
-- Latest validated parent commit before the GUI result-validator correction: `e1d393b21d4121d58df9853409cb751989e456c7`.
-- Current work adds GUI validation alignment and regression coverage; its CI and Kali validation must be recorded after the next run.
+- Latest implementation commit: `5f1a39ba0f61c85894248b8ca5a1c921682c894f` (duplicate marker handling and regression tests).
+- Latest CI for that commit: passed; see the PR #12 Actions checks.
+- Operator-verified Kali/lab acceptance: Mutillidae UNION dump (10 columns, complete and non-duplicated); FVGFL `news` dump (8 columns); FVGFL `content` dump (2 columns).
+- PostgreSQL `store` was initially mistaken for MySQL by the operator. It must be tracked as PostgreSQL; no PostgreSQL metadata/data extraction adapter is claimed.
 - Strict two-phase lifecycle is the current scan contract; older concurrent Worker 1/Worker 2 descriptions are superseded.
 - Latest automated full-suite result: `352 passed in 62.78s`, including the controlled MariaDB/PHP SQLi integration fixture (`book.php` first-row-only UNION metadata and `bookPerPub.php` dual-query limitation) and GUI/worker regression tests.
-- Authorized MySQL `store` lab validation: `book.php?bookisbn=...` confirms Boolean/error/time/UNION 7 columns, version/database metadata, and schema/table explorer; `bookPerPub.php?pubid=6` confirms Boolean/error/time while reporting UNION negative and skipping enumeration.
+- The lab called `store` in the latest user validation is PostgreSQL. Do not label it MySQL or count its successful test as MySQL-specific Boolean-blind extraction.
 - Kali VM GUI acceptance confirmation of this latest SQLi build: pending user confirmation.
 
 Update this section whenever the branch baseline or verified test status changes.
