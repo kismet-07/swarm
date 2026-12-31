@@ -302,6 +302,7 @@ class MainWindow(QMainWindow):
         self._sqli_assessment_parameter = None
         self._sqli_assessment_finding_id = None
         self._sqli_assessment_endpoint_identity = None
+        self._sqli_assessment_verified_findings: set[str] = set()
         self._request_replay_thread = None
         self._request_history: list[str] = []
         self._findings_page = 0
@@ -713,9 +714,13 @@ class MainWindow(QMainWindow):
             self.sqli_result.setText("Wait for the current manual request to finish before changing request context.")
             return
         self._sqli_context = dict(finding)
-        # Persisted assessment evidence is historical context, not proof that
-        # the operator has assessed this exact endpoint in the current session.
-        self._sqli_context["assessment_session_verified"] = "false"
+        # Persisted evidence from an earlier app session is historical context.
+        # Keep a successful assessment valid while the exact finding is revisited
+        # during this app session, without inheriting it across findings.
+        finding_id = str(finding.get("id", ""))
+        self._sqli_context["assessment_session_verified"] = (
+            "true" if finding_id and finding_id in self._sqli_assessment_verified_findings else "false"
+        )
         method = finding.get("method", "GET").upper()
         request_url = finding.get("url", "")
         parameter = finding.get("parameter", "")
@@ -3520,6 +3525,7 @@ class MainWindow(QMainWindow):
                         and str(self._sqli_context.get("id", "")) == str(self._sqli_assessment_finding_id or "")
                         and str(self._sqli_context.get("target_id", "")) == str(self._scan_target_id or "")
                     ):
+                        self._sqli_assessment_verified_findings.add(str(self._sqli_assessment_finding_id))
                         self._sqli_context["assessment_session_verified"] = "true"
                         self._update_sqli_explorer_controls()
                 self.sqli_activity.verticalScrollBar().setValue(self.sqli_activity.verticalScrollBar().maximum())
