@@ -954,7 +954,8 @@ class MainWindow(QMainWindow):
         )
         union_ready = ready and self._verified_union_column_count(context) is not None
         boolean_ready = (
-            ready and isinstance(context.get("boolean_true_suffix"), str)
+            ready and context.get("dbms") == "mysql"
+            and isinstance(context.get("boolean_true_suffix"), str)
             and bool(context.get("boolean_true_suffix"))
             and isinstance(context.get("boolean_false_suffix"), str)
             and bool(context.get("boolean_false_suffix"))
@@ -1011,7 +1012,8 @@ class MainWindow(QMainWindow):
             boolean_true_suffix = context.get("boolean_true_suffix", "")
             boolean_false_suffix = context.get("boolean_false_suffix", "")
             boolean_ready = (
-                isinstance(boolean_true_suffix, str) and bool(boolean_true_suffix)
+                context.get("dbms") == "mysql"
+                and isinstance(boolean_true_suffix, str) and bool(boolean_true_suffix)
                 and isinstance(boolean_false_suffix, str) and bool(boolean_false_suffix)
             )
             if union_columns is None and not boolean_ready:
@@ -1088,7 +1090,8 @@ class MainWindow(QMainWindow):
             target=sqli_metadata_process_entry,
             args=(self._scan_queue, self.settings.model_dump(mode="python"), target_url, endpoint, parameter,
                   operation, database_name, table_name, selected_columns, credential_receiver,
-                  self._verified_union_column_count(context), boolean_true_suffix, boolean_false_suffix),
+                  self._verified_union_column_count(context), boolean_true_suffix, boolean_false_suffix,
+                  context.get("dbms")),
             name="swarm-sqli-database-explorer", daemon=True,
         )
         self.sqli_activity.append(f"EXPLORER · Starting {operation} enumeration for {scope}...")
@@ -1809,6 +1812,7 @@ class MainWindow(QMainWindow):
         union_columns = 0
         boolean_true_suffix = ""
         boolean_false_suffix = ""
+        assessment_dbms = ""
         assessment_verified = False
         with self.database.sessions() as session:
             record = session.get(SecurityFinding, finding_id)
@@ -1845,12 +1849,15 @@ class MainWindow(QMainWindow):
                             union_columns = columns
                         candidate_true_suffix = assessment.get("boolean_true_suffix", "")
                         candidate_false_suffix = assessment.get("boolean_false_suffix", "")
+                        candidate_dbms = assessment.get("dbms", "")
                         if (
-                            isinstance(candidate_true_suffix, str) and isinstance(candidate_false_suffix, str)
+                            candidate_dbms == "mysql"
+                            and isinstance(candidate_true_suffix, str) and isinstance(candidate_false_suffix, str)
                             and 0 < len(candidate_true_suffix) <= 96 and 0 < len(candidate_false_suffix) <= 96
                             and candidate_true_suffix.isascii() and candidate_false_suffix.isascii()
                             and not any(ord(ch) < 0x20 for ch in candidate_true_suffix + candidate_false_suffix)
                         ):
+                            assessment_dbms = candidate_dbms
                             boolean_true_suffix = candidate_true_suffix
                             boolean_false_suffix = candidate_false_suffix
         return {
@@ -1866,6 +1873,7 @@ class MainWindow(QMainWindow):
             "union_columns": str(union_columns) if union_columns else "",
             "boolean_true_suffix": boolean_true_suffix,
             "boolean_false_suffix": boolean_false_suffix,
+            "dbms": assessment_dbms,
             "assessment_verified": "true" if assessment_verified else "false",
         }
 
@@ -3213,6 +3221,13 @@ class MainWindow(QMainWindow):
                         assessed_union_columns = 0
                         assessed_boolean_true_suffix = ""
                         assessed_boolean_false_suffix = ""
+                        assessment_report = payload.get("sqli_report")
+                        assessed_dbms = (
+                            assessment_report.get("dbms", "")
+                            if isinstance(assessment_report, dict) else ""
+                        )
+                        if not isinstance(assessed_dbms, str) or assessed_dbms.lower() != "mysql":
+                            assessed_dbms = ""
                         for assessed_item in checked_findings:
                             if (
                                 assessed_item.get("vulnerability_type") != "sql_injection"
@@ -3278,8 +3293,9 @@ class MainWindow(QMainWindow):
                             "parameter": self._sqli_assessment_parameter,
                             "database_name": assessed_database_name,
                             "union_columns": assessed_union_columns,
-                            "boolean_true_suffix": assessed_boolean_true_suffix,
-                            "boolean_false_suffix": assessed_boolean_false_suffix,
+                            "boolean_true_suffix": assessed_boolean_true_suffix if assessed_dbms else "",
+                            "boolean_false_suffix": assessed_boolean_false_suffix if assessed_dbms else "",
+                            "dbms": assessed_dbms,
                         }
                         selected_record.evidence_json = json.dumps(
                             selected_evidence, separators=(",", ":"), ensure_ascii=True
@@ -3307,8 +3323,9 @@ class MainWindow(QMainWindow):
                                 "union_columns": (
                                     str(assessed_union_columns) if assessed_union_columns else ""
                                 ),
-                                "boolean_true_suffix": assessed_boolean_true_suffix,
-                                "boolean_false_suffix": assessed_boolean_false_suffix,
+                                "boolean_true_suffix": assessed_boolean_true_suffix if assessed_dbms else "",
+                                "boolean_false_suffix": assessed_boolean_false_suffix if assessed_dbms else "",
+                                "dbms": assessed_dbms,
                             })
                         if confirmed_active_signal and selected_record.status != "false_positive":
                             selected_record.status = "confirmed"
