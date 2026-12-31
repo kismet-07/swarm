@@ -846,6 +846,7 @@ class MainWindow(QMainWindow):
         self.page_title.setText("SQL Injection Assessment")
         for name, button in self.tool_buttons.items():
             button.setChecked(name == "SQLi")
+        self._update_sqli_explorer_controls()
 
     @staticmethod
     def _verified_union_column_count(context: dict) -> int | None:
@@ -866,7 +867,6 @@ class MainWindow(QMainWindow):
             self.sqli_method.currentText() == "GET"
             and context.get("type") == "sql_injection"
             and context.get("status") == "confirmed"
-            and self._verified_union_column_count(context) is not None
             and bool(context.get("id") and context.get("parameter"))
             and self._scan_process is None
         )
