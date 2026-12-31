@@ -58,6 +58,35 @@ from swarm.storage.models import (
 )
 
 
+def _valid_dbms_database_metadata_evidence(evidence: dict) -> bool:
+    """Validate database-name evidence emitted by each supported extraction channel."""
+    if evidence.get("detection") != "dbms_database_metadata":
+        return False
+    if evidence.get("payload_values_stored") is not False:
+        return False
+    dbms = evidence.get("dbms")
+    technique = evidence.get("technique")
+    name = evidence.get("database_name")
+    if not isinstance(name, str) or not name or any(ord(char) < 0x20 or ord(char) == 0x7f for char in name):
+        return False
+    if dbms == "mysql":
+        if len(name) > 64 or not re.fullmatch(r"[A-Za-z0-9_$.-]+", name):
+            return False
+        if technique == "current_database":
+            return evidence.get("metadata_marker") == "hex_delimited_result"
+        if technique in {"boolean_blind_metadata", "error_based_metadata"}:
+            return "metadata_marker" not in evidence
+        return False
+    if dbms in {"postgresql", "microsoft_sql_server", "oracle", "ibm_db2"}:
+        return (
+            technique == "current_database"
+            and evidence.get("metadata_marker") == "named_result_marker"
+            and len(name) <= 128
+            and re.fullmatch(r"[A-Za-z0-9_$.-]+", name) is not None
+        )
+    return False
+
+
 
 class _SafePreviewParser(HTMLParser):
     """Render a passive, sanitized HTML preview without active browser features."""
@@ -2594,15 +2623,7 @@ class MainWindow(QMainWindow):
                     or not 1 <= len(evidence["version_banner"]) <= 160):
                     return False
             elif detection_type == "dbms_database_metadata":
-                database_name = evidence.get("database_name")
-                if (
-                    evidence.get("technique") != "current_database"
-                    or evidence.get("dbms") != "mysql"
-                    or evidence.get("metadata_marker") != "hex_delimited_result"
-                    or not isinstance(database_name, str)
-                    or not re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database_name)
-                    or evidence.get("payload_values_stored") is not False
-                ):
+                if not _valid_dbms_database_metadata_evidence(evidence):
                     return False
             else:
                 return False
@@ -2915,31 +2936,7 @@ class MainWindow(QMainWindow):
                             raise ValueError("Invalid DBMS metadata evidence.")
                         status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
                     elif evidence.get("detection") == "dbms_database_metadata":
-                        database_name = evidence.get("database_name")
-                        if (
-                            evidence.get("technique") != "current_database"
-                            or evidence.get("dbms") not in {"mysql", "postgresql", "microsoft_sql_server", "oracle", "ibm_db2"}
-                            or not isinstance(database_name, str)
-                            or not 1 <= len(database_name) <= 128
-                            or evidence.get("payload_values_stored") is not False
-                            or (
-                                evidence.get("dbms") == "mysql"
-                                and (
-                                    (
-                                        evidence.get("technique") == "error_based_metadata"
-                                        and evidence.get("metadata_marker") != "hex_delimited_result"
-                                    )
-                                    or (
-                                        evidence.get("technique") == "boolean_blind_metadata"
-                                        and evidence.get("metadata_marker") is not None
-                                    )
-                                    or evidence.get("technique") not in {
-                                        "error_based_metadata", "boolean_blind_metadata"
-                                    }
-                                    or not re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database_name)
-                                )
-                            )
-                        ):
+                        if not _valid_dbms_database_metadata_evidence(evidence):
                             raise ValueError("Invalid current-database metadata evidence.")
                         status = "confirmed" if self._sqli_assessment_parameter else "awaiting_verification"
                     else:
