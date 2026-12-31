@@ -1313,7 +1313,7 @@ def test_mysql_dump_decodes_values_containing_separator_and_binary_bytes():
     from swarm.engines.sql.engine import dump_mysql_table_data
 
     url = "https://example.test/item?id=7"
-    raw_fields = (b"left\\x1fright", b"\\xff\\x00binary")
+    raw_fields = (b"left\x1fright", b"\xff\x00binary")
     encoded = ":".join("V" + field.hex() for field in raw_fields)
 
     def request(candidate):
@@ -1328,7 +1328,7 @@ def test_mysql_dump_decodes_values_containing_separator_and_binary_bytes():
         url, "id", request, database_name="lab", table_name="content",
         columns=("body", "blob_data"), union_columns=2, max_rows=1,
     )
-    assert rows == (("left\\x1fright", "0xFF0062696E617279"),)
+    assert rows == (("left\x1fright", "0xFF0062696E617279"),)
 
 
 def test_mysql_dump_preserves_null_and_empty_column_values():

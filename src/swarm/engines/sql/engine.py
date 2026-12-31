@@ -1404,8 +1404,9 @@ def _mysql_dump_result_value(
     value = "".join(value.split())
     if value == "NO_ROW":
         return value
-    if len(value) > 65536 or not re.fullmatch(
-        r"(?:N|V[0-9a-fA-F]*)(?::(?:N|V[0-9a-fA-F]*))*", value
+    if len(value) > 65536 or not (
+        re.fullmatch(r"(?:N|V[0-9a-fA-F]*)(?::(?:N|V[0-9a-fA-F]*))*", value)
+        or re.fullmatch(r"(?:[0-9a-fA-F]{2})+", value)
     ):
         return None
     return value
@@ -1414,6 +1415,14 @@ def _mysql_dump_result_value(
 
 def _decode_mysql_dump_fields(encoded: str, column_count: int) -> tuple[str, ...]:
     """Decode independently hex-encoded MySQL columns without delimiter collisions."""
+    if re.fullmatch(r"(?:[0-9a-fA-F]{2})+", encoded):
+        try:
+            legacy_fields = bytes.fromhex(encoded).decode("utf-8").split("\\x1f")
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ValueError("Legacy dump row could not be decoded safely.") from exc
+        if len(legacy_fields) != column_count:
+            raise ValueError("Dump row shape was invalid: encoded column count did not match selection.")
+        return tuple(legacy_fields)
     tokens = encoded.split(":")
     if len(tokens) != column_count:
         raise ValueError("Dump row shape was invalid: encoded column count did not match selection.")
@@ -1880,8 +1889,8 @@ def _mysql_boolean_scalar_extractor(
                     lo = middle + 1
                 else:
                     hi = middle
-            if not (48 <= lo <= 57 or 65 <= lo <= 70 or 97 <= lo <= 102):
-                raise ValueError("Boolean dump returned a non-hexadecimal character.")
+            if chr(lo) not in "0123456789ABCDEFabcdef:NV":
+                raise ValueError("Boolean dump returned a character outside the verified dump alphabet.")
             chars.append(chr(lo))
         return "".join(chars)
 
@@ -2104,10 +2113,11 @@ def dump_mysql_table_data(
 
     # Encode each field independently: row separators can occur in data, and
     # arbitrary binary fields must not be forced through UTF-8 decoding.
-    selected_expr = ":".join(
+    selected_parts = [
         f"IF({ident(name)} IS NULL,'N',CONCAT('V',HEX(CAST({ident(name)} AS BINARY))))"
         for name in columns
-    )
+    ]
+    selected_expr = "CONCAT(" + ",':',".join(selected_parts) + ")"
     table_ref = f"{ident(database_name)}.{ident(table_name)}"
     if boolean_mode:
         if baseline is None:
