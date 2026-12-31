@@ -1211,17 +1211,16 @@ def test_mysql_boolean_dump_reports_unknown_response_class_without_guessing():
 
 
 
-def test_boolean_oracle_accepts_stable_true_class_distinct_from_baseline():
+def test_boolean_oracle_rejects_true_class_that_does_not_match_baseline():
     from urllib.parse import parse_qs, unquote_plus, urlsplit
     from swarm.engines.sql.engine import assess_get_parameter
 
     url = "https://example.test/item?id=7"
     baseline = response(url, b"<html>baseline template</html>")
-    true_body = b"<html>record template with true branch</html>"
+    true_body = b"<html>different stable true-looking template</html>"
     false_body = b"<html>empty result branch</html>"
 
     def request(candidate):
-        from urllib.parse import parse_qs, unquote_plus, urlsplit
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
         if payload.endswith(" AND 1=1"):
             return response(candidate, true_body)
@@ -1230,11 +1229,10 @@ def test_boolean_oracle_accepts_stable_true_class_distinct_from_baseline():
         return response(candidate, baseline.body)
 
     result = assess_get_parameter(url, "id", baseline, request)
-    assert any(
+    assert not any(
         '"detection":"active_boolean_differential"' in finding.evidence_json
         for finding in result.findings
     )
-
 
 
 def test_mysql_error_database_channel_repeats_and_decodes_only_current_database():

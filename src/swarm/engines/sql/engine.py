@@ -522,15 +522,15 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         true_hashes = [_digest(x, selected, true_value) for x in true_obs]
         false_hashes = [_digest(x, selected, false_value) for x in false_obs]
         if (all(x.status_code == baseline.status_code for x in (*true_obs, *false_obs))
-            and true_hashes[0] == true_hashes[1]
+            and true_hashes[0] == true_hashes[1] == base_hash
             and false_hashes[0] == false_hashes[1]
-            and true_hashes[0] != false_hashes[0]):
+            and false_hashes[0] != base_hash):
             boolean_confirmed_pair = pair_name
             boolean_true_suffix = true_suffix
             boolean_false_suffix = false_suffix
             boolean_false_hash = false_hashes[0]
             findings.append(_finding(url, parameter, f"Boolean SQL injection ({context.context})",
-                "high", 90, "Repeated true and false predicates produced stable, distinct response classes.",
+                "high", 90, "Repeated true predicates matched the baseline; repeated false predicates produced a stable differential.",
                 {"method":"GET","detection":"active_boolean_differential",
                  "technique":pair_name,"context":context.context,
                  "boolean_true_suffix":true_suffix,"boolean_false_suffix":false_suffix,
@@ -539,7 +539,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
                  "false_statuses":[x.status_code for x in false_obs],
                  "baseline_normalized_sha256":base_hash,"true_normalized_sha256":true_hashes,
                  "false_normalized_sha256":false_hashes,
-                 "true_matches_baseline":true_hashes[0] == base_hash,
+                 "true_matches_baseline":True,
                  "repeatable":True,"payload_values_stored":False}))
             break
     techniques.append("boolean")
