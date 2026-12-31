@@ -1186,6 +1186,30 @@ def test_mysql_dump_marker_extraction_handles_html_split_markers():
     assert _mysql_dump_result_value(observation, "7' UNION SELECT marker") == "416c696365"
 
 
+def test_mysql_dump_marker_extraction_accepts_identical_duplicate_template_rendering():
+    from swarm.engines.sql.engine import _mysql_dump_result_value
+
+    url = "https://example.test/item?id=7"
+    observation = response(
+        url,
+        b"<main>SWARM_DUMP_BEGIN:V61646d696e:SWARM_DUMP_END</main>"
+        b"<aside>SWARM_DUMP_BEGIN:V61646d696e:SWARM_DUMP_END</aside>",
+    )
+    assert _mysql_dump_result_value(observation, "7' UNION SELECT marker") == "V61646d696e"
+
+
+def test_mysql_dump_marker_extraction_rejects_conflicting_duplicate_results():
+    from swarm.engines.sql.engine import _mysql_dump_result_value
+
+    url = "https://example.test/item?id=7"
+    observation = response(
+        url,
+        b"<main>SWARM_DUMP_BEGIN:V61646d696e:SWARM_DUMP_END</main>"
+        b"<aside>SWARM_DUMP_BEGIN:V61626f62:SWARM_DUMP_END</aside>",
+    )
+    assert _mysql_dump_result_value(observation, "7' UNION SELECT marker") is None
+
+
 def test_mysql_boolean_dump_reports_unknown_response_class_without_guessing():
     from urllib.parse import parse_qs, unquote_plus, urlsplit
     from swarm.engines.sql.engine import dump_mysql_table_data

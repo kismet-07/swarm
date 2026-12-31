@@ -1398,10 +1398,18 @@ def _mysql_dump_result_value(
     matches = re.findall(
         r"SWARM_DUMP_BEGIN:(.*?):SWARM_DUMP_END", body, re.I | re.S
     )
-    if len(matches) != 1:
+    if not matches:
         return None
-    value = unescape(matches[0])
-    value = "".join(value.split())
+    # Some applications render the same query result in more than one template
+    # location. Accept duplicate rendering only when every recovered value is
+    # byte-for-byte identical after normalization; conflicting values remain
+    # ambiguous and are rejected.
+    normalized_matches = {
+        "".join(unescape(match).split()) for match in matches
+    }
+    if len(normalized_matches) != 1:
+        return None
+    value = normalized_matches.pop()
     if value == "NO_ROW":
         return value
     if len(value) > 262144 or not (

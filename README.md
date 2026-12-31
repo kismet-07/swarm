@@ -627,7 +627,7 @@ This section records observed behavior separately from automated test status. Do
 ### Other observed lab status
 
 - **PostgreSQL store lab:** time-based SQLi detection was reported working. PostgreSQL metadata enumeration and record extraction are not yet implemented.
-- **Mutillidae:** UNION-based SQLi/dump was reported working; time-based detection was reported not working; possible DBMS-specific error detection was reported working.
+- **Mutillidae:** UNION-based SQLi/dump was reported working; time-based detection was reported not working; possible DBMS-specific error detection was reported working. The latest dump attempt failed because the response contained two dump marker pairs. The parser is being tightened to accept duplicate template rendering only when every recovered marker value is identical; conflicting duplicates remain rejected. Live retest is pending.
 - **Kingdom Gourmet:** testing was stopped by the operator after repeated HTTP 403/WAF interference and inability to extract metadata. No WAF bypass capability should be claimed.
 - **PEM (pem.org.my):** latest reported assessment was inconclusive, with no verified Boolean, error, or UNION extraction channel. Database enumeration is therefore correctly unavailable. Further validation is pending.
 - **Zloffshore:** treat the earlier signal as unconfirmed/likely false positive. PHP warnings caused by a failed database query do not independently establish exploitable SQL injection.
