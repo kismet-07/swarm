@@ -355,7 +355,8 @@ def test_sqli_metadata_worker_emits_rich_probes_and_timed_completion(monkeypatch
     def fake_enumerate(url, parameter, request, *, probe_callback=None,
                        union_columns=None, database_name=None, table_name=None,
                        payload_callback=None, include_schemas=True,
-                       include_tables=True, baseline=None):
+                       include_tables=True, baseline=None, boolean_true_suffix=None,
+                       boolean_false_suffix=None):
         assert callable(probe_callback)
         probe_callback({
             "phase": "probe", "technique": "enumeration", "repetition": 1,
@@ -416,7 +417,50 @@ def test_sqli_metadata_worker_rejects_missing_union_evidence_before_network():
     )
 
     assert events.events[-1]["type"] == "error"
-    assert "confirmed UNION column count" in events.events[-1]["reason"]
+    assert "verified UNION shape or persisted repeatable Boolean" in events.events[-1]["reason"]
+
+
+def test_sqli_metadata_worker_accepts_persisted_boolean_evidence(monkeypatch):
+    import queue
+    from swarm.engines.scanner import engine as scanner_engine
+    from swarm.engines.sql import engine as sql_engine
+    from swarm.engines.sql.engine import MySQLMetadataResult
+    from swarm.gui import scanner_worker
+
+    endpoint = "http://127.0.0.1/store/book.php?bookisbn=978-1-44937-075-6"
+    baseline = _response(endpoint, b"<html>book</html>")
+    monkeypatch.setattr(
+        scanner_engine, "fetch_scanner_observation",
+        lambda target, url, settings, cookie=None: baseline,
+    )
+    captured = {}
+
+    def fake_enumerate(url, parameter, request, **kwargs):
+        captured.update(kwargs)
+        return MySQLMetadataResult(
+            database_name="", schemas=("information_schema", "store"),
+            tables=(), columns=(), evidence=(), extraction_mode="boolean",
+        )
+
+    monkeypatch.setattr(sql_engine, "enumerate_mysql_metadata", fake_enumerate)
+    events = queue.Queue()
+    scanner_worker.sqli_metadata_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/store/", endpoint, "bookisbn", "databases",
+        boolean_true_suffix="' AND '1'='1",
+        boolean_false_suffix="' AND '1'='2",
+    )
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    assert captured["boolean_true_suffix"] == "' AND '1'='1"
+    assert captured["boolean_false_suffix"] == "' AND '1'='2"
+    metadata = next(item for item in received if item.get("type") == "metadata_result")
+    assert metadata["extraction_mode"] == "boolean"
+    assert metadata["schemas"] == ["information_schema", "store"]
 
 
 def test_sqli_metadata_worker_rejects_boolean_union_count_before_network():
@@ -441,4 +485,4 @@ def test_sqli_metadata_worker_rejects_boolean_union_count_before_network():
     )
 
     assert events.events[-1]["type"] == "error"
-    assert "confirmed UNION column count" in events.events[-1]["reason"]
+    assert "verified UNION shape or persisted repeatable Boolean" in events.events[-1]["reason"]
