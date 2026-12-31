@@ -417,7 +417,7 @@ def test_sqli_metadata_worker_rejects_missing_union_evidence_before_network():
     )
 
     assert events.events[-1]["type"] == "error"
-    assert "verified UNION shape or persisted repeatable Boolean" in events.events[-1]["reason"]
+    assert "verified UNION, Boolean, or MySQL error-channel" in events.events[-1]["reason"]
 
 
 def test_sqli_metadata_worker_accepts_persisted_boolean_evidence(monkeypatch):
@@ -486,7 +486,7 @@ def test_sqli_metadata_worker_rejects_boolean_union_count_before_network():
     )
 
     assert events.events[-1]["type"] == "error"
-    assert "verified UNION shape or persisted repeatable Boolean" in events.events[-1]["reason"]
+    assert "verified UNION, Boolean, or MySQL error-channel" in events.events[-1]["reason"]
 
 
 
