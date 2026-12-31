@@ -1095,6 +1095,10 @@ class MainWindow(QMainWindow):
             name="swarm-sqli-database-explorer", daemon=True,
         )
         self.sqli_activity.append(f"EXPLORER · Starting {operation} enumeration for {scope}...")
+        if union_columns is None:
+            self.sqli_activity.append(
+                "EXPLORER · Channel: repeatably verified MySQL Boolean-blind metadata; application-record dumping is disabled."
+            )
         self.sqli_metadata_tree.setEnabled(False)
         for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setEnabled(False)
