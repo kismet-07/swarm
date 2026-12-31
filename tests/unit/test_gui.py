@@ -272,7 +272,7 @@ def test_sqli_explorer_enables_boolean_metadata_but_not_dump(window):
     assert not window.sqli_dump_button.isEnabled()
 
 
-def test_boolean_metadata_column_results_never_enable_dump_data(window):
+def test_boolean_metadata_column_results_enable_bounded_dump_data(window):
     window._sqli_context = {
         "id": "finding-boolean-columns", "type": "sql_injection", "status": "confirmed",
         "parameter": "id", "url": "http://127.0.0.1/item.php?id=1",
@@ -298,7 +298,7 @@ def test_boolean_metadata_column_results_never_enable_dump_data(window):
         "columns": [{"name": "username", "type": "varchar(64)"}], "evidence": [],
     })
     assert window.sqli_get_columns_button.isEnabled()
-    assert not window.sqli_dump_button.isEnabled()
+    assert window.sqli_dump_button.isEnabled()
 
 
 def test_persisted_database_name_never_enables_get_databases_without_channel(window):
