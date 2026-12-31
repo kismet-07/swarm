@@ -3091,6 +3091,82 @@ class MainWindow(QMainWindow):
                         evidence_json=item["_evidence_json"],
                         status=item["_status"],
                     ))
+                # Bind successful assessment evidence to the exact finding the operator
+                # sent to Worker 2. Sibling findings at the same URL/parameter are not
+                # interchangeable: each row must be assessed independently.
+                selected_finding_id = self._sqli_assessment_finding_id
+                if selected_finding_id and self._sqli_assessment_endpoint_identity:
+                    selected_record = session.get(SecurityFinding, selected_finding_id)
+                    if (
+                        selected_record is not None
+                        and selected_record.target_id == self._scan_target_id
+                        and selected_record.vulnerability_type == "sql_injection"
+                        and selected_record.parameter == self._sqli_assessment_parameter
+                    ):
+                        confirmed_active_signal = False
+                        assessed_database_name = ""
+                        assessed_union_columns = 0
+                        for assessed_item in checked_findings:
+                            if (
+                                assessed_item.get("vulnerability_type") != "sql_injection"
+                                or assessed_item.get("parameter") != self._sqli_assessment_parameter
+                            ):
+                                continue
+                            assessed_parts = urlsplit(assessed_item.get("endpoint", ""))
+                            assessed_identity = urlunsplit((
+                                assessed_parts.scheme.lower(), assessed_parts.netloc.lower(),
+                                assessed_parts.path or "/", "", ""
+                            ))
+                            if assessed_identity != self._sqli_assessment_endpoint_identity:
+                                continue
+                            try:
+                                assessed_evidence = json.loads(assessed_item["_evidence_json"])
+                            except (TypeError, ValueError, KeyError):
+                                continue
+                            if not isinstance(assessed_evidence, dict):
+                                continue
+                            detection = assessed_evidence.get("detection")
+                            if (
+                                assessed_item.get("_status") == "confirmed"
+                                and detection in {
+                                    "active_boolean_pair", "active_error_signal",
+                                    "active_time_delay", "active_union_marker",
+                                    "mysql_stacked_constant_marker",
+                                }
+                            ):
+                                confirmed_active_signal = True
+                            if detection == "dbms_database_metadata" and _valid_dbms_database_metadata_evidence(
+                                assessed_evidence
+                            ):
+                                assessed_database_name = assessed_evidence["database_name"]
+                            if (
+                                detection == "active_union_marker"
+                                and assessed_evidence.get("marker_reflected") is True
+                                and isinstance(assessed_evidence.get("column_count"), int)
+                                and not isinstance(assessed_evidence.get("column_count"), bool)
+                                and 1 <= assessed_evidence["column_count"] <= 20
+                            ):
+                                assessed_union_columns = assessed_evidence["column_count"]
+                        try:
+                            selected_evidence = json.loads(selected_record.evidence_json or "{}")
+                        except (TypeError, ValueError):
+                            selected_evidence = {}
+                        if not isinstance(selected_evidence, dict):
+                            selected_evidence = {}
+                        selected_evidence["sqli_assessment"] = {
+                            "verified": confirmed_active_signal,
+                            "method": "GET",
+                            "endpoint_identity": self._sqli_assessment_endpoint_identity,
+                            "parameter": self._sqli_assessment_parameter,
+                            "database_name": assessed_database_name,
+                            "union_columns": assessed_union_columns,
+                        }
+                        selected_record.evidence_json = json.dumps(
+                            selected_evidence, separators=(",", ":"), ensure_ascii=True
+                        )
+                        if confirmed_active_signal and selected_record.status != "false_positive":
+                            selected_record.status = "confirmed"
+
                 # The session factory disables autoflush. Do not use ORM relationship
                 # collections for deduplication here: newly queued children are not
                 # reflected in those collections until a flush/reload and can otherwise

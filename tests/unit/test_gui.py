@@ -1112,6 +1112,7 @@ def test_sqli_workbench_displays_persisted_current_database_metadata(window):
         "method": "GET",
         "database_name": "mutillidae",
         "union_columns": "",
+        "assessment_verified": "true",
     })
     assert "current database 'mutillidae'" in window.sqli_result.text()
     assert "schema/table enumeration still requires verified UNION evidence" in window.sqli_result.text()
@@ -1124,6 +1125,99 @@ def test_sqli_workbench_displays_persisted_current_database_metadata(window):
     assert database.text(1) == "CURRENT DATABASE · validated metadata"
     assert not window.sqli_get_tables_button.isEnabled()
     assert window._scan_process is None
+
+
+def test_sqli_database_button_requires_assessment_of_the_selected_finding(window):
+    target_id = None
+    with window.database.sessions.begin() as session:
+        project = Project(name="Assessment binding project")
+        session.add(project)
+        session.flush()
+        target = Target(project_id=project.id, base_url="http://127.0.0.1/")
+        session.add(target)
+        session.flush()
+        target_id = target.id
+        authorization = AuthorizationGrant(
+            target_id=target.id, authorization_note="Authorized test fixture", confirmed=True
+        )
+        session.add(authorization)
+        session.flush()
+        first = SecurityFinding(
+            target_id=target.id, authorization_id=authorization.id,
+            vulnerability_type="sql_injection", title="Time-based blind SQLi",
+            severity="high", confidence=85,
+            endpoint="http://127.0.0.1/store/bookPerPub.php?pubid=",
+            parameter="pubid", summary="First finding",
+            evidence_json=json.dumps({"method": "GET", "detection": "active_time_delay"}),
+            status="confirmed",
+        )
+        second = SecurityFinding(
+            target_id=target.id, authorization_id=authorization.id,
+            vulnerability_type="sql_injection", title="Possible DBMS-specific error SQLi",
+            severity="high", confidence=75,
+            endpoint="http://127.0.0.1/store/bookPerPub.php?pubid=",
+            parameter="pubid", summary="Second finding",
+            evidence_json=json.dumps({"method": "GET", "detection": "active_error_signal"}),
+            status="awaiting_verification",
+        )
+        metadata = SecurityFinding(
+            target_id=target.id, authorization_id=authorization.id,
+            vulnerability_type="sql_injection", title="Current database metadata exposed",
+            severity="info", confidence=80,
+            endpoint="http://127.0.0.1/store/bookPerPub.php?pubid=",
+            parameter="pubid", summary="Validated database metadata",
+            evidence_json=json.dumps({
+                "method": "GET", "detection": "dbms_database_metadata",
+                "technique": "boolean_blind_metadata", "dbms": "mysql",
+                "database_name": "store", "payload_values_stored": False,
+            }),
+            status="confirmed",
+        )
+        session.add_all([first, second, metadata])
+        session.flush()
+        first_id, second_id = first.id, second.id
+
+    window._refresh_findings()
+
+    def row_for(finding_id):
+        for row in range(window.findings_table.rowCount()):
+            item = window.findings_table.item(row, 0)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == finding_id:
+                return row
+        raise AssertionError("Finding row not present")
+
+    first_context = window._selected_finding_context(row_for(first_id))
+    second_context = window._selected_finding_context(row_for(second_id))
+    assert first_context["database_name"] == ""
+    assert first_context["assessment_verified"] == "false"
+    assert second_context["database_name"] == ""
+    assert second_context["assessment_verified"] == "false"
+
+    with window.database.sessions.begin() as session:
+        first = session.get(SecurityFinding, first_id)
+        evidence = json.loads(first.evidence_json)
+        evidence["sqli_assessment"] = {
+            "verified": True,
+            "method": "GET",
+            "endpoint_identity": "http://127.0.0.1/store/bookPerPub.php",
+            "parameter": "pubid",
+            "database_name": "store",
+            "union_columns": 0,
+        }
+        first.evidence_json = json.dumps(evidence)
+
+    window._refresh_findings()
+    first_context = window._selected_finding_context(row_for(first_id))
+    second_context = window._selected_finding_context(row_for(second_id))
+    assert first_context["assessment_verified"] == "true"
+    assert first_context["database_name"] == "store"
+    assert second_context["assessment_verified"] == "false"
+    assert second_context["database_name"] == ""
+
+    window._load_sqli_request(second_context)
+    assert not window.sqli_get_databases_button.isEnabled()
+    window._load_sqli_request(first_context)
+    assert window.sqli_get_databases_button.isEnabled()
 
 
 def test_sqli_workbench_allows_direct_assessment_without_findings(window, monkeypatch):
