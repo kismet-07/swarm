@@ -485,6 +485,9 @@ class MainWindow(QMainWindow):
         self.scan_activity = QListWidget()
         self.scan_activity.setObjectName("scanActivity")
         self.scan_activity.setAlternatingRowColors(True)
+        self.scan_activity.setWordWrap(True)
+        self.scan_activity.setUniformItemSizes(False)
+        self.scan_activity.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scan_activity.setMinimumHeight(180)
         layout.addWidget(self.scan_activity, 1)
         self._scan_activity_rows: dict[str, int] = {}
@@ -611,7 +614,8 @@ class MainWindow(QMainWindow):
         self.sqli_activity.setObjectName("scanActivity")
         self.sqli_activity.setReadOnly(True)
         self.sqli_activity.setAcceptRichText(False)
-        self.sqli_activity.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
+        self.sqli_activity.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+        self.sqli_activity.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.sqli_activity.setPlaceholderText("Scan activity logs")
         self.sqli_activity.setMinimumHeight(110)
         activity_layout.addWidget(self.sqli_activity, 1)
@@ -669,7 +673,8 @@ class MainWindow(QMainWindow):
         self.sqli_result = QLabel("Load an authorized SQLi candidate from Findings, then click Detect SQLi or Get Databases.")
         self.sqli_result.setObjectName("statusPanel")
         self.sqli_result.setWordWrap(True)
-        layout.addWidget(self.sqli_result)
+        # Completion and progress details are already retained in Activity logs.
+        # Keep the label as an internal status sink, but do not render a duplicate footer.
         self._sqli_context: dict[str, str] | None = None
         self._sqli_explorer_operation = None
         self._update_sqli_method_fields(self.sqli_method.currentText())
@@ -794,14 +799,21 @@ class MainWindow(QMainWindow):
         self.sqli_parameter.setText(parameter)
         self.sqli_metadata_tree.clear()
         self.sqli_metadata_table.setRowCount(0)
+        recovered_database = finding.get("database_name", "")
+        has_database_metadata = (
+            isinstance(recovered_database, str)
+            and bool(re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", recovered_database))
+        )
         explorer_ready = (
             method == "GET"
             and finding.get("type") == "sql_injection"
             and finding.get("status") == "confirmed"
-            and self._verified_union_column_count(finding) is not None
             and bool(finding.get("id") and parameter and request_url)
         )
-        self.sqli_get_databases_button.setEnabled(explorer_ready)
+        database_action_ready = explorer_ready and (
+            self._verified_union_column_count(finding) is not None or has_database_metadata
+        )
+        self.sqli_get_databases_button.setEnabled(database_action_ready)
         self.sqli_get_tables_button.setEnabled(False)
         self.sqli_get_columns_button.setEnabled(False)
         self.sqli_dump_button.setEnabled(False)
@@ -814,7 +826,6 @@ class MainWindow(QMainWindow):
         self.sqli_history.clear()
         self._request_history.clear()
         self.sqli_activity.clear()
-        recovered_database = finding.get("database_name", "")
         database_note = (
             f" Persisted DBMS metadata: current database '{recovered_database}'. "
             "This is database-name evidence only; schema/table enumeration still requires verified UNION evidence."
@@ -870,10 +881,16 @@ class MainWindow(QMainWindow):
                 for index in range(item.childCount())
             )
         )
-        self.sqli_get_databases_button.setEnabled(ready)
-        self.sqli_get_tables_button.setEnabled(ready and kind == "database")
-        self.sqli_get_columns_button.setEnabled(ready and kind == "table")
-        self.sqli_dump_button.setEnabled(ready and kind == "table" and has_checked_column)
+        database_name = context.get("database_name", "")
+        has_database_metadata = (
+            isinstance(database_name, str)
+            and bool(re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", database_name))
+        )
+        union_ready = ready and self._verified_union_column_count(context) is not None
+        self.sqli_get_databases_button.setEnabled(union_ready or (ready and has_database_metadata))
+        self.sqli_get_tables_button.setEnabled(union_ready and kind == "database")
+        self.sqli_get_columns_button.setEnabled(union_ready and kind == "table")
+        self.sqli_dump_button.setEnabled(union_ready and kind == "table" and has_checked_column)
 
     def _selected_sqli_tree_node(self):
         item = self.sqli_metadata_tree.currentItem()
@@ -921,11 +938,30 @@ class MainWindow(QMainWindow):
                 raise ValueError("Select at least one column under the chosen table before dumping.")
             if not context.get("target_id") or not context.get("id") or not endpoint or not parameter:
                 raise ValueError("Load a SQLi candidate from Findings before using the database explorer.")
-            if self._verified_union_column_count(context) is None:
-                raise ValueError(
-                    "Database enumeration requires a confirmed SQLi finding with repeatable UNION result evidence. "
-                    "A Boolean, error, or time-based finding alone does not provide a metadata extraction channel."
+            union_columns = self._verified_union_column_count(context)
+            if union_columns is None:
+                recovered_database = context.get("database_name", "")
+                if operation != "databases" or not isinstance(recovered_database, str) or not re.fullmatch(
+                    r"[A-Za-z0-9_$.-]{1,64}", recovered_database
+                ):
+                    raise ValueError(
+                        "This finding has no verified UNION result shape. Get Databases can show only a separately "
+                        "validated current-database name; listing schemas, tables, and columns requires UNION evidence."
+                    )
+                self.sqli_metadata_tree.clear()
+                node = QTreeWidgetItem([recovered_database, "CURRENT DATABASE · validated metadata"])
+                node.setData(0, Qt.ItemDataRole.UserRole, "database")
+                node.setData(0, Qt.ItemDataRole.UserRole + 1, recovered_database)
+                self.sqli_metadata_tree.addTopLevelItem(node)
+                node.setSelected(True)
+                self.sqli_activity.append(
+                    f"EXPLORER · Current database identified: {recovered_database}. "
+                    "Schema/table enumeration remains unavailable without verified UNION evidence."
                 )
+                self.sqli_get_tables_button.setEnabled(False)
+                self.sqli_get_columns_button.setEnabled(False)
+                self.sqli_dump_button.setEnabled(False)
+                return
             if self.sqli_method.currentText() != "GET":
                 raise ValueError("The database explorer currently requires a discovered GET query parameter.")
             parts = urlsplit(endpoint)
@@ -2230,12 +2266,11 @@ class MainWindow(QMainWindow):
                         and re.fullmatch(r"[a-z0-9_]{1,48}", condition)):
                     # SQL fragments are visible; the original application input is
                     # represented by <input> so user-entered values are not logged.
-                    activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
-                    if activity.count() >= 500:
-                        for _ in range(50):
-                            if activity.count():
-                                activity.takeItem(0)
-                    activity.addItem(f"WORKER 2 · PAYLOAD · {method} {parameter}={payload!r} [{condition.upper()}]")
+                    line = f"WORKER 2 · PAYLOAD · {method} {parameter}={payload!r} [{condition.upper()}]"
+                    if self._sqli_assessment_parameter:
+                        self._append_sqli_activity(line)
+                    elif self.scan_activity.count() < 500:
+                        self.scan_activity.addItem(line)
             elif event.get("type") == "sqli_payload":
                 method = event.get("method")
                 parameter = event.get("parameter")

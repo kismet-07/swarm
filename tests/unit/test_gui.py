@@ -1108,14 +1108,22 @@ def test_sqli_workbench_displays_persisted_current_database_metadata(window):
         "parameter": "id",
         "type": "sql_injection",
         "status": "confirmed",
-        "target_id": "",
+        "target_id": "target-1",
         "method": "GET",
         "database_name": "mutillidae",
         "union_columns": "",
     })
     assert "current database 'mutillidae'" in window.sqli_result.text()
     assert "schema/table enumeration still requires verified UNION evidence" in window.sqli_result.text()
-    assert not window.sqli_get_databases_button.isEnabled()
+    assert window.sqli_get_databases_button.isEnabled()
+
+    window._start_sqli_explorer("databases")
+    assert window.sqli_metadata_tree.topLevelItemCount() == 1
+    database = window.sqli_metadata_tree.topLevelItem(0)
+    assert database.text(0) == "mutillidae"
+    assert database.text(1) == "CURRENT DATABASE · validated metadata"
+    assert not window.sqli_get_tables_button.isEnabled()
+    assert window._scan_process is None
 
 
 def test_sqli_workbench_allows_direct_assessment_without_findings(window, monkeypatch):
