@@ -1429,8 +1429,8 @@ def test_sqli_database_button_requires_assessment_of_the_selected_finding(window
     assert not window.sqli_get_databases_button.isEnabled()
     window._load_sqli_request(first_context)
     assert not window.sqli_get_databases_button.isEnabled()
-    window._sqli_context["assessment_session_verified"] = "true"
-    window._update_sqli_explorer_controls()
+    window._sqli_assessment_verified_findings.add(str(first_id))
+    window._load_sqli_request(first_context)
     assert window.sqli_get_databases_button.isEnabled()
 
 
