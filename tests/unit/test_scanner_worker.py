@@ -353,7 +353,7 @@ def test_sqli_metadata_worker_emits_rich_probes_and_timed_completion(monkeypatch
     )
 
     def fake_enumerate(url, parameter, request, *, probe_callback=None,
-                       union_columns=None, database_name=None, table_name=None,
+                       union_columns=None, union_quote_style=None, database_name=None, table_name=None,
                        payload_callback=None, include_schemas=True,
                        include_tables=True, baseline=None, boolean_true_suffix=None,
                        boolean_false_suffix=None):

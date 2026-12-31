@@ -1098,7 +1098,7 @@ def test_mysql_boolean_dump_extracts_selected_row_with_bounded_oracle():
         length_match = re.search(r"LENGTH\(COALESCE\(\(.*?\),''\)\)>(\d+)", payload)
         if length_match:
             return response(candidate, baseline_body if len(encoded) > int(length_match.group(1)) else false_body)
-        char_match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>(\d+)", payload)
+        char_match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)+>(\d+)", payload)
         if char_match:
             position, threshold = map(int, char_match.groups())
             value = ord(encoded[position - 1]) if position <= len(encoded) else 0
