@@ -1704,13 +1704,7 @@ class MainWindow(QMainWindow):
                     if method == "POST" and isinstance(evidence.get("form_page_url"), str):
                         form_page_url = evidence["form_page_url"]
                     value = evidence.get("database_name")
-                    if (
-                        evidence.get("detection") == "dbms_database_metadata"
-                        and evidence.get("dbms") == "mysql"
-                        and evidence.get("metadata_marker") == "hex_delimited_result"
-                        and isinstance(value, str)
-                        and re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", value)
-                    ):
+                    if _valid_dbms_database_metadata_evidence(evidence):
                         database_name = value
                     if (
                         evidence.get("detection") == "active_union_marker"

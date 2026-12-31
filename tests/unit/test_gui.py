@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from swarm.config import Settings
-from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow, _safe_response_header_value, _safe_preview_html, _safe_integrity_error_detail
+from swarm.gui.main_window import AssessmentWorkspaceDialog, MainWindow, _safe_response_header_value, _safe_preview_html, _safe_integrity_error_detail, _valid_dbms_database_metadata_evidence
 from swarm.gui.finding_evidence import FindingEvidenceDialog
 from swarm.storage.database import Database
 from swarm.security.scanner_scope import ScannerTarget
@@ -1640,3 +1640,60 @@ def test_sqli_finish_scan_error_is_explicit_and_resets_explorer_state(window):
     assert "MySQL databases enumeration failed: ValueError" in window.sqli_result.text()
     assert window._sqli_explorer_operation is None
     assert window._sqli_assessment_parameter is None
+
+
+
+@pytest.mark.parametrize(
+    "technique,marker",
+    [
+        ("current_database", "hex_delimited_result"),
+        ("boolean_blind_metadata", None),
+        ("error_based_metadata", None),
+    ],
+)
+def test_mysql_database_metadata_evidence_accepts_verified_extraction_channels(technique, marker):
+    evidence = {
+        "detection": "dbms_database_metadata",
+        "technique": technique,
+        "dbms": "mysql",
+        "database_name": "swarm_test",
+        "payload_values_stored": False,
+    }
+    if marker is not None:
+        evidence["metadata_marker"] = marker
+    assert _valid_dbms_database_metadata_evidence(evidence)
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {"detection": "dbms_database_metadata", "technique": "boolean_blind_metadata",
+         "dbms": "mysql", "database_name": "swarm_test", "payload_values_stored": True},
+        {"detection": "dbms_database_metadata", "technique": "error_based_metadata",
+         "dbms": "mysql", "database_name": "swarm_test", "payload_values_stored": False,
+         "metadata_marker": "hex_delimited_result"},
+        {"detection": "dbms_database_metadata", "technique": "current_database",
+         "dbms": "mysql", "database_name": "bad/name", "payload_values_stored": False,
+         "metadata_marker": "hex_delimited_result"},
+        {"detection": "dbms_database_metadata", "technique": "current_database",
+         "dbms": "mysql", "database_name": "x" * 65, "payload_values_stored": False,
+         "metadata_marker": "hex_delimited_result"},
+        {"detection": "dbms_database_metadata", "technique": "current_database",
+         "dbms": "postgresql", "database_name": "swarm_test", "payload_values_stored": False,
+         "metadata_marker": "hex_delimited_result"},
+    ],
+)
+def test_database_metadata_evidence_rejects_malformed_or_unsupported_channel(evidence):
+    assert not _valid_dbms_database_metadata_evidence(evidence)
+
+
+def test_database_metadata_evidence_accepts_other_dbms_named_marker():
+    evidence = {
+        "detection": "dbms_database_metadata",
+        "technique": "current_database",
+        "dbms": "postgresql",
+        "database_name": "swarm_test",
+        "metadata_marker": "named_result_marker",
+        "payload_values_stored": False,
+    }
+    assert _valid_dbms_database_metadata_evidence(evidence)
