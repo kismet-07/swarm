@@ -3114,7 +3114,7 @@ class MainWindow(QMainWindow):
                     selected_record = session.get(SecurityFinding, selected_finding_id)
                     if (
                         selected_record is not None
-                        and selected_record.target_id == self._scan_target_id
+                        and str(selected_record.target_id) == str(self._scan_target_id)
                         and selected_record.vulnerability_type == "sql_injection"
                         and selected_record.parameter == self._sqli_assessment_parameter
                     ):
@@ -3144,7 +3144,7 @@ class MainWindow(QMainWindow):
                             if (
                                 assessed_item.get("_status") == "confirmed"
                                 and detection in {
-                                    "active_boolean_pair", "active_error_signal",
+                                    "active_boolean_differential", "active_error_signal",
                                     "active_time_delay", "active_union_marker",
                                     "mysql_stacked_constant_marker",
                                 }
