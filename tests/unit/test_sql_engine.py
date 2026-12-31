@@ -1179,7 +1179,7 @@ def test_mysql_dump_marker_extraction_handles_html_split_markers():
     url = "https://example.test/item?id=7"
     observation = response(
         url,
-        b"<div>SWARM_DUMP_</div><span>DUMP_BEGIN:416c</span>"
+        b"<div>SWARM_</div><span>DUMP_BEGIN:416c</span>"
         b"<b>696365</b><i>:SWARM_DUMP_</i><em>END</em>",
     )
     assert _mysql_dump_result_value(observation, "7' UNION SELECT marker") == "416c696365"

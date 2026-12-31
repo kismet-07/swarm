@@ -659,7 +659,7 @@ def sqli_assessment_process_entry(
         reason = str(exc)
         if cookie_header:
             reason = reason.replace(cookie_header, "[redacted-cookie]")
-        reason = re.sub(r"([?&][^=&\\s]+)=([^&\\s]*)", r"\\1=[redacted]", reason)
+        reason = re.sub(r"([?&][^=&\s]+)=([^&\s]*)", r"\1=[redacted]", reason)
         event_queue.put({
             "type": "error", "error_type": type(exc).__name__,
             "stage": "sqli_assessment", "reason": reason[:240],
