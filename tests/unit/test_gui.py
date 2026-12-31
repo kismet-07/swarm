@@ -1229,7 +1229,7 @@ def test_sqli_workbench_displays_persisted_current_database_metadata(window):
         "assessment_verified": "true",
     })
     assert "current database 'mutillidae'" in window.sqli_result.text()
-    assert "schema/table enumeration" in window.sqli_result.text()
+    assert "fresh matching assessment in this workbench session" in window.sqli_result.text()
     assert not window.sqli_get_databases_button.isEnabled()
 
     window._start_sqli_explorer("databases")
