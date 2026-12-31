@@ -449,6 +449,7 @@ def test_sqli_metadata_worker_accepts_persisted_boolean_evidence(monkeypatch):
         "http://127.0.0.1/store/", endpoint, "bookisbn", "databases",
         boolean_true_suffix="' AND '1'='1",
         boolean_false_suffix="' AND '1'='2",
+        boolean_dbms="mysql",
     )
     received = []
     while True:
