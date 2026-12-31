@@ -1712,6 +1712,7 @@ def _mysql_boolean_scalar_extractor(
         raise ValueError("Verified Boolean syntax cannot accept scalar predicates.")
     baseline_hash = _digest(baseline, selected, selected)
     control_hashes = []
+    unknown_response_details: list[str] = []
     requests_used = 0
     for suffix in (true_suffix, true_suffix, false_suffix, false_suffix):
         candidate = selected + suffix
@@ -1739,15 +1740,22 @@ def _mysql_boolean_scalar_extractor(
         observation = request(_make_url(url, parameter, candidate))
         requests_used += 1
         report(candidate, requests_used, observation)
-        if observation.status_code != baseline.status_code or _body_has_sql_error(
-            observation.body.decode("utf-8", errors="replace")
-        ):
-            return None
+        body_text = observation.body.decode("utf-8", errors="replace")
         digest = _digest(observation, selected, candidate)
+        if observation.status_code != baseline.status_code or _body_has_sql_error(body_text):
+            reason = "database-error response" if _body_has_sql_error(body_text) else "status changed"
+            unknown_response_details.append(
+                f"{reason}: HTTP {observation.status_code}, {observation.response_bytes} B, sha256 {digest[:12]}"
+            )
+            return None
         if digest == baseline_hash:
             return True
         if digest == false_hash:
             return False
+        unknown_response_details.append(
+            f"unclassified response: HTTP {observation.status_code}, "
+            f"{observation.response_bytes} B, sha256 {digest[:12]}"
+        )
         return None
 
     def twice(predicate: str) -> bool:
@@ -1755,7 +1763,8 @@ def _mysql_boolean_scalar_extractor(
         if first is None or second is None:
             raise ValueError(
                 "Boolean dump predicate produced a response outside both verified "
-                "TRUE/FALSE classes. SWARM will not guess the predicate result."
+                "TRUE/FALSE classes. SWARM will not guess the predicate result. "
+                + ("Last response: " + unknown_response_details[-1] if unknown_response_details else "")
             )
         if first != second:
             raise ValueError(
