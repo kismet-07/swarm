@@ -529,7 +529,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             boolean_false_suffix = false_suffix
             boolean_false_hash = false_hashes[0]
             findings.append(_finding(url, parameter, f"Boolean SQL injection ({context.context})",
-                "high", 90, "Repeated true conditions matched baseline; repeated false conditions produced a stable differential.",
+                "high", 90, "Repeated true and false predicates produced stable, distinct response classes.",
                 {"method":"GET","detection":"active_boolean_differential",
                  "technique":pair_name,"context":context.context,
                  "boolean_true_suffix":true_suffix,"boolean_false_suffix":false_suffix,
