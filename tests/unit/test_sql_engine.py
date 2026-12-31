@@ -1124,7 +1124,8 @@ def test_mysql_boolean_dump_extracts_selected_row_with_bounded_oracle():
     assert rows == (("Alice",),)
     assert len(calls) <= 32000
     assert any(
-        "COALESCE((SELECT CONCAT('1',HEX(CONCAT_WS(" in payload
+        "COALESCE((SELECT CONCAT('1',CONCAT(" in payload
+        and "HEX(CAST(`username` AS BINARY))" in payload
         for payload in calls
     )
 

@@ -1417,7 +1417,7 @@ def _decode_mysql_dump_fields(encoded: str, column_count: int) -> tuple[str, ...
     """Decode independently hex-encoded MySQL columns without delimiter collisions."""
     if re.fullmatch(r"(?:[0-9a-fA-F]{2})+", encoded):
         try:
-            legacy_fields = bytes.fromhex(encoded).decode("utf-8").split("\\x1f")
+            legacy_fields = bytes.fromhex(encoded).decode("utf-8").split("\x1f")
         except (ValueError, UnicodeDecodeError) as exc:
             raise ValueError("Legacy dump row could not be decoded safely.") from exc
         if len(legacy_fields) != column_count:
