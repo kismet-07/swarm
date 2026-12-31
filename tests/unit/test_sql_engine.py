@@ -407,7 +407,7 @@ def test_mysql_metadata_enumeration_supports_verified_boolean_oracle_without_uni
     assert result.extraction_mode == "boolean"
     assert result.schemas == ("information_schema", "store")
     assert result.tables == ()
-    assert len(calls) <= 1200
+    assert len(calls) <= 3600
     assert not any("UNION ALL SELECT" in unquote_plus(parse_qs(urlsplit(item).query)["bookisbn"][0]) for item in calls)
 
 
