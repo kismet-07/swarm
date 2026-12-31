@@ -1404,9 +1404,36 @@ def _mysql_dump_result_value(
     value = "".join(value.split())
     if value == "NO_ROW":
         return value
-    if not re.fullmatch(r"(?:[0-9a-fA-F]{2})+", value) or len(value) > 65536:
+    if len(value) > 65536 or not re.fullmatch(
+        r"(?:N|V[0-9a-fA-F]*)(?::(?:N|V[0-9a-fA-F]*))*", value
+    ):
         return None
     return value
+
+
+
+def _decode_mysql_dump_fields(encoded: str, column_count: int) -> tuple[str, ...]:
+    """Decode independently hex-encoded MySQL columns without delimiter collisions."""
+    tokens = encoded.split(":")
+    if len(tokens) != column_count:
+        raise ValueError("Dump row shape was invalid: encoded column count did not match selection.")
+    fields: list[str] = []
+    for token in tokens:
+        if token == "N":
+            fields.append("[NULL]")
+            continue
+        if not token.startswith("V") or not re.fullmatch(r"(?:[0-9a-fA-F]{2})*", token[1:]):
+            raise ValueError("Dump row contained a malformed column token.")
+        raw_hex = token[1:]
+        if len(raw_hex) > 8192:
+            raise ValueError("Dump row field exceeded the 4096-byte safety limit.")
+        raw = bytes.fromhex(raw_hex)
+        try:
+            value = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            value = "0x" + raw.hex().upper()
+        fields.append(value)
+    return tuple(fields)
 
 
 def _mysql_database_result_value(
@@ -2075,8 +2102,11 @@ def dump_mysql_table_data(
     def ident(name: str) -> str:
         return chr(96) + name.replace(chr(96), chr(96) * 2) + chr(96)
 
-    selected_expr = ",".join(
-        f"COALESCE(CAST({ident(name)} AS CHAR),'[NULL]')" for name in columns
+    # Encode each field independently: row separators can occur in data, and
+    # arbitrary binary fields must not be forced through UTF-8 decoding.
+    selected_expr = ":".join(
+        f"IF({ident(name)} IS NULL,'N',CONCAT('V',HEX(CAST({ident(name)} AS BINARY))))"
+        for name in columns
     )
     table_ref = f"{ident(database_name)}.{ident(table_name)}"
     if boolean_mode:
@@ -2091,11 +2121,7 @@ def dump_mysql_table_data(
         # 256 hex characters per row (127 decoded bytes plus a row marker).
         rows = []
         for offset in range(min(max_rows, 10)):
-            row_value = (
-                "CONCAT('1',HEX(CONCAT_WS(0x1f,"
-                + ",".join(f"COALESCE(CAST({ident(name)} AS CHAR),'[NULL]')" for name in columns)
-                + ")))"
-            )
+            row_value = "CONCAT('1'," + selected_expr + ")"
             expression = (
                 f"COALESCE((SELECT {row_value} FROM {table_ref} "
                 f"LIMIT {offset},1),'0')"
@@ -2103,21 +2129,15 @@ def dump_mysql_table_data(
             encoded = extractor(expression, max_length=256)
             if encoded == "0":
                 break
-            if not encoded.startswith("1") or not re.fullmatch(r"(?:[0-9a-fA-F]{2})+", encoded[1:]):
-                raise ValueError("Boolean dump returned malformed hexadecimal row data.")
-            try:
-                fields = bytes.fromhex(encoded[1:]).decode("utf-8").split("\x1f")
-            except (ValueError, UnicodeDecodeError) as exc:
-                raise ValueError("Boolean dump row could not be decoded safely.") from exc
-            if len(fields) != len(columns) or any(len(field) > 4096 for field in fields):
-                raise ValueError("Boolean dump row shape or field size was invalid.")
-            rows.append(tuple(fields))
+            if not encoded.startswith("1"):
+                raise ValueError("Boolean dump returned malformed row data.")
+            rows.append(_decode_mysql_dump_fields(encoded[1:], len(columns)))
         return tuple(rows)
     rows = []
     for offset in range(max_rows):
         expression = (
             "CONCAT('SWARM_DUMP_BEGIN:',COALESCE((SELECT "
-            f"HEX(CONCAT_WS(0x1f,{selected_expr})) FROM {table_ref} "
+            f"{selected_expr} FROM {table_ref} "
             f"LIMIT {offset},1),'NO_ROW'),':SWARM_DUMP_END')"
         )
         value = _mysql_metadata_union_value(
@@ -2152,13 +2172,7 @@ def dump_mysql_table_data(
             if encoded == "NO_ROW":
                 repeated_rows.append(None)
                 continue
-            try:
-                fields = bytes.fromhex(encoded).decode("utf-8").split("\x1f")
-            except (ValueError, UnicodeDecodeError) as exc:
-                raise ValueError("Dump result could not be decoded safely.") from exc
-            if len(fields) != len(columns) or any(len(field) > 4096 for field in fields):
-                raise ValueError("Dump row shape or field size was invalid.")
-            repeated_rows.append(tuple(fields))
+            repeated_rows.append(_decode_mysql_dump_fields(encoded, len(columns)))
         if repeated_rows[0] != repeated_rows[1]:
             raise ValueError("Dump result was not repeatable; extraction is inconclusive.")
         if repeated_rows[0] is None:

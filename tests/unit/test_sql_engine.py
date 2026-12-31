@@ -1094,7 +1094,7 @@ def test_mysql_boolean_dump_extracts_selected_row_with_bounded_oracle():
             return response(candidate, false_body)
         if payload.endswith(" AND 1=1"):
             return response(candidate, baseline_body)
-        encoded = "1416c696365" if "LIMIT 0,1" in payload else "0"
+        encoded = "1V416c696365" if "LIMIT 0,1" in payload else "0"
         length_match = re.search(r"LENGTH\(COALESCE\(\(.*?\),''\)\)>(\d+)", payload)
         if length_match:
             return response(candidate, baseline_body if len(encoded) > int(length_match.group(1)) else false_body)
@@ -1268,7 +1268,7 @@ def test_mysql_union_dump_supports_more_than_five_selected_columns():
 
     url = "https://example.test/item?id=7"
     columns = tuple(f"field_{index}" for index in range(6))
-    encoded = b"\x1f".join(f"value_{index}".encode() for index in range(6)).hex()
+    encoded = ":".join("V" + f"value_{index}".encode().hex() for index in range(6))
 
     def request(candidate):
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
@@ -1305,3 +1305,33 @@ def test_mysql_union_dump_marker_failure_reports_safe_diagnostics():
             url, "id", request, database_name="lab", table_name="content",
             columns=("title", "body"), union_columns=2, max_rows=1,
         )
+
+
+
+def test_mysql_dump_decodes_values_containing_separator_and_binary_bytes():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import dump_mysql_table_data
+
+    url = "https://example.test/item?id=7"
+    raw_fields = (b"left\\x1fright", b"\\xff\\x00binary")
+    encoded = ":".join("V" + field.hex() for field in raw_fields)
+
+    def request(candidate):
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if "SWARM_UCOL_02_7F3A91" in payload:
+            return response(candidate, b"SWARM_UCOL_02_7F3A91")
+        if "SWARM_DUMP_BEGIN" in payload:
+            return response(candidate, f"SWARM_DUMP_BEGIN:{encoded}:SWARM_DUMP_END".encode())
+        return response(candidate)
+
+    rows = dump_mysql_table_data(
+        url, "id", request, database_name="lab", table_name="content",
+        columns=("body", "blob_data"), union_columns=2, max_rows=1,
+    )
+    assert rows == (("left\\x1fright", "0xFF0062696E617279"),)
+
+
+def test_mysql_dump_preserves_null_and_empty_column_values():
+    from swarm.engines.sql.engine import _decode_mysql_dump_fields
+
+    assert _decode_mysql_dump_fields("N:V", 2) == ("[NULL]", "")
