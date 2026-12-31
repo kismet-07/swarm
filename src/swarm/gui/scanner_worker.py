@@ -665,6 +665,8 @@ def sqli_metadata_process_entry(
     database_name: str = "", table_name: str = "",
     selected_columns: tuple[str, ...] = (), credential_receiver: Any = None,
     union_columns: int | None = None,
+    boolean_true_suffix: str | None = None,
+    boolean_false_suffix: str | None = None,
 ) -> None:
     """Run explicitly requested, bounded MySQL information_schema enumeration."""
     cookie_header = ""
@@ -679,14 +681,22 @@ def sqli_metadata_process_entry(
         from swarm.engines.scanner.engine import fetch_scanner_observation
         from swarm.engines.sql.engine import MAX_UNION_COLUMNS, enumerate_mysql_metadata
 
-        if (
-            not isinstance(union_columns, int)
-            or isinstance(union_columns, bool)
-            or not 1 <= union_columns <= MAX_UNION_COLUMNS
-        ):
+        union_ready = (
+            isinstance(union_columns, int) and not isinstance(union_columns, bool)
+            and 1 <= union_columns <= MAX_UNION_COLUMNS
+        )
+        boolean_ready = (
+            isinstance(boolean_true_suffix, str) and isinstance(boolean_false_suffix, str)
+            and 0 < len(boolean_true_suffix) <= 96 and 0 < len(boolean_false_suffix) <= 96
+            and boolean_true_suffix.isascii() and boolean_false_suffix.isascii()
+            and not any(ord(ch) < 0x20 for ch in boolean_true_suffix + boolean_false_suffix)
+        )
+        if not union_ready and not boolean_ready:
             raise ValueError(
-                "The explorer worker requires a bounded, confirmed UNION column count from persisted finding evidence."
+                "The explorer worker requires verified UNION shape or persisted repeatable Boolean assessment evidence."
             )
+        if operation == "dump" and not union_ready:
+            raise ValueError("Dump Data requires a verified UNION result shape.")
 
         event_queue.put({
             "type": "sqli_stage",
@@ -728,6 +738,8 @@ def sqli_metadata_process_entry(
                 include_schemas=operation == "databases",
                 include_tables=operation == "tables",
                 baseline=baseline,
+                boolean_true_suffix=boolean_true_suffix if not union_ready else None,
+                boolean_false_suffix=boolean_false_suffix if not union_ready else None,
             )
             event_queue.put({
                 "type": "metadata_result",
