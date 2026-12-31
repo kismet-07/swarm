@@ -329,12 +329,11 @@ def test_explorer_gate_requires_exact_request_and_session_proof(window):
     window._sqli_assessment_verified_findings.add("finding-exact")
     window._update_sqli_explorer_controls()
     assert window.sqli_get_databases_button.isEnabled()
+    # UI edits revoke the button immediately, without waiting for another action.
     window.sqli_url.setText("http://127.0.0.1/other.php?id=1")
-    window._update_sqli_explorer_controls()
     assert not window.sqli_get_databases_button.isEnabled()
     window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
     window.sqli_parameter.setText("other")
-    window._update_sqli_explorer_controls()
     assert not window.sqli_get_databases_button.isEnabled()
 
 
