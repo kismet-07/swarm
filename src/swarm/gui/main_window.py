@@ -825,17 +825,6 @@ class MainWindow(QMainWindow):
         self.sqli_metadata_tree.clear()
         self.sqli_metadata_table.setRowCount(0)
         recovered_database = finding.get("database_name", "") if finding.get("assessment_verified") == "true" else ""
-        has_database_metadata = (
-            isinstance(recovered_database, str)
-            and bool(re.fullmatch(r"[A-Za-z0-9_$.-]{1,64}", recovered_database))
-        )
-        explorer_ready = (
-            method == "GET"
-            and finding.get("type") == "sql_injection"
-            and finding.get("status") == "confirmed"
-            and finding.get("assessment_verified") == "true"
-            and bool(finding.get("id") and parameter and request_url)
-        )
         # Persisted evidence is historical until this exact finding is assessed
         # successfully in the current app session. Only the centralized gate may
         # enable Explorer actions.
