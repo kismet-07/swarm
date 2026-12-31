@@ -708,11 +708,23 @@ def sqli_metadata_process_entry(
         explorer_requests = 0
         baseline = fetch_scanner_observation(target, endpoint_url, settings, cookie_header)
         explorer_requests += 1
+        blocked_statuses = {403, 406, 429, 503}
+        if baseline.status_code in blocked_statuses:
+            raise ValueError(
+                f"Explorer stopped: HTTP {baseline.status_code} on the baseline request; "
+                "the endpoint or an upstream security control blocked the request."
+            )
 
         def request(candidate_url: str):
             nonlocal explorer_requests
             explorer_requests += 1
-            return fetch_scanner_observation(target, candidate_url, settings, cookie_header)
+            observation = fetch_scanner_observation(target, candidate_url, settings, cookie_header)
+            if observation.status_code in blocked_statuses:
+                raise ValueError(
+                    f"Explorer stopped immediately after HTTP {observation.status_code}; "
+                    "the endpoint or an upstream security control blocked an enumeration request."
+                )
+            return observation
 
         def report_probe(event: dict) -> None:
             safe = _safe_probe_event(event)

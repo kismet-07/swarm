@@ -1166,3 +1166,40 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
     assert result.database_name == database
     assert result.schemas == (database,)
     assert result.extraction_mode == "boolean-postgresql"
+
+
+
+def test_mysql_dump_marker_extraction_handles_html_split_markers():
+    from swarm.engines.sql.engine import _mysql_dump_result_value
+
+    url = "https://example.test/item?id=7"
+    observation = response(
+        url,
+        b"<div>SWARM_DUMP_BEGIN:</div><span>416c696365</span><i>:SWARM_DUMP_END</i>",
+    )
+    assert _mysql_dump_result_value(observation, "7' UNION SELECT marker") == "416c696365"
+
+
+def test_mysql_boolean_dump_reports_unknown_response_class_without_guessing():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import dump_mysql_table_data
+
+    url = "https://example.test/item?id=7"
+    baseline_body = b"<html>record found</html>"
+    false_body = b"<html>no record</html>"
+    blocked_body = b"<html>request rejected</html>"
+
+    def request(candidate):
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if "LENGTH(" in payload or "ASCII(" in payload:
+            return response(candidate, blocked_body)
+        if payload.endswith(" AND 1=2"):
+            return response(candidate, false_body)
+        return response(candidate, baseline_body)
+
+    with pytest.raises(ValueError, match="outside both verified TRUE/FALSE classes"):
+        dump_mysql_table_data(
+            url, "id", request, database_name="store", table_name="users",
+            columns=("username",), boolean_true_suffix=" AND 1=1",
+            boolean_false_suffix=" AND 1=2", baseline=response(url, baseline_body),
+        )
