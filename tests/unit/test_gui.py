@@ -1299,6 +1299,36 @@ def test_sqli_dump_result_is_rendered_as_data_grid(window):
     assert "Treat this data as sensitive" in window.sqli_result.text()
 
 
+def test_sqli_dump_result_accepts_eight_columns_and_large_text_cells(window):
+    columns = [f"column_{index}" for index in range(8)]
+    large_text = "news-content-" * 500
+    rows = [[f"value_{index}" for index in range(7)] + [large_text]]
+
+    window._display_sqli_dump_result({"columns": columns, "rows": rows})
+
+    assert window.sqli_metadata_table.columnCount() == 8
+    assert window.sqli_metadata_table.rowCount() == 1
+    assert window.sqli_metadata_table.item(0, 7).text() == large_text
+
+
+def test_sqli_dump_result_accepts_one_hundred_selected_columns(window):
+    columns = [f"column_{index}" for index in range(100)]
+    row = [f"value_{index}" for index in range(100)]
+
+    window._display_sqli_dump_result({"columns": columns, "rows": [row]})
+
+    assert window.sqli_metadata_table.columnCount() == 100
+    assert window.sqli_metadata_table.item(0, 99).text() == "value_99"
+
+
+def test_sqli_dump_result_rejects_more_than_one_hundred_columns(window):
+    with pytest.raises(ValueError, match="1–100 columns"):
+        window._display_sqli_dump_result({
+            "columns": [f"column_{index}" for index in range(101)],
+            "rows": [],
+        })
+
+
 def test_sqli_metadata_result_rejects_unbounded_or_malformed_names(window):
     with pytest.raises(ValueError, match="Invalid database name"):
         window._sqli_explorer_operation = "databases"

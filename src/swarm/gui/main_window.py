@@ -58,6 +58,12 @@ from swarm.storage.models import (
 )
 
 
+MAX_GUI_DUMP_COLUMNS = 100
+# The engine permits 64 KiB per raw field. Binary values are represented as
+# 0x-prefixed hex, so their rendered cell can be slightly over 128 KiB.
+MAX_GUI_DUMP_CELL_CHARS = 131074
+
+
 def _valid_dbms_database_metadata_evidence(evidence: dict) -> bool:
     """Validate database-name evidence emitted by each supported extraction channel."""
     if evidence.get("detection") != "dbms_database_metadata":
@@ -937,10 +943,10 @@ class MainWindow(QMainWindow):
             table_item = item.parent()
             self._refresh_sqli_column_selection_preview(table_item)
             selected_count = len(self._selected_sqli_columns(table_item))
-            if selected_count > 5:
+            if selected_count > MAX_GUI_DUMP_COLUMNS:
                 self.sqli_result.setText(
-                    f"{selected_count} columns selected. Dump Data supports at most 5 columns; uncheck "
-                    "at least one column."
+                    f"{selected_count} columns selected. Dump Data supports at most "
+                    f"{MAX_GUI_DUMP_COLUMNS} columns."
                 )
             else:
                 self.sqli_result.setText(
@@ -1275,8 +1281,13 @@ class MainWindow(QMainWindow):
 
     def _display_sqli_dump_result(self, event: dict) -> None:
         columns, rows = event.get("columns"), event.get("rows")
-        if not isinstance(columns, list) or not 1 <= len(columns) <= 5 or not isinstance(rows, list) or len(rows) > 50:
-            raise ValueError("Invalid bounded dump result.")
+        if (
+            not isinstance(columns, list)
+            or not 1 <= len(columns) <= MAX_GUI_DUMP_COLUMNS
+            or not isinstance(rows, list)
+            or len(rows) > 50
+        ):
+            raise ValueError("Invalid bounded dump result: expected 1–100 columns and at most 50 rows.")
         if any(not isinstance(name, str) or not name or len(name) > 128 for name in columns):
             raise ValueError("Invalid dump column names.")
         self.sqli_metadata_table.clear()
@@ -1287,8 +1298,10 @@ class MainWindow(QMainWindow):
             if not isinstance(row, list) or len(row) != len(columns):
                 raise ValueError("Invalid dump row shape.")
             for column_index, value in enumerate(row):
-                if not isinstance(value, str) or len(value) > 4096:
-                    raise ValueError("Invalid dump cell size.")
+                if not isinstance(value, str) or len(value) > MAX_GUI_DUMP_CELL_CHARS:
+                    raise ValueError(
+                        f"Invalid dump cell size: maximum is {MAX_GUI_DUMP_CELL_CHARS} characters."
+                    )
                 self.sqli_metadata_table.setItem(row_index, column_index, QTableWidgetItem(value))
         self.sqli_result.setText(f"Dump completed: {len(rows)} rows from {len(columns)} selected columns. Treat this data as sensitive.")
         self.sqli_activity.append(f"DUMP · Retrieved {len(rows)} bounded rows.")
@@ -2656,8 +2669,8 @@ class MainWindow(QMainWindow):
             elif event.get("type") == "dump_result":
                 try:
                     self._display_sqli_dump_result(event)
-                except ValueError:
-                    self._finish_scan_error("InvalidDumpResult")
+                except ValueError as exc:
+                    self._finish_scan_error(f"InvalidDumpResult: {exc}")
                     return
             elif event.get("type") == "completed":
                 self._persist_scanner_result(event)
