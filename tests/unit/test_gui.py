@@ -1612,6 +1612,23 @@ def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_se
         window._scan_project_id = project.id
         window._scan_target_id = target_record.id
         window._scan_authorization_id = authorization.id
+        selected_finding = SecurityFinding(
+            target_id=target_record.id,
+            authorization_id=authorization.id,
+            vulnerability_type="sql_injection",
+            title="Time-based blind SQLi",
+            severity="high",
+            confidence=85,
+            endpoint="http://127.0.0.1/store/book.php?bookisbn=",
+            parameter="bookisbn",
+            summary="Finding selected for manual assessment",
+            evidence_json=json.dumps({"method": "GET", "detection": "active_time_delay"}),
+            status="confirmed",
+        )
+        session.add(selected_finding)
+        session.flush()
+        window._sqli_assessment_finding_id = selected_finding.id
+        window._sqli_assessment_endpoint_identity = "http://127.0.0.1/store/book.php"
 
     window._scan_target = ScannerTarget.from_url("http://127.0.0.1/store/")
     window._sqli_assessment_parameter = "bookisbn"
@@ -1665,6 +1682,15 @@ def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_se
         "confidence": 90,
         "severity": "high",
     }
+    metadata_evidence = json.dumps({
+        "method": "GET",
+        "detection": "dbms_database_metadata",
+        "technique": "current_database",
+        "dbms": "mysql",
+        "database_name": "store",
+        "metadata_marker": "hex_delimited_result",
+        "payload_values_stored": False,
+    }, separators=(",", ":"))
     window._persist_scanner_result({
         "type": "completed",
         "target_url": "http://127.0.0.1/store",
@@ -1686,13 +1712,25 @@ def test_sqli_assessment_completion_shows_explicit_report_summary_and_accepts_se
             "parameter": "bookisbn",
             "summary": "A repeatable canary was returned through rendered UNION columns.",
             "evidence_json": evidence,
+        }, {
+            "vulnerability_type": "sql_injection",
+            "title": "Current database metadata exposed (mysql)",
+            "severity": "info",
+            "confidence": 80,
+            "endpoint": "http://127.0.0.1/store/book.php",
+            "parameter": "bookisbn",
+            "summary": "Validated current database identifier.",
+            "evidence_json": metadata_evidence,
         }],
     })
 
     with window.database.sessions() as session:
-        finding = session.query(SecurityFinding).one()
-        assert finding.status == "confirmed"
-        assert json.loads(finding.evidence_json)["column_count"] == 7
+        selected = session.get(SecurityFinding, window._sqli_assessment_finding_id)
+        assessment_evidence = json.loads(selected.evidence_json)["sqli_assessment"]
+        assert selected.status == "confirmed"
+        assert assessment_evidence["verified"] is True
+        assert assessment_evidence["database_name"] == "store"
+        assert assessment_evidence["union_columns"] == 7
 
     summary = window.sqli_result.text()
     for expected in (
