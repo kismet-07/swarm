@@ -244,7 +244,6 @@ def test_sqli_database_explorer_requires_confirmed_finding_and_verified_union_ch
     assert window.sqli_get_databases_button.isEnabled()
 
 
-@pytest.mark.parametrize("value", [None, "", "0", "21", True, 7.0, "not-a-number"])
 def test_sqli_explorer_enables_boolean_metadata_but_not_dump(window):
     window._sqli_context = {
         "id": "finding-boolean",
@@ -269,6 +268,7 @@ def test_sqli_explorer_enables_boolean_metadata_but_not_dump(window):
     assert not window.sqli_dump_button.isEnabled()
 
 
+@pytest.mark.parametrize("value", [None, "", "0", "21", True, 7.0, "not-a-number"])
 def test_sqli_explorer_rejects_invalid_union_channel_evidence(window, value):
     assert window._verified_union_column_count({"union_columns": value}) is None
 
