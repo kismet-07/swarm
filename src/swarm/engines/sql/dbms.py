@@ -66,8 +66,8 @@ class BooleanMetadataProfile:
     max_database_name_bytes: int = 64
 
 
-# Add a profile only after its expressions and response behavior have
-# integration coverage. The shared oracle remains DBMS-neutral.
+# Keep this registry explicit. Unit tests cover the candidate expressions;
+# operator lab acceptance is tracked separately before a DBMS is called complete.
 _BOOLEAN_METADATA_PROFILES = (
     BooleanMetadataProfile("mysql", "DATABASE()", "LENGTH", "SUBSTRING"),
     BooleanMetadataProfile("postgresql", "current_database()", "LENGTH", "SUBSTRING"),
@@ -82,7 +82,7 @@ def get_boolean_metadata_profiles() -> tuple[BooleanMetadataProfile, ...]:
 
 @dataclass(frozen=True, slots=True)
 class DbmsExtractionCapabilities:
-    """Explicitly verified extraction capabilities for one DBMS adapter."""
+    """Explicitly implemented extraction capabilities for one DBMS adapter."""
 
     union_catalog: bool = False
     boolean_current_database: bool = False
