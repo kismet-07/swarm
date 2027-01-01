@@ -3671,25 +3671,30 @@ class MainWindow(QMainWindow):
                         ))
                         parameter_keys_by_endpoint[endpoint_id].add(parameter_key)
 
+                    # Parameter-wordlist candidates are synthetic query probes,
+                    # not one of the endpoint provenance sources allowed by the
+                    # discovery schema. Persist the parameter itself, but do not
+                    # invent a link/form/JS provenance record for it.
                     normalized_source = {
                         "visited_url": "link",
                         "link": "link",
                         "get_form": "form",
                         "javascript": "javascript",
-                    }[source]
-                    if endpoint_id not in source_keys_by_endpoint:
-                        source_keys_by_endpoint[endpoint_id] = set(
-                            session.scalars(
-                                select(DiscoveryEndpointSource.source)
-                                .where(DiscoveryEndpointSource.endpoint_id == endpoint_id)
-                            ).all()
-                        )
-                    if normalized_source not in source_keys_by_endpoint[endpoint_id]:
-                        session.add(DiscoveryEndpointSource(
-                            endpoint_id=endpoint_id,
-                            source=normalized_source,
-                        ))
-                        source_keys_by_endpoint[endpoint_id].add(normalized_source)
+                    }.get(source)
+                    if normalized_source is not None:
+                        if endpoint_id not in source_keys_by_endpoint:
+                            source_keys_by_endpoint[endpoint_id] = set(
+                                session.scalars(
+                                    select(DiscoveryEndpointSource.source)
+                                    .where(DiscoveryEndpointSource.endpoint_id == endpoint_id)
+                                ).all()
+                            )
+                        if normalized_source not in source_keys_by_endpoint[endpoint_id]:
+                            session.add(DiscoveryEndpointSource(
+                                endpoint_id=endpoint_id,
+                                source=normalized_source,
+                            ))
+                            source_keys_by_endpoint[endpoint_id].add(normalized_source)
 
                 for endpoint_url, parameter_name, input_type in checked_post_parameters:
                     endpoint_record = session.scalar(
