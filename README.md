@@ -732,9 +732,9 @@ See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and 
 
 - Next active development milestone: **Milestone D.1 — PostgreSQL support**. Kimi comparison items are tracked in the capability expansion backlog and are not claimed as implemented.
 
-- Development branch: `fix/sqli-boolean-dump-union-shape-dialect-enumeration`
-- Latest implementation commit: `5f1a39ba0f61c85894248b8ca5a1c921682c894f` (duplicate marker handling and regression tests).
-- Latest CI for that commit: passed; see the PR #12 Actions checks.
+- Development branch: `feature/postgresql-adapter` (draft PR #14; not merged).
+- Latest PostgreSQL adapter foundation commit: `0205b1715e13f9fd1b2035c24c8cdde9d5d09d1d`.
+- PostgreSQL adapter CI: pending; see [PR #14 Actions](https://github.com/kismet-07/swarm/pull/14).
 - Operator-verified Kali/lab acceptance: Mutillidae UNION dump (10 columns, complete and non-duplicated); FVGFL `news` dump (8 columns); FVGFL `content` dump (2 columns).
 - PostgreSQL `store` was initially mistaken for MySQL by the operator. It must be tracked as PostgreSQL; no PostgreSQL metadata/data extraction adapter is claimed.
 - Strict two-phase lifecycle is the current scan contract; older concurrent Worker 1/Worker 2 descriptions are superseded.
