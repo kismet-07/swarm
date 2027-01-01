@@ -315,6 +315,14 @@ def test_sqli_assessment_worker_emits_rich_probe_technique_and_report_events(mon
             received.append(events.get_nowait())
         except queue.Empty:
             break
+    stages = [item for item in received if item.get("type") == "sqli_stage"]
+    assert len(stages) >= 2
+    assert stages[0]["message"].startswith("SQLI · Starting baseline request")
+    assert stages[1]["message"].startswith("SQLI · Baseline received")
+    requests = [item for item in received if item.get("type") == "request_started"]
+    assert requests[0]["url"] == baseline_url
+    assert len(requests) >= 2
+
     probe_events = [item for item in received if item.get("type") == "sqli_probe"]
     assert len(probe_events) == 2
     assert probe_events[0]["technique"] == "union"
