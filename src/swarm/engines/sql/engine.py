@@ -1959,7 +1959,7 @@ def _mysql_boolean_scalar_extractor(
 def _generic_boolean_scalar_extractor(
     url: str, parameter: str, selected: str, context: SqlParameterContext,
     request: Callable[[str], ScannerObservation],
-    report: Callable[[str, int, ScannerObservation], None],
+    report: Callable[..., None],
     baseline: ScannerObservation, true_suffix: str, false_suffix: str,
     *, request_budget: int = 1200,
 ) -> tuple[Callable[[str], bool], Callable[[str, int, str, str], str]]:
@@ -1997,7 +1997,14 @@ def _generic_boolean_scalar_extractor(
             observed.body.decode("utf-8", errors="replace")
         ):
             raise ValueError("Boolean oracle did not pass fresh response verification.")
-        control_hashes.append(_digest(observed, selected, candidate))
+        control_digest = _digest(observed, selected, candidate)
+        control_hashes.append(control_digest)
+        # The true class is anchored to the unmodified baseline. False controls
+        # remain UNKNOWN until the duplicated false control establishes its class.
+        report(
+            candidate, used, observed,
+            "TRUE_CLASS" if control_digest == true_hash else "UNKNOWN_CLASS",
+        )
     if (
         control_hashes[0] != true_hash or control_hashes[1] != true_hash
         or control_hashes[2] != control_hashes[3] or control_hashes[2] == true_hash
@@ -2014,13 +2021,19 @@ def _generic_boolean_scalar_extractor(
             candidate = selected + build_predicate_suffix(predicate) + "-- "
             observed = request(_make_url(url, parameter, candidate))
             used += 1
-            report(candidate, used, observed)
             if observed.status_code != baseline.status_code or _body_has_sql_error(
                 observed.body.decode("utf-8", errors="replace")
             ):
+                report(candidate, used, observed, "UNKNOWN_CLASS")
                 raise ValueError("Boolean scalar predicate was rejected by the DBMS.")
             digest = _digest(observed, selected, candidate)
-            outcomes.append(True if digest == true_hash else False if digest == false_hash else None)
+            oracle_class = (
+                "TRUE_CLASS" if digest == true_hash
+                else "FALSE_CLASS" if digest == false_hash
+                else "UNKNOWN_CLASS"
+            )
+            report(candidate, used, observed, oracle_class)
+            outcomes.append(True if oracle_class == "TRUE_CLASS" else False if oracle_class == "FALSE_CLASS" else None)
         if outcomes[0] is None or outcomes[0] != outcomes[1]:
             raise ValueError("Boolean scalar predicate was not repeatable.")
         return bool(outcomes[0])
@@ -2071,7 +2084,10 @@ def enumerate_boolean_current_database(
         raise ValueError("Selected parameter is absent from URL.")
     context = classify_parameter_context(parameter, selected)
 
-    def report(value: str, repetition: int, observation: ScannerObservation) -> None:
+    def report(
+        value: str, repetition: int, observation: ScannerObservation,
+        oracle_class: str = "UNKNOWN_CLASS",
+    ) -> None:
         if probe_callback is not None:
             outcome, failure_reason, _has_error = _probe_characteristics(observation, value)
             probe_callback({
@@ -2079,6 +2095,7 @@ def enumerate_boolean_current_database(
                 "status": observation.status_code, "duration_ms": observation.duration_ms,
                 "response_bytes": observation.response_bytes, "outcome": outcome,
                 "failure_reason": failure_reason[:240],
+                "oracle_class": oracle_class,
             })
 
     if (isinstance(request_budget, bool) or not isinstance(request_budget, int)
