@@ -734,7 +734,7 @@ See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and 
 - Next active development milestone: **Milestone D.1 — multi-DBMS SQLi adapters**. PostgreSQL is the current integration target, but the architecture must support additional DBMS without vendor-specific branches in shared transport/verification code.
 
 - Development branch: `feature/postgresql-adapter` (draft PR #14; not merged).
-- The Boolean metadata dialect registry currently defines MySQL, PostgreSQL, Microsoft SQL Server, and Oracle current-database expressions. This is current-database identification only, not full catalog or row extraction.
+- The Boolean metadata dialect registry currently enables verified MySQL and PostgreSQL current-database expressions. Additional DBMS profiles will be added through the registry after dialect-specific tests and isolated lab verification; this is not full catalog or row extraction.
 - Latest CI and operator acceptance status must be refreshed from the current PR head before claiming completion.
 - Operator-verified Kali/lab acceptance: Mutillidae UNION dump (10 columns, complete and non-duplicated); FVGFL `news` dump (8 columns); FVGFL `content` dump (2 columns).
 - PostgreSQL `store` was initially mistaken for MySQL by the operator. It must be tracked as PostgreSQL; no PostgreSQL metadata/data extraction adapter is claimed.
