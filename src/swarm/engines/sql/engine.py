@@ -21,6 +21,7 @@ MAX_UNION_COLUMNS = 20
 MAX_SELECTED_DUMP_COLUMNS = 100
 MAX_BOOLEAN_METADATA_REQUESTS = 1200
 MAX_BOOLEAN_EXPLORER_REQUESTS = 3600
+MAX_POSTGRESQL_CATALOG_REQUESTS = 7000
 MIN_TIME_DELTA_MS = 1500
 _MARKER = "SWARM_UNION_7F3A91"
 _SENSITIVE = re.compile(r"(?:pass(?:word)?|secret|token|csrf|session|auth|cookie|api[_-]?key|credential)", re.I)
@@ -2169,7 +2170,7 @@ def enumerate_postgresql_metadata(
     boolean_true_suffix: str, boolean_false_suffix: str,
     database_name: str = "", schema_name: str = "", table_name: str = "",
     probe_callback: Callable[[dict], None] | None = None,
-    request_budget: int = MAX_BOOLEAN_EXPLORER_REQUESTS,
+    request_budget: int = MAX_POSTGRESQL_CATALOG_REQUESTS,
 ) -> SqlMetadataResult:
     """Enumerate bounded PostgreSQL catalogs through the verified Boolean oracle.
 
@@ -2182,7 +2183,7 @@ def enumerate_postgresql_metadata(
     if operation not in {"databases", "schemas", "tables", "columns"}:
         raise ValueError("Unsupported PostgreSQL catalog operation.")
     if (isinstance(request_budget, bool) or not isinstance(request_budget, int)
-            or not 8 <= request_budget <= MAX_BOOLEAN_EXPLORER_REQUESTS):
+            or not 8 <= request_budget <= MAX_POSTGRESQL_CATALOG_REQUESTS):
         raise ValueError("PostgreSQL catalog request budget is outside the supported bound.")
     for label, value in (("database", database_name), ("schema", schema_name), ("table", table_name)):
         if not isinstance(value, str) or len(value.encode("utf-8")) > 63:
@@ -2233,8 +2234,8 @@ def enumerate_postgresql_metadata(
     )
 
     def extract_repeatable(expression: str) -> str:
-        first = scalar(expression, 100, "LENGTH", "SUBSTRING")
-        second = scalar(expression, 100, "LENGTH", "SUBSTRING")
+        first = scalar(expression, 200, "LENGTH", "SUBSTRING")
+        second = scalar(expression, 200, "LENGTH", "SUBSTRING")
         if first != second:
             raise ValueError("PostgreSQL catalog result was not repeatable.")
         return first
