@@ -45,6 +45,34 @@ def window(tmp_path, qt_app):
     database.close()
 
 
+
+def test_sqli_request_activity_uses_qtextedit_document_blocks(window):
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1:8080/")
+    window._sqli_assessment_parameter = "id"
+    window._scan_activity_rows.clear()
+
+    url = "http://127.0.0.1:8080/?id=7"
+    window._record_scan_request_started(url)
+    assert "REQUEST  " + url in window.sqli_activity.toPlainText()
+
+    window._record_scan_request_completed(url, 200)
+    activity = window.sqli_activity.toPlainText()
+    assert "HTTP 200  " + url in activity
+    assert "REQUEST  " + url not in activity
+
+
+def test_general_scan_request_activity_keeps_list_widget_behavior(window):
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1:8080/")
+    window._sqli_assessment_parameter = None
+    window._scan_activity_rows.clear()
+
+    url = "http://127.0.0.1:8080/"
+    window._record_scan_request_started(url)
+    window._record_scan_request_completed(url, 200)
+
+    assert window.scan_activity.count() == 1
+    assert window.scan_activity.item(0).text() == "HTTP 200  " + url
+
 def _insert_finding(window):
     with window.database.sessions.begin() as session:
         project = Project(name="GUI test project")
