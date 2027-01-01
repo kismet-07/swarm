@@ -1,5 +1,7 @@
 """Tests for the isolated SQLi assessment worker."""
 
+import pytest
+
 from swarm.config import Settings
 from swarm.engines.discovery import ParameterCandidate
 from swarm.engines.scanner.engine import ScannerObservation, ScannerResult
