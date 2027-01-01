@@ -36,6 +36,36 @@ def test_get_assessment_does_not_assume_mysql_without_dbms_evidence():
     assert not any("SWARM_VERSION:" in item or "SWARM_DATABASE:" in item for item in seen)
 
 
+def test_postgresql_quoted_numeric_parameter_boolean_differential_is_detected():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+
+    url = "http://127.0.0.1:8080/?id=1"
+    baseline_body = b"<article><h2>First article</h2><p>Known PostgreSQL fixture value</p></article>"
+
+    def request(candidate):
+        decoded = unquote_plus(candidate)
+        query = parse_qs(urlsplit(candidate).query, keep_blank_values=True)
+        value = query["id"][0]
+        # The lab query is: WHERE id = '<id>'. The single-quoted predicate
+        # pair is valid PostgreSQL syntax and produces a stable true/false
+        # response differential without requiring an exposed DB error.
+        if "' AND '1'='2" in value:
+            return response(candidate, b"<p>No records found.</p>")
+        if "' AND '1'='1" in value:
+            return response(candidate, baseline_body)
+        if decoded.endswith("%27"):
+            return response(candidate, b"Database query failed", status=500)
+        return response(candidate, baseline_body)
+
+    result = assess_get_parameter(
+        url, "id", response(url, baseline_body), request, dbms=None
+    )
+    assert any(
+        '"detection":"active_boolean_differential"' in finding.evidence_json
+        for finding in result.findings
+    )
+
+
 def test_get_assessment_reports_filter_interference_as_inconclusive():
     url = "https://example.test/item?id=7"
     def request(candidate):
