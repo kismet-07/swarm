@@ -2129,11 +2129,11 @@ def test_sqli_activity_renders_rich_probe_technique_and_explorer_progress(window
         "outcome": "response_captured", "failure_reason": "",
     })
     window._poll_scan_worker()
+    window._scan_queue = None
     explorer_text = window.sqli_activity.toPlainText().splitlines()[-1]
     assert explorer_text.startswith("EXPLORER ·")
     assert "ENUMERATION probe [control]" in explorer_text
-    assert "MySQL databases enumeration in progress" in window.sqli_result.text()
-    window._scan_queue = None
+    assert "SQLi databases enumeration in progress" in window.sqli_result.text()
 
 
 def test_sqli_finish_scan_error_is_explicit_and_resets_explorer_state(window):
@@ -2147,7 +2147,7 @@ def test_sqli_finish_scan_error_is_explicit_and_resets_explorer_state(window):
     window._sqli_assessment_parameter = "id"
     window._sqli_explorer_operation = "databases"
     window._finish_scan_error("ValueError")
-    assert "MySQL databases enumeration failed: ValueError" in window.sqli_result.text()
+    assert "SQLi databases enumeration failed: ValueError" in window.sqli_result.text()
     assert window._sqli_explorer_operation is None
     assert window._sqli_assessment_parameter is None
 
