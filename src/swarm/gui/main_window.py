@@ -10,7 +10,7 @@ import multiprocessing
 import re
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QTextCursor
 
 from PySide6.QtWidgets import (
     QApplication,
@@ -84,12 +84,17 @@ def _valid_dbms_database_metadata_evidence(evidence: dict) -> bool:
             return "metadata_marker" not in evidence
         return False
     if dbms in {"postgresql", "microsoft_sql_server", "oracle", "ibm_db2"}:
-        return (
-            technique == "current_database"
-            and evidence.get("metadata_marker") == "named_result_marker"
-            and len(name) <= 128
+        valid_name = (
+            len(name) <= 128
             and re.fullmatch(r"[A-Za-z0-9_$.-]+", name) is not None
         )
+        if technique == "current_database":
+            return valid_name and evidence.get("metadata_marker") == "named_result_marker"
+        if technique == "boolean_blind_metadata":
+            # Boolean extraction returns a decoded identifier from repeatable
+            # dialect predicates; it does not use a rendered named marker.
+            return valid_name and "metadata_marker" not in evidence
+        return False
     return False
 
 
@@ -1427,7 +1432,7 @@ class MainWindow(QMainWindow):
         while self.sqli_activity.document().blockCount() >= 500:
             cursor = self.sqli_activity.textCursor()
             cursor.movePosition(cursor.MoveOperation.Start)
-            cursor.select(cursor.SelectionType.BlockUnderCursor)
+            cursor.select(QTextCursor.SelectionType.BlockUnderCursor)
             cursor.removeSelectedText()
             cursor.deleteChar()
         self.sqli_activity.append(safe)
@@ -2528,9 +2533,27 @@ class MainWindow(QMainWindow):
                 continue
             if event.get("type") == "request_started":
                 url = event.get("url")
-                if isinstance(url, str) and len(url) <= 2048 and self._scan_target is not None:
+                request_id = event.get("request_id")
+                if (isinstance(url, str) and len(url) <= 2048 and self._scan_target is not None
+                        and (request_id is None or (
+                            isinstance(request_id, int) and not isinstance(request_id, bool)
+                            and 1 <= request_id <= 10000
+                        ))):
                     try:
-                        self._record_scan_request_started(url)
+                        self._record_scan_request_started(url, request_id=request_id)
+                    except ValueError:
+                        self._finish_scan_error("InvalidWorkerURL")
+                        return
+            elif event.get("type") == "request_completed":
+                request_id, url, status = (
+                    event.get("request_id"), event.get("url"), event.get("status")
+                )
+                if (isinstance(request_id, int) and not isinstance(request_id, bool)
+                        and 1 <= request_id <= 10000 and isinstance(url, str)
+                        and len(url) <= 2048 and isinstance(status, int)
+                        and not isinstance(status, bool) and 100 <= status <= 599):
+                    try:
+                        self._record_scan_request_completed(url, status, request_id=request_id)
                     except ValueError:
                         self._finish_scan_error("InvalidWorkerURL")
                         return
@@ -2588,9 +2611,16 @@ class MainWindow(QMainWindow):
                     if duration is not None:
                         parts.append(f"{duration} ms")
                     parts.append(outcome)
+                    oracle_class = event.get("oracle_class")
+                    if oracle_class in {"TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS"}:
+                        parts.append(f"oracle={oracle_class}")
                     if failure:
                         parts.append(f"failure: {failure}")
                     detail = " · ".join(parts)
+                    request_id = event.get("request_id")
+                    if (isinstance(request_id, int) and not isinstance(request_id, bool)
+                            and 1 <= request_id <= 10000):
+                        detail = f"request #{request_id} · " + detail
                     operation = getattr(self, "_sqli_explorer_operation", None)
                     if operation:
                         self._append_sqli_activity(f"EXPLORER · {detail}")
@@ -2627,9 +2657,15 @@ class MainWindow(QMainWindow):
                         and 0 < len(parameter) <= 128 and isinstance(payload, str)
                         and 0 < len(payload) <= 256 and isinstance(condition, str)
                         and re.fullmatch(r"[a-z0-9_]{1,48}", condition)):
-                    # SQL fragments are visible; the original application input is
-                    # represented by <input> so user-entered values are not logged.
-                    line = f"WORKER 2 · PAYLOAD · {method} {parameter}={payload!r} [{condition.upper()}]"
+                    # Show the exact submitted parameter value and SQL fragment.
+                    # This is activity-only data and is never copied into persisted finding evidence.
+                    request_id = event.get("request_id")
+                    request_label = (
+                        f"request #{request_id} · "
+                        if isinstance(request_id, int) and not isinstance(request_id, bool)
+                        and 1 <= request_id <= 10000 else ""
+                    )
+                    line = f"WORKER 2 · {request_label}PAYLOAD · {method} {parameter}={payload!r} [{condition.upper()}]"
                     if self._sqli_assessment_parameter:
                         self._append_sqli_activity(line)
                     elif self.scan_activity.count() < 500:
@@ -2697,12 +2733,28 @@ class MainWindow(QMainWindow):
                     self.scan_activity.addItem(f"WORKER 2 · Testing {method} parameter {parameter}")
             elif event.get("type") == "detection_probe":
                 technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
+                request_id = event.get("request_id")
+                oracle_class = event.get("oracle_class")
                 if (isinstance(technique, str) and re.fullmatch(r"[a-z0-9_]{1,48}", technique)
                         and isinstance(repetition, int) and not isinstance(repetition, bool)
-                        and 1 <= repetition <= 20 and isinstance(status, int)
+                        and 1 <= repetition <= 10000 and isinstance(status, int)
                         and not isinstance(status, bool) and 100 <= status <= 599
+                        and (request_id is None or (
+                            isinstance(request_id, int) and not isinstance(request_id, bool)
+                            and 1 <= request_id <= 10000
+                        ))
+                        and (oracle_class is None or (isinstance(oracle_class, str) and oracle_class in {
+                            "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS",
+                        }))
                         and self.scan_activity.count() < 500):
-                    self.scan_activity.addItem(f"WORKER 2 · {technique.replace('_', ' ').title()} probe [{repetition}] · HTTP {status}")
+                    request_label = f"request #{request_id} · " if request_id is not None else ""
+                    oracle_label = f" · oracle={oracle_class}" if oracle_class is not None else ""
+                    size = event.get("response_bytes")
+                    size_label = f" · {size} B" if isinstance(size, int) and not isinstance(size, bool) and 0 <= size <= 20 * 1024 * 1024 else ""
+                    self.scan_activity.addItem(
+                        f"WORKER 2 · {request_label}{technique.replace('_', ' ').title()} probe "
+                        f"[{repetition}] · HTTP {status}{size_label}{oracle_label}"
+                    )
             elif event.get("type") == "detection_progress":
                 done, total = event.get("done"), event.get("total")
                 if (isinstance(done, int) and not isinstance(done, bool)
@@ -2845,20 +2897,38 @@ class MainWindow(QMainWindow):
         if self._scan_process is not None and not self._scan_process.is_alive() and not received:
             self._finish_scan_error("WorkerExitedWithoutResult")
 
-    def _record_scan_request_started(self, url: str) -> None:
-        """Add a validated in-scope URL to the live activity list."""
+    def _record_scan_request_started(self, url: str, *, request_id: int | None = None) -> None:
+        """Add one validated request event; SQLi requests are never coalesced by URL."""
         if self._scan_target is None:
             raise ValueError("No active scan target.")
         self._validate_scanner_url(self._scan_target, url)
-        activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
+        is_sqli = bool(self._sqli_assessment_parameter)
+        activity = self.sqli_activity if is_sqli else self.scan_activity
+        if is_sqli:
+            suffix = f" · request #{request_id}" if request_id is not None else ""
+            self._append_sqli_activity(f"REQUEST{suffix}  {url}")
+            return
+        line = f"WORKER 1 · CRAWLING  {url}"
         if url in self._scan_activity_rows:
             row = self._scan_activity_rows[url]
-            activity.item(row).setText(f"REQUEST  {url}" if self._sqli_assessment_parameter else f"WORKER 1 · CRAWLING  {url}")
+            if is_sqli:
+                block = activity.document().findBlockByNumber(row)
+                if block.isValid():
+                    cursor = activity.textCursor()
+                    cursor.setPosition(block.position())
+                    cursor.select(cursor.SelectionType.BlockUnderCursor)
+                    cursor.insertText(line)
+            else:
+                activity.item(row).setText(line)
             return
-        row = activity.count()
-        activity.addItem(f"REQUEST  {url}" if self._sqli_assessment_parameter else f"WORKER 1 · CRAWLING  {url}")
+        if is_sqli:
+            activity.append(line)
+            row = activity.document().blockCount() - 1
+        else:
+            row = activity.count()
+            activity.addItem(line)
         self._scan_activity_rows[url] = row
-        activity.scrollToBottom()
+        activity.verticalScrollBar().setValue(activity.verticalScrollBar().maximum())
 
     def _record_scan_payload(
         self, method: str, parameter: str, payload: str, condition: str, repetition: int, status: int
@@ -2904,18 +2974,34 @@ class MainWindow(QMainWindow):
         self.scan_activity.addItem(f"DISCOVERED {method}  {url}{suffix}")
         self._scan_activity_rows[url] = row
 
-    def _record_scan_request_completed(self, url: str, status: int) -> None:
-        """Update the matching activity row with the HTTP response status."""
+    def _record_scan_request_completed(
+        self, url: str, status: int, *, request_id: int | None = None
+    ) -> None:
+        """Record each SQLi response independently; update crawl rows for Worker 1."""
         if self._scan_target is None:
             raise ValueError("No active scan target.")
         self._validate_scanner_url(self._scan_target, url)
+        if self._sqli_assessment_parameter:
+            suffix = f" · request #{request_id}" if request_id is not None else ""
+            self._append_sqli_activity(f"RESPONSE{suffix} · HTTP {status}  {url}")
+            return
         row = self._scan_activity_rows.get(url)
         if row is None:
             self._record_scan_request_started(url)
             row = self._scan_activity_rows[url]
-        activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
-        activity.item(row).setText(f"HTTP {status}  {url}")
-        activity.scrollToBottom()
+        is_sqli = bool(self._sqli_assessment_parameter)
+        activity = self.sqli_activity if is_sqli else self.scan_activity
+        line = f"HTTP {status}  {url}"
+        if is_sqli:
+            block = activity.document().findBlockByNumber(row)
+            if block.isValid():
+                cursor = activity.textCursor()
+                cursor.setPosition(block.position())
+                cursor.select(cursor.SelectionType.BlockUnderCursor)
+                cursor.insertText(line)
+        else:
+            activity.item(row).setText(line)
+        activity.verticalScrollBar().setValue(activity.verticalScrollBar().maximum())
 
     def _persist_live_detection_candidate(self, event: dict) -> bool:
         """Validate and persist a Worker 2 candidate for immediate workbench handoff."""
@@ -3101,7 +3187,7 @@ class MainWindow(QMainWindow):
                 self._validate_scanner_url(target, endpoint)
                 if (urlsplit(endpoint).query or not isinstance(parameter, str) or not parameter
                         or len(parameter) > 256 or any(ord(c) < 0x20 or ord(c) == 0x7f for c in parameter)
-                        or not isinstance(source, str) or source not in {"visited_url", "link", "get_form", "javascript"}):
+                        or not isinstance(source, str) or source not in {"visited_url", "link", "get_form", "javascript", "parameter_wordlist"}):
                     raise ValueError("Invalid or unredacted GET parameter candidate.")
                 key = (endpoint, parameter)
                 if key not in seen_get_parameters:
@@ -3642,25 +3728,30 @@ class MainWindow(QMainWindow):
                         ))
                         parameter_keys_by_endpoint[endpoint_id].add(parameter_key)
 
+                    # Parameter-wordlist candidates are synthetic query probes,
+                    # not one of the endpoint provenance sources allowed by the
+                    # discovery schema. Persist the parameter itself, but do not
+                    # invent a link/form/JS provenance record for it.
                     normalized_source = {
                         "visited_url": "link",
                         "link": "link",
                         "get_form": "form",
                         "javascript": "javascript",
-                    }[source]
-                    if endpoint_id not in source_keys_by_endpoint:
-                        source_keys_by_endpoint[endpoint_id] = set(
-                            session.scalars(
-                                select(DiscoveryEndpointSource.source)
-                                .where(DiscoveryEndpointSource.endpoint_id == endpoint_id)
-                            ).all()
-                        )
-                    if normalized_source not in source_keys_by_endpoint[endpoint_id]:
-                        session.add(DiscoveryEndpointSource(
-                            endpoint_id=endpoint_id,
-                            source=normalized_source,
-                        ))
-                        source_keys_by_endpoint[endpoint_id].add(normalized_source)
+                    }.get(source)
+                    if normalized_source is not None:
+                        if endpoint_id not in source_keys_by_endpoint:
+                            source_keys_by_endpoint[endpoint_id] = set(
+                                session.scalars(
+                                    select(DiscoveryEndpointSource.source)
+                                    .where(DiscoveryEndpointSource.endpoint_id == endpoint_id)
+                                ).all()
+                            )
+                        if normalized_source not in source_keys_by_endpoint[endpoint_id]:
+                            session.add(DiscoveryEndpointSource(
+                                endpoint_id=endpoint_id,
+                                source=normalized_source,
+                            ))
+                            source_keys_by_endpoint[endpoint_id].add(normalized_source)
 
                 for endpoint_url, parameter_name, input_type in checked_post_parameters:
                     endpoint_record = session.scalar(

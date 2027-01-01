@@ -291,6 +291,7 @@ def test_sqli_assessment_worker_emits_rich_probe_technique_and_report_events(mon
             "phase": "probe", "technique": "union", "repetition": 7,
             "status": 200, "duration_ms": 321, "response_bytes": 3949,
             "outcome": "response_captured_with_reflection", "failure_reason": "",
+            "oracle_class": "TRUE_CLASS",
         })
         probe_callback({
             "phase": "probe", "technique": "union", "repetition": 8,
@@ -321,17 +322,26 @@ def test_sqli_assessment_worker_emits_rich_probe_technique_and_report_events(mon
     assert stages[1]["message"].startswith("SQLI · Baseline received")
     requests = [item for item in received if item.get("type") == "request_started"]
     assert requests[0]["url"] == baseline_url
+    assert requests[0]["request_id"] == 1
     assert len(requests) == 1  # mocked assessment does not invoke the request callback
+    baseline_completion = next(
+        item for item in received if item.get("type") == "request_completed"
+    )
+    assert baseline_completion["request_id"] == 1
+    assert baseline_completion["status"] == 200
 
     probe_events = [item for item in received if item.get("type") == "sqli_probe"]
     assert len(probe_events) == 2
     assert probe_events[0]["technique"] == "union"
+    assert probe_events[0]["request_id"] == 1
     assert probe_events[0]["repetition"] == 7
     assert probe_events[0]["status"] == 200
     assert probe_events[0]["duration_ms"] == 321
     assert probe_events[0]["response_bytes"] == 3949
     assert probe_events[0]["outcome"] == "response_captured_with_reflection"
+    assert probe_events[0]["oracle_class"] == "TRUE_CLASS"
     assert probe_events[1]["failure_reason"] == "HTTP status 500"
+    assert "oracle_class" not in probe_events[1]
     technique_events = [
         item for item in received if item.get("type") == "sqli_technique_result"
     ]
@@ -343,7 +353,7 @@ def test_sqli_assessment_worker_emits_rich_probe_technique_and_report_events(mon
     payload_event = next(
         item for item in received if item.get("type") == "sqli_payload_evidence"
     )
-    assert payload_event["payload"].startswith("<input>")
+    assert payload_event["payload"].startswith("978-1-44937-075-6")
 
 
 def test_sqli_metadata_worker_emits_rich_probes_and_timed_completion(monkeypatch):

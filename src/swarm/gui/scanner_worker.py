@@ -76,16 +76,13 @@ def scanner_process_entry(
 
         def report_payload(method: str, parameter: str, payload: str, condition: str,
                            repetition: int, status_code: int) -> None:
-            # Show the generated SQL fragment; keep the original input value abstracted.
-            suffixes = (
-                " OR 1=1", " OR 1=2", "' OR '1'='1", "' OR '1'='2", "'", '"',
-            )
-            suffix = next((item for item in suffixes if payload.endswith(item)), "")
+            # Preserve the exact submitted payload in activity events. These
+            # events are transient UI telemetry and are not persisted as finding evidence.
             if condition in {"true", "false"}:
                 event_queue.put({
                     "type": "sqli_payload_evidence",
                     "method": method, "parameter": parameter,
-                    "payload": "<input>" + suffix, "condition": condition,
+                    "payload": payload[:256], "condition": condition,
                     "repetition": repetition, "status": status_code,
                 })
 
@@ -182,6 +179,7 @@ def scanner_process_entry(
             detection_settings = settings.model_copy(update={
                 "http_timeout_seconds": min(settings.http_timeout_seconds, 5.0)
             })
+            request_sequence = [0]
             while True:
                 item = detection_queue.get()
                 if item is stop_detection:
@@ -228,6 +226,8 @@ def scanner_process_entry(
                     "parameter": parameter,
                 })
 
+                last_request_id = [0]
+
                 def report_probe(probe_method, name, payload, condition, repetition, status):
                     technique = condition.removesuffix("_probe")
                     if technique.startswith("error_"):
@@ -235,50 +235,70 @@ def scanner_process_entry(
                     event_queue.put({
                         "type": "detection_probe", "technique": technique,
                         "repetition": repetition, "status": status,
+                        "request_id": last_request_id[0],
                     })
-                    display_payload = payload
-                    if isinstance(value, str) and display_payload.startswith(value):
-                        display_payload = "<input>" + display_payload[len(value):]
                     event_queue.put({
                         "type": "sqli_payload_evidence", "method": probe_method,
-                        "parameter": name, "payload": display_payload[:256],
+                        "parameter": name, "payload": payload[:256],
                         "condition": technique, "repetition": repetition, "status": status,
+                        "request_id": last_request_id[0],
                     })
+
+                def report_sqli_probe(probe: dict) -> None:
+                    if not isinstance(probe, dict):
+                        return
+                    event = {
+                        "type": "detection_probe",
+                        "technique": probe.get("technique"),
+                        "repetition": probe.get("repetition"),
+                        "status": probe.get("status"),
+                        "duration_ms": probe.get("duration_ms"),
+                        "response_bytes": probe.get("response_bytes"),
+                        "outcome": probe.get("outcome"),
+                        "failure_reason": probe.get("failure_reason", ""),
+                        "request_id": last_request_id[0],
+                    }
+                    if isinstance(probe.get("oracle_class"), str) and probe["oracle_class"] in {
+                        "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS",
+                    }:
+                        event["oracle_class"] = probe["oracle_class"]
+                    event_queue.put(event)
 
                 try:
                     if method == "GET":
                         def request(candidate_url: str):
                             if time.monotonic() >= deadline:
                                 raise TimeoutError("Worker 2 time limit reached.")
-                            return fetch_scanner_observation(
+                            request_sequence[0] += 1
+                            last_request_id[0] = request_sequence[0]
+                            event_queue.put({
+                                "type": "request_started",
+                                "request_id": last_request_id[0],
+                                "url": candidate_url[:2048],
+                            })
+                            observation = fetch_scanner_observation(
                                 target, candidate_url, detection_settings, cookie_header
                             )
-
-                        original_value = next(
-                            (item_value for item_name, item_value in parse_qsl(
-                                urlsplit(url).query, keep_blank_values=True
-                            ) if item_name == parameter),
-                            "",
-                        )
+                            event_queue.put({
+                                "type": "request_completed",
+                                "request_id": last_request_id[0],
+                                "url": candidate_url[:2048],
+                                "status": observation.status_code,
+                            })
+                            return observation
 
                         def report_get_probe(technique, payload, repetition, status):
                             event_queue.put({
-                                "type": "detection_probe", "technique": technique,
-                                "repetition": repetition, "status": status,
-                            })
-                            display_payload = payload
-                            if original_value and display_payload.startswith(original_value):
-                                display_payload = "<input>" + display_payload[len(original_value):]
-                            event_queue.put({
                                 "type": "sqli_payload_evidence", "method": "GET",
-                                "parameter": parameter, "payload": display_payload[:256],
+                                "parameter": parameter, "payload": payload[:256],
                                 "condition": technique, "repetition": repetition,
-                                "status": status,
+                                "status": status, "request_id": last_request_id[0],
                             })
 
                         assessment = assess_get_parameter(
                             url, parameter, baseline, request, dbms=None,
                             payload_callback=report_get_probe,
+                            probe_callback=report_sqli_probe,
                         )
                         findings = assessment.findings
                         event_queue.put({
@@ -495,6 +515,11 @@ def _safe_probe_event(event: Any) -> dict[str, Any] | None:
     response_bytes = event.get("response_bytes")
     outcome = event.get("outcome")
     failure_reason = event.get("failure_reason", "")
+    oracle_class = event.get("oracle_class")
+    if oracle_class is not None and oracle_class not in {
+        "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS",
+    }:
+        return None
     if (
         not isinstance(technique, str) or not re.fullmatch(r"[a-z0-9_]{1,32}", technique)
         or isinstance(repetition, bool) or not isinstance(repetition, int) or not 0 <= repetition <= 10000
@@ -516,6 +541,7 @@ def _safe_probe_event(event: Any) -> dict[str, Any] | None:
         "response_bytes": response_bytes,
         "outcome": outcome,
         "failure_reason": failure_reason,
+        **({"oracle_class": oracle_class} if oracle_class is not None else {}),
     }
 
 
@@ -553,8 +579,23 @@ def sqli_assessment_process_entry(
             "type": "sqli_stage",
             "message": f"SQLI · Starting baseline request for GET parameter '{parameter}'.",
         })
-        event_queue.put({"type": "request_started", "url": start_url[:2048]})
+        request_sequence = [0]
+
+        def begin_request(request_url: str) -> int:
+            request_sequence[0] += 1
+            request_id = request_sequence[0]
+            event_queue.put({
+                "type": "request_started", "request_id": request_id,
+                "url": request_url[:2048],
+            })
+            return request_id
+
+        baseline_request_id = begin_request(start_url)
         baseline = fetch_scanner_observation(target, start_url, settings, cookie_header)
+        event_queue.put({
+            "type": "request_completed", "request_id": baseline_request_id,
+            "url": start_url[:2048], "status": baseline.status_code,
+        })
         event_queue.put({
             "type": "sqli_stage",
             "message": f"SQLI · Baseline received · HTTP {baseline.status_code} · {baseline.response_bytes} bytes.",
@@ -572,31 +613,32 @@ def sqli_assessment_process_entry(
         def report(probe_method: str, name: str, payload: str, condition: str,
                    repetition: int, status: int) -> None:
             technique = condition.removesuffix("_probe")
-            base_value = original if method == "POST" else next(
-                (item_value for item_name, item_value in parse_qsl(
-                    urlsplit(start_url).query, keep_blank_values=True
-                ) if item_name == parameter), ""
-            )
-            display_payload = payload
-            if base_value and display_payload.startswith(base_value):
-                display_payload = "<input>" + display_payload[len(base_value):]
             event_queue.put({
                 "type": "sqli_payload_evidence", "method": method,
-                "parameter": name, "payload": display_payload[:256],
+                "parameter": name, "payload": payload[:256],
                 "condition": technique, "repetition": repetition, "status": status,
+                "request_id": last_request_id[0],
             })
+
+        last_request_id = [baseline_request_id]
 
         def report_probe(event: dict) -> None:
             safe = _safe_probe_event(event)
             if safe is not None:
+                safe["request_id"] = last_request_id[0]
                 event_queue.put(safe)
 
         if method == "GET":
             from swarm.engines.sql.engine import assess_get_parameter
 
             def request(url: str):
-                event_queue.put({"type": "request_started", "url": url[:2048]})
-                return fetch_scanner_observation(target, url, settings, cookie_header)
+                last_request_id[0] = begin_request(url)
+                observation = fetch_scanner_observation(target, url, settings, cookie_header)
+                event_queue.put({
+                    "type": "request_completed", "request_id": last_request_id[0],
+                    "url": url[:2048], "status": observation.status_code,
+                })
+                return observation
 
             result = assess_get_parameter(
                 start_url, parameter, baseline, request,

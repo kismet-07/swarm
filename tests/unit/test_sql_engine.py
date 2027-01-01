@@ -367,6 +367,14 @@ def test_unquoted_token_gets_quoted_string_variant():
     context = classify_parameter_context("q", "alice")
     assert any(name == "single_quoted_string_boolean_pair" for name, _, _ in _boolean_pairs(context, "mysql"))
 
+def test_numeric_boolean_context_prefers_quoted_application_string_before_numeric():
+    from swarm.engines.sql.engine import _boolean_pairs
+
+    context = classify_parameter_context("id", "7")
+    names = [name for name, _true, _false in _boolean_pairs(context, None)]
+    assert names.index("single_quoted_string_boolean_pair") < names.index("numeric_and")
+
+
 def test_current_database_metadata_is_limited_to_dbms_name():
     url = "https://example.test/item?id=7"
     def request(candidate):
@@ -1215,6 +1223,15 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
             length = len(database)
             result = length >= threshold if op == ">=" else length < threshold if op == "<" else length > threshold
             return response(candidate, baseline_body if result else false_body)
+        range_match = re.search(
+            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)<32 OR "
+            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>126",
+            payload,
+        )
+        if range_match:
+            first, second = map(int, range_match.groups())
+            code = ord(database[first - 1]) if first == second and first <= len(database) else 0
+            return response(candidate, false_body if 32 <= code <= 126 else baseline_body)
         char_match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)(<|>)(\d+)", payload)
         if char_match:
             position, op, threshold = char_match.groups()
@@ -1223,14 +1240,66 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
             return response(candidate, baseline_body if result else false_body)
         return response(candidate, baseline_body)
 
+    probe_events = []
     result = enumerate_boolean_current_database(
         url, "id", request, baseline=response(url, baseline_body),
         boolean_true_suffix=" AND CAST(1 AS INTEGER)=1",
         boolean_false_suffix=" AND CAST(1 AS INTEGER)=2",
+        probe_callback=probe_events.append,
     )
+    oracle_classes = {event.get("oracle_class") for event in probe_events}
+    assert {"TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS"} <= oracle_classes
+    assert all(event["technique"] == "enumeration" for event in probe_events)
+    assert all(event["status"] == 200 for event in probe_events)
     assert result.database_name == database
     assert result.schemas == (database,)
     assert result.extraction_mode == "boolean-postgresql"
+
+
+
+def test_boolean_current_database_rejects_nonrepeatable_metadata_predicate():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import enumerate_boolean_current_database
+
+    url = "https://example.test/item?id=7"
+    baseline_body = b"<html>record found</html>"
+    false_body = b"<html>no record</html>"
+    unstable_length_checks = 0
+
+    def request(candidate):
+        nonlocal unstable_length_checks
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+
+        if payload.endswith(" AND CAST(1 AS INTEGER)=1"):
+            return response(candidate, baseline_body)
+        if payload.endswith(" AND CAST(1 AS INTEGER)=2"):
+            return response(candidate, false_body)
+
+        # The MySQL expression is unsupported in this PostgreSQL fixture.
+        if "DATABASE()" in payload:
+            return response(candidate, b"SQL syntax error", status=500)
+
+        if "current_database()" in payload and "LENGTH(" in payload and ">=0" in payload:
+            unstable_length_checks += 1
+            # The same metadata predicate deliberately changes class on its
+            # second execution. A non-repeatable oracle must abort extraction.
+            return response(
+                candidate,
+                baseline_body if unstable_length_checks == 1 else false_body,
+            )
+
+        if "current_database()" in payload:
+            return response(candidate, false_body)
+        return response(candidate, b"SQL syntax error", status=500)
+
+    with pytest.raises(ValueError, match="repeatable Boolean verification"):
+        enumerate_boolean_current_database(
+            url, "id", request, baseline=response(url, baseline_body),
+            boolean_true_suffix=" AND CAST(1 AS INTEGER)=1",
+            boolean_false_suffix=" AND CAST(1 AS INTEGER)=2",
+        )
+
+    assert unstable_length_checks == 2
 
 
 
@@ -1268,6 +1337,15 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
             )
             return response(candidate, baseline_body if matched else false_body)
 
+        range_match = re.search(
+            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)<32 OR "
+            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>126",
+            payload,
+        )
+        if range_match:
+            first, second = map(int, range_match.groups())
+            actual = ord(database[first - 1]) if first == second and first <= len(database) else 0
+            return response(candidate, false_body if 32 <= actual <= 126 else baseline_body)
         char_match = re.search(
             r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)(<|>)(\d+)",
             payload,
@@ -1280,10 +1358,17 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
             return response(candidate, baseline_body if matched else false_body)
         return response(candidate, baseline_body)
 
+    probe_events = []
     result = assess_get_parameter(
-        url, "id", response(url, baseline_body), request, dbms=None
+        url, "id", response(url, baseline_body), request, dbms=None,
+        probe_callback=probe_events.append,
     )
 
+    oracle_classes = {
+        event.get("oracle_class") for event in probe_events
+        if event.get("technique") == "enumeration"
+    }
+    assert {"TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS"} <= oracle_classes
     assert result.fingerprint == "postgresql"
     assert result.fingerprint_confidence == "identified"
     assert result.report["enumeration"]["attempted"] is True
@@ -1291,6 +1376,50 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
     assert result.report["enumeration"]["database_name"] == database
     assert result.report["techniques"]["enumeration"]["status"] == "confirmed"
 
+
+
+def test_assessment_does_not_create_metadata_finding_when_boolean_extraction_is_nonrepeatable():
+    import json
+    from collections import defaultdict
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+
+    url = "https://example.test/item?id=7"
+    baseline_body = b"<html>record found</html>"
+    false_body = b"<html>no record</html>"
+    predicate_counts = defaultdict(int)
+
+    def request(candidate):
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if payload.endswith(" AND 1=2"):
+            return response(candidate, false_body)
+        if payload.endswith(" AND 1=1"):
+            return response(candidate, baseline_body)
+        if "DATABASE()" in payload or "DB_NAME()" in payload or "SYS_CONTEXT(" in payload:
+            return response(candidate, b"SQL syntax error", status=500)
+        if "current_database()" in payload:
+            # Deliberately make each repeated metadata predicate disagree.
+            # The assessment must retain the SQLi finding but reject metadata.
+            predicate_counts[payload] += 1
+            return response(
+                candidate,
+                baseline_body if predicate_counts[payload] % 2 else false_body,
+            )
+        return response(candidate, b"SQL syntax error", status=500)
+
+    result = assess_get_parameter(
+        url, "id", response(url, baseline_body), request, dbms=None
+    )
+
+    assert any(
+        json.loads(finding.evidence_json).get("detection") == "active_boolean_differential"
+        for finding in result.findings
+    )
+    assert not any(
+        json.loads(finding.evidence_json).get("detection") == "dbms_database_metadata"
+        for finding in result.findings
+    )
+    assert result.report["enumeration"]["confirmed"] is False
+    assert result.report["enumeration"]["database_name"] is None
 
 def test_boolean_metadata_profile_probe_propagates_transport_abort():
     from swarm.engines.sql.engine import enumerate_boolean_current_database

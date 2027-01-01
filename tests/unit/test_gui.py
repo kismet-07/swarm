@@ -45,6 +45,39 @@ def window(tmp_path, qt_app):
     database.close()
 
 
+
+def test_sqli_request_activity_keeps_repeated_urls_as_distinct_events(window):
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1:8080/")
+    window._sqli_assessment_parameter = "id"
+    window._scan_activity_rows.clear()
+
+    url = "http://127.0.0.1:8080/?id=7"
+    window._record_scan_request_started(url, request_id=1)
+    window._record_scan_request_completed(url, 200, request_id=1)
+    window._record_scan_request_started(url, request_id=2)
+    window._record_scan_request_completed(url, 500, request_id=2)
+
+    lines = window.sqli_activity.toPlainText().splitlines()
+    assert lines == [
+        f"REQUEST · request #1  {url}",
+        f"RESPONSE · request #1 · HTTP 200  {url}",
+        f"REQUEST · request #2  {url}",
+        f"RESPONSE · request #2 · HTTP 500  {url}",
+    ]
+
+
+def test_general_scan_request_activity_keeps_list_widget_behavior(window):
+    window._scan_target = ScannerTarget.from_url("http://127.0.0.1:8080/")
+    window._sqli_assessment_parameter = None
+    window._scan_activity_rows.clear()
+
+    url = "http://127.0.0.1:8080/"
+    window._record_scan_request_started(url)
+    window._record_scan_request_completed(url, 200)
+
+    assert window.scan_activity.count() == 1
+    assert window.scan_activity.item(0).text() == "HTTP 200  " + url
+
 def _insert_finding(window):
     with window.database.sessions.begin() as session:
         project = Project(name="GUI test project")
@@ -819,6 +852,9 @@ def test_scanner_result_is_validated_and_persisted(window):
             {"endpoint": "https://example.com/search", "parameter": "q", "source": "visited_url"},
             {"endpoint": "https://example.com/search", "parameter": "page", "source": "visited_url"},
             {"endpoint": "https://example.com/search", "parameter": "sort", "source": "link"},
+            # Synthetic parameter-wordlist candidates have no link/form/JS
+            # provenance row, but their discovered parameter must be persisted.
+            {"endpoint": "https://example.com/", "parameter": "id", "source": "parameter_wordlist"},
         ],
     }
     window._persist_scanner_result(payload)
@@ -839,6 +875,16 @@ def test_scanner_result_is_validated_and_persisted(window):
         sources = session.query(DiscoveryEndpointSource).filter_by(endpoint_id=endpoint.id).all()
         assert {item.name for item in parameters} == {"q", "page", "sort"}
         assert {item.source for item in sources} == {"link"}
+        guessed_endpoint = session.query(DiscoveredEndpoint).filter_by(
+            target_id=target_id, url="https://example.com/"
+        ).one()
+        guessed_parameter = session.query(DiscoveredParameter).filter_by(
+            endpoint_id=guessed_endpoint.id, location="query", name="id"
+        ).one()
+        assert guessed_parameter.name == "id"
+        assert session.query(DiscoveryEndpointSource).filter_by(
+            endpoint_id=guessed_endpoint.id
+        ).count() == 0
     assert window.findings_table.rowCount() == 1
     candidate_rows = [
         window.findings_table.item(row, 1).text()
@@ -2211,6 +2257,29 @@ def test_database_metadata_evidence_accepts_other_dbms_named_marker():
         "payload_values_stored": False,
     }
     assert _valid_dbms_database_metadata_evidence(evidence)
+
+
+def test_postgresql_boolean_database_metadata_evidence_accepts_decoded_identifier():
+    evidence = {
+        "detection": "dbms_database_metadata",
+        "technique": "boolean_blind_metadata",
+        "dbms": "postgresql",
+        "database_name": "swarm_test",
+        "payload_values_stored": False,
+    }
+    assert _valid_dbms_database_metadata_evidence(evidence)
+
+
+def test_postgresql_boolean_database_metadata_rejects_marker_or_invalid_identifier():
+    base = {
+        "detection": "dbms_database_metadata",
+        "technique": "boolean_blind_metadata",
+        "dbms": "postgresql",
+        "database_name": "swarm_test",
+        "payload_values_stored": False,
+    }
+    assert not _valid_dbms_database_metadata_evidence({**base, "metadata_marker": "named_result_marker"})
+    assert not _valid_dbms_database_metadata_evidence({**base, "database_name": "bad/name"})
 
 
 

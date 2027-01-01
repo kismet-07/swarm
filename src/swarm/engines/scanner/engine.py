@@ -41,6 +41,14 @@ _MAX_LINKS_PER_PAGE = 1000
 _MAX_QUEUED_URLS = 5000
 _MAX_SCRIPT_FETCHES = 100
 _MAX_URL_LENGTH = 2048
+
+# Bounded query-name discovery for reachable but unlinked endpoints.
+_COMMON_GET_PARAMETER_NAMES = (
+    "id", "item", "product_id", "user_id", "record_id", "page",
+    "q", "query", "search", "category", "term", "keyword",
+)
+_MAX_PARAMETER_GUESSES = 250
+_MAX_PARAMETER_GUESSES_PER_PAGE = 12
 _SENSITIVE_PARAMETER = re.compile(r"(?:pass(?:word)?|secret|token|csrf|session|auth|cookie|api[_-]?key|credential)", re.I)
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _SECURITY_HEADERS = {
@@ -519,6 +527,7 @@ def run_website_scan(
     initial_url = start_url or target.target_url
     _request_url(target, initial_url)
     queue: deque[tuple[str, int]] = deque([(initial_url, 0)])
+    parameter_guess_queue: deque[tuple[str, int]] = deque()
     queued = {initial_url}
     visited: set[str] = set()
     observations: list[ScannerObservation] = []
@@ -528,6 +537,7 @@ def run_website_scan(
     skipped = 0
     script_fetches = 0
     sql_findings_added = 0
+    parameter_guesses = 0
     _MAX_SQL_TRIAGE_FINDINGS = 250
     _MAX_GET_PARAMETER_CANDIDATES = 10000
     active_sqli_requests = 0
@@ -589,8 +599,13 @@ def run_website_scan(
                 return
             get_parameter_inventory[key] = ScannerParameter(endpoint, name, source)
 
-    while queue and len(observations) < max_pages:
-        url, depth = queue.popleft()
+    while (queue or parameter_guess_queue) and len(observations) < max_pages:
+        # Exhaust naturally discovered routes/resources before spending the
+        # remaining page budget on parameter-name guesses.
+        if queue:
+            url, depth = queue.popleft()
+        else:
+            url, depth = parameter_guess_queue.popleft()
         if url in visited:
             continue
         visited.add(url)
@@ -854,6 +869,56 @@ def run_website_scan(
             if candidate.url not in queued and len(queued) < _MAX_QUEUED_URLS:
                 queued.add(candidate.url)
                 queue.append((candidate.url, depth + 1))
+
+        # Probe a small, bounded set of common query names on the entry URL only.
+        # This finds unlinked parameters on the supplied target without creating
+        # speculative query variants for every route discovered during the crawl.
+        # These are baseline discovery requests only; Worker 2 performs SQLi
+        # assessment after Worker 1 has completed its crawl.
+        has_linked_query_endpoint = any(
+            bool(urlsplit(candidate.url).query) for candidate in document.links
+        )
+        if (url == initial_url and parameter_guesses < _MAX_PARAMETER_GUESSES
+                and not urlsplit(url).query and not has_linked_query_endpoint):
+            parts = urlsplit(url)
+            existing_pairs = parse_qsl(
+                parts.query, keep_blank_values=True, max_num_fields=256
+            )
+            existing_names = {name.casefold() for name, _value in existing_pairs}
+            guesses_on_page = 0
+            for parameter_name in _COMMON_GET_PARAMETER_NAMES:
+                if (parameter_guesses >= _MAX_PARAMETER_GUESSES
+                        or guesses_on_page >= _MAX_PARAMETER_GUESSES_PER_PAGE):
+                    break
+                if parameter_name.casefold() in existing_names:
+                    continue
+                if len(existing_pairs) >= 256:
+                    break
+                seed_value = (
+                    "1" if parameter_name == "id" or parameter_name.endswith("_id")
+                    or parameter_name in {"item", "product", "user"}
+                    else "swarmprobe"
+                )
+                guessed_url = urlunsplit((
+                    parts.scheme, parts.netloc, parts.path or "/",
+                    urlencode((*existing_pairs, (parameter_name, seed_value))), "",
+                ))
+                try:
+                    _request_url(target, guessed_url)
+                except ScopeViolation:
+                    skipped += 1
+                    continue
+                if guessed_url in queued or guessed_url in visited:
+                    continue
+                if len(queued) >= _MAX_QUEUED_URLS:
+                    break
+                queued.add(guessed_url)
+                parameter_guess_queue.append((guessed_url, depth + 1))
+                parameter_guesses += 1
+                guesses_on_page += 1
+                record_get_parameters(guessed_url, (parameter_name,), "parameter_wordlist")
+                if candidate_callback is not None:
+                    candidate_callback("GET", guessed_url, (parameter_name,))
 
     return ScannerResult(
         target_url=target.target_url,

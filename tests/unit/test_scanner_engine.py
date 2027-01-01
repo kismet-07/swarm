@@ -621,6 +621,19 @@ def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
     first_probe = next(i for i, item in enumerate(received)
                        if item.get("type") == "detection_probe")
     assert discovery_done < detection_started < first_probe
+    detection_probes = [item for item in received if item.get("type") == "detection_probe"]
+    assert detection_probes
+    assert all(isinstance(item.get("request_id"), int) and item["request_id"] > 0
+               for item in detection_probes)
+    payload_evidence = [
+        item for item in received
+        if item.get("type") == "sqli_payload_evidence" and item.get("condition") == "boolean"
+    ]
+    assert payload_evidence
+    assert all(isinstance(item.get("request_id"), int) and item["request_id"] > 0
+               for item in payload_evidence)
+    assert all(item["request_id"] <= max(probe["request_id"] for probe in detection_probes)
+               for item in payload_evidence)
     assert any("AND 1=1" in parse_qs(urlsplit(url).query).get("id", [""])[0] for url in calls if "/item?" in url)
 
     completed = next(item for item in received if item.get("type") == "completed")
@@ -639,7 +652,7 @@ def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
     )
     payload_evidence = [item for item in received if item.get("type") == "sqli_payload_evidence"]
     assert payload_evidence
-    assert any(item["payload"] == "<input> AND 1=1" for item in payload_evidence)
+    assert any(item["payload"] == "7 AND 1=1" for item in payload_evidence)
     assert all("<redacted>" not in item["payload"] for item in payload_evidence)
     assert all("record 7" not in item["payload"] for item in payload_evidence)
     assert evidence["payload_values_stored"] is False
@@ -850,7 +863,7 @@ def test_independent_worker_two_detects_repeatable_string_boolean_sqli(monkeypat
     assert evidence["technique"] == "unquoted_token_boolean_pair"
     assert evidence["repeatable"] is True
     payload_events = [item for item in received if item.get("type") == "sqli_payload_evidence"]
-    assert any(item.get("payload") == "<input> AND 1=1" for item in payload_events)
+    assert any(item.get("payload") == "978-1-4028-9462-6 AND 1=1" for item in payload_events)
     assert all("<redacted>" not in item.get("payload", "") for item in payload_events)
     assert original not in finding["evidence_json"]
 
@@ -876,3 +889,33 @@ def test_run_website_scan_publishes_observed_baselines_to_detection_worker(monke
     assert published[0][0] == observation.url
     assert published[0][1] is observation
     assert published[0][2] == (("id", "7"),)
+
+
+def test_scanner_discovers_unlinked_common_get_parameter_on_reachable_root(monkeypatch):
+    from urllib.parse import urlsplit
+    from swarm.engines.scanner import engine
+
+    calls = []
+    candidates = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        return _response(
+            url, b"<html><body>reachable</body></html>",
+            headers=(("content-type", "text/html"),),
+        )
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/")
+    result = run_website_scan(
+        Settings(), target, max_pages=20,
+        candidate_callback=lambda method, url, names: candidates.append((method, url, names)),
+    )
+
+    guessed_url = "http://127.0.0.1/?id=1"
+    assert guessed_url in calls
+    assert all("&" not in urlsplit(url).query for url in calls)
+    assert ("GET", guessed_url, ("id",)) in candidates
+    assert (
+        "http://127.0.0.1/", "id", "parameter_wordlist"
+    ) in {(item.endpoint, item.parameter, item.source) for item in result.get_parameters}
