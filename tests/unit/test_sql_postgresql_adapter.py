@@ -74,9 +74,8 @@ def test_metadata_expressions_are_bounded_and_escape_selected_schema():
     assert "FROM pg_namespace" in schema_list_expression()
     expression = table_list_expression("owner's schema")
     assert "owner''s schema" in expression
-    assert "FROM pg_class c" in expression
-    assert "JOIN pg_namespace n" in expression
-    assert "c.relkind IN ('r','p','v','m','f')" in expression
+    assert "FROM pg_tables" in expression
+    assert "schemaname=E'owner''s schema'" in expression
     assert "LIMIT 100" in expression
     columns = column_list_expression("public", "articles")
     assert "ordinal_position" in columns
@@ -88,15 +87,17 @@ def test_metadata_expressions_are_bounded_and_escape_selected_schema():
         table_list_expression("public", 101)
 
 
-def test_postgresql_table_catalog_predicate_fits_lab_input_bound():
+def test_postgresql_table_catalog_predicates_fit_legacy_lab_input_bound():
     expression = table_list_expression("reporting", 25)
-    predicate = (
+    length_predicate = (
+        "1' AND (LENGTH(COALESCE((" + expression + "),''))>=0)-- "
+    )
+    character_predicate = (
         "1' AND (ASCII(SUBSTRING(COALESCE((" + expression
         + "),''),1,1))>109)-- "
     )
-    # PHP receives the URL-decoded id value and the lab rejects values >512 bytes.
-    assert len(predicate.encode("ascii")) <= 512
-
+    assert len(length_predicate.encode("ascii")) <= 256
+    assert len(character_predicate.encode("ascii")) <= 256
 
 def test_postgresql_schema_catalog_predicate_fits_legacy_lab_input_bound():
     expression = schema_list_expression(20)
