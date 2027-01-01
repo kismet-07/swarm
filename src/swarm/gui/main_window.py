@@ -10,7 +10,7 @@ import multiprocessing
 import re
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QTextCursor
 
 from PySide6.QtWidgets import (
     QApplication,
@@ -1432,7 +1432,7 @@ class MainWindow(QMainWindow):
         while self.sqli_activity.document().blockCount() >= 500:
             cursor = self.sqli_activity.textCursor()
             cursor.movePosition(cursor.MoveOperation.Start)
-            cursor.select(cursor.SelectionType.BlockUnderCursor)
+            cursor.select(QTextCursor.SelectionType.BlockUnderCursor)
             cursor.removeSelectedText()
             cursor.deleteChar()
         self.sqli_activity.append(safe)
@@ -2871,8 +2871,8 @@ class MainWindow(QMainWindow):
                 activity.item(row).setText(line)
             return
         if is_sqli:
-            row = activity.document().blockCount()
             activity.append(line)
+            row = activity.document().blockCount() - 1
         else:
             row = activity.count()
             activity.addItem(line)
