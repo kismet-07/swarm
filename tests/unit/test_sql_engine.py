@@ -1166,7 +1166,7 @@ def test_mysql_boolean_dump_extracts_selected_row_with_bounded_oracle():
         length_match = re.search(r"LENGTH\(COALESCE\(\(.*?\),''\)\)>(\d+)", payload)
         if length_match:
             return response(candidate, baseline_body if len(encoded) > int(length_match.group(1)) else false_body)
-        char_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>(\d+)", payload)
+        char_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+([<>])(\d+)", payload)
         if char_match:
             position, threshold = map(int, char_match.groups())
             value = ord(encoded[position - 1]) if position <= len(encoded) else 0
@@ -1225,8 +1225,8 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
             result = length >= threshold if op == ">=" else length < threshold if op == "<" else length > threshold
             return response(candidate, baseline_body if result else false_body)
         range_match = re.search(
-            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)<32 OR "
-            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>126",
+            r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+<32.*OR.*"
+            r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>126",
             payload,
         )
         if range_match:
