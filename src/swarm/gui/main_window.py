@@ -63,6 +63,19 @@ MAX_GUI_DUMP_COLUMNS = 100
 # 0x-prefixed hex, so their rendered cell can be slightly over 128 KiB.
 MAX_GUI_DUMP_CELL_CHARS = 131074
 
+_SUPPORTED_SQLI_DBMS_KEYS = frozenset({
+    "mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2",
+})
+
+
+def _normalize_sqli_dbms_key(value: object) -> str:
+    """Preserve only DBMS keys with an explicit capability-registry entry."""
+    if not isinstance(value, str):
+        return ""
+    normalized = value.strip().lower()
+    return normalized if normalized in _SUPPORTED_SQLI_DBMS_KEYS else ""
+
+
 
 def _valid_dbms_database_metadata_evidence(evidence: dict) -> bool:
     """Validate database-name evidence emitted by each supported extraction channel."""
@@ -2147,7 +2160,7 @@ class MainWindow(QMainWindow):
                             and candidate_true_suffix.isascii() and candidate_false_suffix.isascii()
                             and not any(ord(ch) < 0x20 for ch in candidate_true_suffix + candidate_false_suffix)
                         ):
-                            assessment_dbms = candidate_dbms if candidate_dbms in {"mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2"} else ""
+                            assessment_dbms = _normalize_sqli_dbms_key(candidate_dbms)
                             boolean_true_suffix = candidate_true_suffix
                             boolean_false_suffix = candidate_false_suffix
         return {
@@ -3612,15 +3625,7 @@ class MainWindow(QMainWindow):
                             assessment_report.get("dbms", "")
                             if isinstance(assessment_report, dict) else ""
                         )
-                        assessed_dbms = (
-                            assessed_dbms.strip().lower()
-                            if isinstance(assessed_dbms, str)
-                            and assessed_dbms.strip().lower() in {
-                                "mysql", "postgresql", "microsoft_sql_server",
-                                "oracle", "sqlite", "ibm_db2",
-                            }
-                            else ""
-                        )
+                        assessed_dbms = _normalize_sqli_dbms_key(assessed_dbms)
                         for assessed_item in checked_findings:
                             if (
                                 assessed_item.get("vulnerability_type") != "sql_injection"
