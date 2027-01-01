@@ -577,6 +577,7 @@ def sqli_assessment_process_entry(
                 "type": "sqli_payload_evidence", "method": method,
                 "parameter": name, "payload": payload[:256],
                 "condition": technique, "repetition": repetition, "status": status,
+                "request_id": last_request_id[0],
             })
 
         last_request_id = [baseline_request_id]
