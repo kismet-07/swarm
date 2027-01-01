@@ -2733,12 +2733,26 @@ class MainWindow(QMainWindow):
                     self.scan_activity.addItem(f"WORKER 2 · Testing {method} parameter {parameter}")
             elif event.get("type") == "detection_probe":
                 technique, repetition, status = event.get("technique"), event.get("repetition"), event.get("status")
+                request_id = event.get("request_id")
+                oracle_class = event.get("oracle_class")
                 if (isinstance(technique, str) and re.fullmatch(r"[a-z0-9_]{1,48}", technique)
                         and isinstance(repetition, int) and not isinstance(repetition, bool)
-                        and 1 <= repetition <= 20 and isinstance(status, int)
+                        and 1 <= repetition <= 10000 and isinstance(status, int)
                         and not isinstance(status, bool) and 100 <= status <= 599
+                        and (request_id is None or (
+                            isinstance(request_id, int) and not isinstance(request_id, bool)
+                            and 1 <= request_id <= 10000
+                        ))
+                        and oracle_class in {None, "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS"}
                         and self.scan_activity.count() < 500):
-                    self.scan_activity.addItem(f"WORKER 2 · {technique.replace('_', ' ').title()} probe [{repetition}] · HTTP {status}")
+                    request_label = f"request #{request_id} · " if request_id is not None else ""
+                    oracle_label = f" · oracle={oracle_class}" if oracle_class is not None else ""
+                    size = event.get("response_bytes")
+                    size_label = f" · {size} B" if isinstance(size, int) and not isinstance(size, bool) and 0 <= size <= 20 * 1024 * 1024 else ""
+                    self.scan_activity.addItem(
+                        f"WORKER 2 · {request_label}{technique.replace('_', ' ').title()} probe "
+                        f"[{repetition}] · HTTP {status}{size_label}{oracle_label}"
+                    )
             elif event.get("type") == "detection_progress":
                 done, total = event.get("done"), event.get("total")
                 if (isinstance(done, int) and not isinstance(done, bool)
