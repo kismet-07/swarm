@@ -321,7 +321,7 @@ def test_sqli_assessment_worker_emits_rich_probe_technique_and_report_events(mon
     assert stages[1]["message"].startswith("SQLI · Baseline received")
     requests = [item for item in received if item.get("type") == "request_started"]
     assert requests[0]["url"] == baseline_url
-    assert len(requests) >= 2
+    assert len(requests) == 1  # mocked assessment does not invoke the request callback
 
     probe_events = [item for item in received if item.get("type") == "sqli_probe"]
     assert len(probe_events) == 2
