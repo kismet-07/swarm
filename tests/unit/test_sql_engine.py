@@ -1399,7 +1399,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
         "schemas": ",".join(name.encode("utf-8").hex() for name in ("public", "audit")),
         "tables": ",".join(name.encode("utf-8").hex() for name in ("articles", "audit_log")),
         "columns": ",".join(
-            f"{name.encode('utf-8').hex()}:{kind.encode('utf-8').hex()}"
+            f"{name.encode('utf-8').hex()}:{kind}"
             for name, kind in (("id", "bigint"), ("title", "text"))
         ),
     }
