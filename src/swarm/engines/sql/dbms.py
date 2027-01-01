@@ -63,21 +63,40 @@ class BooleanMetadataProfile:
     database_expression: str
     length_function: str
     substring_function: str
-    boolean_true_suffix: str
-    boolean_false_suffix: str
     max_database_name_bytes: int = 64
 
 
-# Keep this registry explicit. Unit tests cover the candidate expressions;
-# operator lab acceptance is tracked separately before a DBMS is called complete.
+@dataclass(frozen=True, slots=True)
+class BooleanPredicateProfile:
+    """DBMS-specific true/false predicate pair used during SQLi verification."""
+
+    key: str
+    true_suffix: str
+    false_suffix: str
+
+
+_BOOLEAN_PREDICATE_PROFILES = (
+    BooleanPredicateProfile("mysql", " AND CAST(1 AS SIGNED)=1", " AND CAST(1 AS SIGNED)=2"),
+    BooleanPredicateProfile("postgresql", " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2"),
+    BooleanPredicateProfile("microsoft_sql_server", " AND CONVERT(INT,1)=1", " AND CONVERT(INT,1)=2"),
+    BooleanPredicateProfile("oracle", " AND TO_NUMBER('1')=1", " AND TO_NUMBER('1')=2"),
+    BooleanPredicateProfile("sqlite", " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2"),
+    BooleanPredicateProfile("ibm_db2", " AND INTEGER(1)=1", " AND INTEGER(1)=2"),
+)
+BOOLEAN_PREDICATE_PROFILES = {profile.key: profile for profile in _BOOLEAN_PREDICATE_PROFILES}
+
+
+def get_boolean_predicate_profiles() -> tuple[BooleanPredicateProfile, ...]:
+    """Return dialect-specific Boolean predicate pairs in deterministic order."""
+    return _BOOLEAN_PREDICATE_PROFILES
+
+
+# Keep metadata extraction profiles separate: a dialect predicate can help
+# identify a DBMS before that DBMS has a catalog/metadata executor.
 _BOOLEAN_METADATA_PROFILES = (
-    BooleanMetadataProfile(
-        "mysql", "DATABASE()", "LENGTH", "SUBSTRING",
-        " AND CAST(1 AS SIGNED)=1", " AND CAST(1 AS SIGNED)=2",
-    ),
+    BooleanMetadataProfile("mysql", "DATABASE()", "LENGTH", "SUBSTRING"),
     BooleanMetadataProfile(
         "postgresql", "current_database()", "LENGTH", "SUBSTRING",
-        " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2",
         max_database_name_bytes=63,
     ),
 )
@@ -85,7 +104,7 @@ BOOLEAN_METADATA_PROFILES = {profile.key: profile for profile in _BOOLEAN_METADA
 
 
 def get_boolean_metadata_profiles() -> tuple[BooleanMetadataProfile, ...]:
-    """Return registered dialect profiles in deterministic detection order."""
+    """Return registered current-database scalar expressions."""
     return _BOOLEAN_METADATA_PROFILES
 
 
