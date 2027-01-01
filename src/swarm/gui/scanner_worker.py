@@ -481,6 +481,11 @@ def _safe_probe_event(event: Any) -> dict[str, Any] | None:
     response_bytes = event.get("response_bytes")
     outcome = event.get("outcome")
     failure_reason = event.get("failure_reason", "")
+    oracle_class = event.get("oracle_class")
+    if oracle_class is not None and oracle_class not in {
+        "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS",
+    }:
+        return None
     if (
         not isinstance(technique, str) or not re.fullmatch(r"[a-z0-9_]{1,32}", technique)
         or isinstance(repetition, bool) or not isinstance(repetition, int) or not 0 <= repetition <= 10000
@@ -502,6 +507,7 @@ def _safe_probe_event(event: Any) -> dict[str, Any] | None:
         "response_bytes": response_bytes,
         "outcome": outcome,
         "failure_reason": failure_reason,
+        **({"oracle_class": oracle_class} if oracle_class is not None else {}),
     }
 
 
