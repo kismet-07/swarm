@@ -2223,30 +2223,29 @@ def enumerate_postgresql_metadata(
             "oracle_class": oracle_class,
         })
 
-    def extract(expression: str, max_length: int = 200) -> str:
-        remaining = request_budget - requests_used[0]
-        if remaining < 8:
-            raise ValueError("PostgreSQL catalog request budget exhausted.")
-        _predicate, scalar = _generic_boolean_scalar_extractor(
-            url, parameter, selected, context, bounded_request, report,
-            baseline, boolean_true_suffix, boolean_false_suffix,
-            request_budget=remaining,
-        )
-        return scalar(expression, max_length, "LENGTH", "SUBSTRING")
+    remaining = request_budget - requests_used[0]
+    if remaining < 8:
+        raise ValueError("PostgreSQL catalog request budget exhausted.")
+    predicate, scalar = _generic_boolean_scalar_extractor(
+        url, parameter, selected, context, bounded_request, report,
+        baseline, boolean_true_suffix, boolean_false_suffix,
+        request_budget=remaining,
+    )
 
-    # The same oracle is recalibrated by the scalar extractor before every
-    # scalar read. No catalog result is accepted from an unrepeatable predicate.
     current_database = ""
     if operation != "databases":
-        current_database = extract("current_database()", 63)
-        if not current_database or current_database != database_name:
+        current_database_matches = predicate(
+            f"current_database() = {POSTGRESQL_ADAPTER.quote_literal(database_name)}"
+        )
+        if not current_database_matches:
             raise ValueError(
                 "Selected database is not the application's current PostgreSQL database; "
                 "PostgreSQL cannot enumerate another database's schemas over this connection."
             )
+        current_database = database_name
 
     if operation == "databases":
-        raw = extract(POSTGRESQL_ADAPTER.database_list_expression(10), 200)
+        raw = scalar(POSTGRESQL_ADAPTER.database_list_expression(10), 200, "LENGTH", "SUBSTRING")
         databases = POSTGRESQL_ADAPTER.decode_hex_list(raw, 10)
         return SqlMetadataResult(
             database_name="", schemas=databases, tables=(), columns=(),
@@ -2255,7 +2254,7 @@ def enumerate_postgresql_metadata(
                        "oracle": "repeatable_boolean"},),
         )
     if operation == "schemas":
-        raw = extract(POSTGRESQL_ADAPTER.schema_list_expression(20), 200)
+        raw = scalar(POSTGRESQL_ADAPTER.schema_list_expression(20), 200, "LENGTH", "SUBSTRING")
         schemas = POSTGRESQL_ADAPTER.decode_hex_list(raw, 20)
         return SqlMetadataResult(
             database_name=current_database, schemas=schemas, tables=(), columns=(),
@@ -2264,7 +2263,7 @@ def enumerate_postgresql_metadata(
                        "oracle": "repeatable_boolean"},),
         )
     if operation == "tables":
-        raw = extract(POSTGRESQL_ADAPTER.table_list_expression(schema_name, 25), 200)
+        raw = scalar(POSTGRESQL_ADAPTER.table_list_expression(schema_name, 25), 200, "LENGTH", "SUBSTRING")
         tables = POSTGRESQL_ADAPTER.decode_hex_list(raw, 25)
         return SqlMetadataResult(
             database_name=current_database, schemas=(), tables=tables, columns=(),
@@ -2272,7 +2271,10 @@ def enumerate_postgresql_metadata(
             evidence=({"source": "information_schema.tables", "schema": schema_name,
                        "limit": 25, "oracle": "repeatable_boolean"},),
         )
-    raw = extract(POSTGRESQL_ADAPTER.column_list_expression(schema_name, table_name, 30), 200)
+    raw = scalar(
+        POSTGRESQL_ADAPTER.column_list_expression(schema_name, table_name, 30),
+        200, "LENGTH", "SUBSTRING",
+    )
     columns = POSTGRESQL_ADAPTER.decode_column_list(raw, 30)
     return SqlMetadataResult(
         database_name=current_database, schemas=(), tables=(), columns=columns,
