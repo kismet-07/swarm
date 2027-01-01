@@ -773,6 +773,8 @@ def sqli_metadata_process_entry(
                 "The explorer worker requires a verified channel supported by the selected DBMS adapter."
             )
         catalog_ready = union_catalog_ready or boolean_catalog_ready
+        if operation == "schemas" and capabilities.metadata_adapter != "postgresql":
+            raise ValueError("Schema-stage navigation is registered only for the PostgreSQL adapter.")
         if operation in {"schemas", "tables", "columns"} and not catalog_ready:
             raise ValueError(
                 "The selected DBMS adapter does not provide catalog extraction for this channel."
