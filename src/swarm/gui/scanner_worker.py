@@ -720,10 +720,11 @@ def sqli_metadata_process_entry(
         from swarm.engines.sql.dbms import get_extraction_capabilities
 
         capabilities = get_extraction_capabilities(boolean_dbms)
+        error_capabilities = get_extraction_capabilities(error_dbms)
         union_catalog_ready = union_ready and capabilities.union_catalog
         boolean_current_ready = boolean_ready and capabilities.boolean_current_database
         boolean_catalog_ready = boolean_ready and capabilities.boolean_catalog
-        error_ready = error_dbms is not None and capabilities.error_current_database
+        error_ready = bool(error_dbms) and error_capabilities.error_current_database
         if not union_catalog_ready and not boolean_current_ready and not error_ready:
             raise ValueError(
                 "The explorer worker requires a verified channel supported by the selected DBMS adapter."
