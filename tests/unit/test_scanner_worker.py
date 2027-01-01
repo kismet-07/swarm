@@ -528,7 +528,7 @@ def test_sqli_metadata_worker_uses_generic_boolean_dbms_detection(monkeypatch):
     def fake_enumerate(url, parameter, request, **kwargs):
         captured.update(kwargs)
         return MySQLMetadataResult(
-            database_name="kingdom_gourmet", schemas=("kingdom_gourmet",),
+            database_name="", schemas=("postgres", "kingdom_gourmet"),
             tables=(), columns=(), evidence=({"dbms_profile": "postgresql"},),
             extraction_mode="boolean-postgresql",
         )
@@ -549,7 +549,8 @@ def test_sqli_metadata_worker_uses_generic_boolean_dbms_detection(monkeypatch):
         except queue.Empty:
             break
     metadata = next(item for item in received if item.get("type") == "metadata_result")
-    assert metadata["database_name"] == "kingdom_gourmet"
+    assert metadata["database_name"] == ""
+    assert metadata["schemas"] == ["postgres", "kingdom_gourmet"]
     assert metadata["extraction_mode"] == "boolean-postgresql"
 
 
