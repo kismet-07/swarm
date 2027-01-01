@@ -609,7 +609,7 @@ class MainWindow(QMainWindow):
         self.sqli_metadata_tree.setObjectName("sqliMetadataTree")
         self.sqli_metadata_tree.setMinimumHeight(170)
         self.sqli_metadata_tree.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.sqli_metadata_tree.setHeaderLabels(["Database / Table / Column", "Details"])
+        self.sqli_metadata_tree.setHeaderLabels(["Database / Schema / Table / Column", "Details"])
         self.sqli_metadata_tree.setAlternatingRowColors(True)
         self.sqli_metadata_tree.currentItemChanged.connect(lambda _current, _previous: self._update_sqli_explorer_controls())
         self.sqli_metadata_tree.itemChanged.connect(self._handle_sqli_metadata_item_changed)
@@ -1584,7 +1584,7 @@ class MainWindow(QMainWindow):
         self.sqli_result.setText("Request cleared.")
         self.sqli_metadata_tree.clear()
         self.sqli_metadata_table.setRowCount(0)
-        for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
+        for button in (self.sqli_get_databases_button, self.sqli_get_schemas_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setEnabled(False)
         if hasattr(self, "_sqli_button_animation_timer"):
             self._stop_sqli_button_loading()
