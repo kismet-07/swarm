@@ -628,7 +628,9 @@ def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
     evidence = json.loads(finding["evidence_json"])
     assert evidence["detection"] == "active_boolean_differential"
     assert evidence["repeatable"] is True
-    assert len([url for url in calls if "AND+1%3D" in url]) == 4
+    # Both numeric and single-quoted Boolean contexts are tested; each
+    # context uses two true and two false repetitions.
+    assert len([url for url in calls if "AND+1%3D" in url]) == 8
     assert "record 7" not in finding["evidence_json"]
     assert not any(item.get("type") == "sqli_probe" for item in received), (
         "Worker 2 must not publish activity events to the operator SQLi workbench."
