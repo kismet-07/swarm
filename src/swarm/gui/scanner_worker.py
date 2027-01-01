@@ -225,6 +225,9 @@ def scanner_process_entry(
                     "parameter": parameter,
                 })
 
+                request_sequence = [0]
+                last_request_id = [0]
+
                 def report_probe(probe_method, name, payload, condition, repetition, status):
                     technique = condition.removesuffix("_probe")
                     if technique.startswith("error_"):
@@ -232,22 +235,57 @@ def scanner_process_entry(
                     event_queue.put({
                         "type": "detection_probe", "technique": technique,
                         "repetition": repetition, "status": status,
+                        "request_id": last_request_id[0],
                     })
-                    display_payload = payload
                     event_queue.put({
                         "type": "sqli_payload_evidence", "method": probe_method,
-                        "parameter": name, "payload": display_payload[:256],
+                        "parameter": name, "payload": payload[:256],
                         "condition": technique, "repetition": repetition, "status": status,
+                        "request_id": last_request_id[0],
                     })
+
+                def report_sqli_probe(probe: dict) -> None:
+                    if not isinstance(probe, dict):
+                        return
+                    event = {
+                        "type": "detection_probe",
+                        "technique": probe.get("technique"),
+                        "repetition": probe.get("repetition"),
+                        "status": probe.get("status"),
+                        "duration_ms": probe.get("duration_ms"),
+                        "response_bytes": probe.get("response_bytes"),
+                        "outcome": probe.get("outcome"),
+                        "failure_reason": probe.get("failure_reason", ""),
+                        "request_id": last_request_id[0],
+                    }
+                    if probe.get("oracle_class") in {
+                        "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS",
+                    }:
+                        event["oracle_class"] = probe["oracle_class"]
+                    event_queue.put(event)
 
                 try:
                     if method == "GET":
                         def request(candidate_url: str):
                             if time.monotonic() >= deadline:
                                 raise TimeoutError("Worker 2 time limit reached.")
-                            return fetch_scanner_observation(
+                            request_sequence[0] += 1
+                            last_request_id[0] = request_sequence[0]
+                            event_queue.put({
+                                "type": "request_started",
+                                "request_id": last_request_id[0],
+                                "url": candidate_url[:2048],
+                            })
+                            observation = fetch_scanner_observation(
                                 target, candidate_url, detection_settings, cookie_header
                             )
+                            event_queue.put({
+                                "type": "request_completed",
+                                "request_id": last_request_id[0],
+                                "url": candidate_url[:2048],
+                                "status": observation.status_code,
+                            })
+                            return observation
 
                         def report_get_probe(technique, payload, repetition, status):
                             event_queue.put({
@@ -265,6 +303,7 @@ def scanner_process_entry(
                         assessment = assess_get_parameter(
                             url, parameter, baseline, request, dbms=None,
                             payload_callback=report_get_probe,
+                            probe_callback=report_sqli_probe,
                         )
                         findings = assessment.findings
                         event_queue.put({
