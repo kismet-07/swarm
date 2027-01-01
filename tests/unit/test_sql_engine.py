@@ -1418,7 +1418,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
                 return values["schemas"]
             if "FROM pg_tables" in expression:
                 return values["tables"]
-            if "information_schema.columns" in expression:
+            if "pg_attribute" in expression:
                 return values["columns"]
             raise AssertionError(f"Unexpected PostgreSQL catalog expression: {expression}")
 
