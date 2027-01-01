@@ -527,6 +527,7 @@ def run_website_scan(
     initial_url = start_url or target.target_url
     _request_url(target, initial_url)
     queue: deque[tuple[str, int]] = deque([(initial_url, 0)])
+    parameter_guess_queue: deque[tuple[str, int]] = deque()
     queued = {initial_url}
     visited: set[str] = set()
     observations: list[ScannerObservation] = []
@@ -598,8 +599,13 @@ def run_website_scan(
                 return
             get_parameter_inventory[key] = ScannerParameter(endpoint, name, source)
 
-    while queue and len(observations) < max_pages:
-        url, depth = queue.popleft()
+    while (queue or parameter_guess_queue) and len(observations) < max_pages:
+        # Exhaust naturally discovered routes/resources before spending the
+        # remaining page budget on parameter-name guesses.
+        if queue:
+            url, depth = queue.popleft()
+        else:
+            url, depth = parameter_guess_queue.popleft()
         if url in visited:
             continue
         visited.add(url)
@@ -869,7 +875,11 @@ def run_website_scan(
         # without assuming that any particular parameter (such as id) exists.
         # These are baseline discovery requests only; Worker 2 performs SQLi
         # assessment after Worker 1 has completed its crawl.
-        if parameter_guesses < _MAX_PARAMETER_GUESSES and not urlsplit(url).query:
+        has_linked_query_endpoint = any(
+            bool(urlsplit(candidate.url).query) for candidate in document.links
+        )
+        if (parameter_guesses < _MAX_PARAMETER_GUESSES
+                and not urlsplit(url).query and not has_linked_query_endpoint):
             parts = urlsplit(url)
             existing_pairs = parse_qsl(
                 parts.query, keep_blank_values=True, max_num_fields=256
@@ -903,7 +913,7 @@ def run_website_scan(
                 if len(queued) >= _MAX_QUEUED_URLS:
                     break
                 queued.add(guessed_url)
-                queue.append((guessed_url, depth + 1))
+                parameter_guess_queue.append((guessed_url, depth + 1))
                 parameter_guesses += 1
                 guesses_on_page += 1
                 record_get_parameters(guessed_url, (parameter_name,), "parameter_wordlist")
