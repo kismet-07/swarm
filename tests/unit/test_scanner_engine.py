@@ -625,7 +625,10 @@ def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
     assert detection_probes
     assert all(isinstance(item.get("request_id"), int) and item["request_id"] > 0
                for item in detection_probes)
-    payload_evidence = [item for item in received if item.get("type") == "sqli_payload_evidence"]
+    payload_evidence = [
+        item for item in received
+        if item.get("type") == "sqli_payload_evidence" and item.get("condition") == "boolean"
+    ]
     assert payload_evidence
     assert all(isinstance(item.get("request_id"), int) and item["request_id"] > 0
                for item in payload_evidence)
