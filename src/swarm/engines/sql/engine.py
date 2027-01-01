@@ -83,11 +83,11 @@ def classify_parameter_context(name: str, value: str) -> SqlParameterContext:
 def _boolean_pairs(context: SqlParameterContext, dbms: str | None):
     if context.context == "numeric":
         pairs = [
-            ("numeric_and", " AND 1=1", " AND 1=2"),
-            # PHP applications commonly bind numeric-looking GET values inside
-            # quotes. Test the quoted string context as well instead of assuming
-            # the SQL expression is a bare number.
+            # Numeric-looking HTTP values are frequently interpolated into
+            # quoted SQL string literals by application code. Prefer that
+            # context first; retain numeric predicates as a fallback.
             ("single_quoted_string_boolean_pair", "' AND '1'='1", "' AND '1'='2"),
+            ("numeric_and", " AND 1=1", " AND 1=2"),
         ]
     elif context.context in {"single_quoted_string", "double_quoted_string"}:
         q = "'" if context.context == "single_quoted_string" else '"'
@@ -2048,7 +2048,9 @@ def _generic_boolean_scalar_extractor(
                     lo = middle + 1
                 else:
                     hi = middle
-            if predicate_twice(f"{char_expr}<32") or predicate_twice(f"{char_expr}>126"):
+            # One repeatable range predicate replaces two separate boundary
+            # checks without weakening the printable-ASCII validation.
+            if predicate_twice(f"({char_expr}<32 OR {char_expr}>126)"):
                 raise ValueError("Boolean metadata contained unsupported non-printable characters.")
             output.append(chr(lo))
         return "".join(output)
