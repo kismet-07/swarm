@@ -44,7 +44,8 @@ def test_boolean_metadata_profile_registry_is_extensible_and_only_enables_verifi
     assert mysql.metadata_adapter == "mysql" and mysql.dump_adapter == "mysql"
     assert postgresql.boolean_current_database
     assert postgresql.boolean_catalog and postgresql.metadata_adapter == "postgresql"
-    assert not postgresql.union_catalog and not postgresql.boolean_dump
+    assert not postgresql.union_catalog and postgresql.boolean_dump
+    assert postgresql.dump_adapter == "postgresql"
     assert not sql_server.boolean_current_database and not sql_server.union_catalog
 
 
@@ -1728,7 +1729,7 @@ def test_postgresql_boolean_dump_preserves_null_text_and_bytea(monkeypatch):
     from swarm.engines.sql import engine as sql_engine
 
     endpoint = "https://example.test/item?id=1"
-    baseline = _response(endpoint, b"<html>record</html>")
+    baseline = response(endpoint, b"<html>record</html>")
     seen = []
 
     def fake_extractor(*args, **kwargs):
