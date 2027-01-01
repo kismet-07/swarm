@@ -46,19 +46,24 @@ def window(tmp_path, qt_app):
 
 
 
-def test_sqli_request_activity_uses_qtextedit_document_blocks(window):
+def test_sqli_request_activity_keeps_repeated_urls_as_distinct_events(window):
     window._scan_target = ScannerTarget.from_url("http://127.0.0.1:8080/")
     window._sqli_assessment_parameter = "id"
     window._scan_activity_rows.clear()
 
     url = "http://127.0.0.1:8080/?id=7"
-    window._record_scan_request_started(url)
-    assert "REQUEST  " + url in window.sqli_activity.toPlainText()
+    window._record_scan_request_started(url, request_id=1)
+    window._record_scan_request_completed(url, 200, request_id=1)
+    window._record_scan_request_started(url, request_id=2)
+    window._record_scan_request_completed(url, 500, request_id=2)
 
-    window._record_scan_request_completed(url, 200)
-    activity = window.sqli_activity.toPlainText()
-    assert "HTTP 200  " + url in activity
-    assert "REQUEST  " + url not in activity
+    lines = window.sqli_activity.toPlainText().splitlines()
+    assert lines == [
+        f"REQUEST · request #1  {url}",
+        f"RESPONSE · request #1 · HTTP 200  {url}",
+        f"REQUEST · request #2  {url}",
+        f"RESPONSE · request #2 · HTTP 500  {url}",
+    ]
 
 
 def test_general_scan_request_activity_keeps_list_widget_behavior(window):
