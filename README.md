@@ -724,7 +724,6 @@ The reproducible local PostgreSQL test target is maintained at `tests/integratio
 - [~] Add PostgreSQL adapter foundation: identifier/literal quoting, NULL-aware text/BYTEA hex codecs, bounded catalog-expression builders, and strict metadata decoders. Unit tests are added; CI is pending. These primitives are not yet wired into SQLi assessment or the Explorer.
 - [ ] Implement and independently verify PostgreSQL UNION-based, Boolean-blind, error-based, and time-based assessment/extraction paths.
 - [ ] Integrate PostgreSQL metadata enumeration and bounded selected-row dumping into the SQLi Explorer without changing MySQL behavior.
-- [ ] Build and start the lab on a developer Kali machine; verify both vulnerable and safe endpoints from SWARM.
 - [ ] Record PostgreSQL channel, metadata, and data-dump acceptance results after end-to-end implementation.
 
 See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and the [SQLi DBMS adapter contract](docs/postgresql-adapter-contract.md). The current adapter code is a tested foundation only; it does not yet establish PostgreSQL extraction support.
