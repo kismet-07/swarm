@@ -272,6 +272,36 @@ def test_sqli_explorer_enables_boolean_metadata_but_not_dump(window):
     assert not window.sqli_dump_button.isEnabled()
 
 
+def test_postgresql_boolean_channel_enables_current_database_only(window):
+    window._sqli_context = {
+        "id": "finding-postgresql-boolean",
+        "type": "sql_injection",
+        "status": "confirmed",
+        "parameter": "id",
+        "url": "http://127.0.0.1/item.php?id=1",
+        "assessment_verified": "true",
+        "assessment_session_verified": "true",
+        "dbms": "postgresql",
+        "boolean_true_suffix": "' AND '1'='1",
+        "boolean_false_suffix": "' AND '1'='2",
+    }
+    window._sqli_assessment_verified_findings.add("finding-postgresql-boolean")
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
+    window.sqli_parameter.setText("id")
+    database = QTreeWidgetItem(["store", "DATABASE / SCHEMA"])
+    database.setData(0, Qt.ItemDataRole.UserRole, "database")
+    database.setData(0, Qt.ItemDataRole.UserRole + 1, "store")
+    window.sqli_metadata_tree.addTopLevelItem(database)
+    window.sqli_metadata_tree.setCurrentItem(database)
+
+    window._update_sqli_explorer_controls()
+
+    assert window.sqli_get_databases_button.isEnabled()
+    assert not window.sqli_get_tables_button.isEnabled()
+    assert not window.sqli_get_columns_button.isEnabled()
+    assert not window.sqli_dump_button.isEnabled()
+
+
 def test_boolean_metadata_column_results_enable_bounded_dump_data(window):
     window._sqli_context = {
         "id": "finding-boolean-columns", "type": "sql_injection", "status": "confirmed",
