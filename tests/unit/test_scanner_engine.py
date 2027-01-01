@@ -879,6 +879,7 @@ def test_run_website_scan_publishes_observed_baselines_to_detection_worker(monke
 
 
 def test_scanner_discovers_unlinked_common_get_parameter_on_reachable_root(monkeypatch):
+    from urllib.parse import urlsplit
     from swarm.engines.scanner import engine
 
     calls = []
