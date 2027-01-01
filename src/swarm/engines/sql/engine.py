@@ -101,33 +101,15 @@ def _boolean_pairs(context: SqlParameterContext, dbms: str | None):
         pairs = [("other_boolean_pair", " AND 1=1", " AND 1=2")]
     # Add a small, DBMS-aware predicate family. Keep the number of probes
     # bounded; these are syntax alternatives, not a blind payload wordlist.
-    from swarm.engines.sql.dbms import get_boolean_metadata_profiles
+    from swarm.engines.sql.dbms import get_boolean_predicate_profiles
 
-    for profile in get_boolean_metadata_profiles():
+    for profile in get_boolean_predicate_profiles():
         if dbms is None or dbms == profile.key:
             pairs.append((
                 f"{profile.key}_integer_predicate",
-                profile.boolean_true_suffix,
-                profile.boolean_false_suffix,
+                profile.true_suffix,
+                profile.false_suffix,
             ))
-    # Detection-only dialect predicates remain available even when that DBMS
-    # does not yet have a metadata extraction profile.
-    detection_predicates = {
-        "microsoft_sql_server": (
-            "mssql_integer_predicate", " AND CONVERT(INT,1)=1", " AND CONVERT(INT,1)=2"
-        ),
-        "oracle": (
-            "oracle_integer_predicate", " AND TO_NUMBER('1')=1", " AND TO_NUMBER('1')=2"
-        ),
-        "sqlite": (
-            "sqlite_integer_predicate", " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2"
-        ),
-        "ibm_db2": (
-            "db2_integer_predicate", " AND INTEGER(1)=1", " AND INTEGER(1)=2"
-        ),
-    }
-    if dbms in detection_predicates:
-        pairs.append(detection_predicates[dbms])
     if dbms == "mysql":
         if context.context in {"single_quoted_string", "unquoted_token"}:
             pairs.append(("mysql_or_boolean_pair", "' OR '1'='1", "' OR '1'='2"))
@@ -1982,10 +1964,10 @@ def _generic_boolean_scalar_extractor(
     *, request_budget: int = 1200,
 ) -> tuple[Callable[[str], bool], Callable[[str, int, str, str], str]]:
     """Create a dialect-agnostic Boolean oracle and bounded scalar reader."""
-    from swarm.engines.sql.dbms import get_boolean_metadata_profiles
+    from swarm.engines.sql.dbms import get_boolean_predicate_profiles
 
     allowed = {(yes, no) for _name, yes, no in _boolean_pairs(context, None)}
-    for profile in get_boolean_metadata_profiles():
+    for profile in get_boolean_predicate_profiles():
         allowed.update(
             (yes, no) for _name, yes, no in _boolean_pairs(context, profile.key)
         )
