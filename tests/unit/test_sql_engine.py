@@ -1233,7 +1233,7 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
             first, second = map(int, range_match.groups())
             code = ord(database[first - 1]) if first == second and first <= len(database) else 0
             return response(candidate, false_body if 32 <= code <= 126 else baseline_body)
-        char_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>(\d+)", payload)
+        char_match = re.search(r"ASCII\\(SUBSTRING\\(.*?,(\\d+),1\\)\\)+([<>])(\\d+)", payload)
         if char_match:
             position, op, threshold = char_match.groups()
             code = ord(database[int(position) - 1]) if int(position) <= len(database) else 0
