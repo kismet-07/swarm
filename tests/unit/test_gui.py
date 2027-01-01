@@ -1297,6 +1297,7 @@ def test_sqli_dump_button_allows_all_enumerated_columns(window):
         "status": "confirmed",
         "parameter": "id",
         "union_columns": "3",
+        "dbms": "mysql",
         "assessment_verified": "true",
         "assessment_session_verified": "true",
         "url": "http://127.0.0.1/item.php?id=7",
