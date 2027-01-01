@@ -68,6 +68,7 @@ def test_identifier_and_literal_quoting():
 
 def test_metadata_expressions_are_bounded_and_escape_selected_schema():
     assert "pg_catalog.pg_database" in database_list_expression()
+    assert "has_database_privilege(datname, 'CONNECT')" in database_list_expression()
     assert "information_schema.schemata" in schema_list_expression()
     expression = table_list_expression("owner's schema")
     assert "owner''s schema" in expression
