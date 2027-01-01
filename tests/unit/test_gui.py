@@ -302,6 +302,7 @@ def test_sqli_explorer_enables_boolean_metadata_but_not_dump(window):
     window._update_sqli_explorer_controls()
 
     assert window.sqli_get_databases_button.isEnabled()
+    assert not window.sqli_get_schemas_button.isEnabled()
     assert window.sqli_get_tables_button.isEnabled()
     assert not window.sqli_dump_button.isEnabled()
 
