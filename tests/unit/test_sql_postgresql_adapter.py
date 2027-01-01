@@ -133,6 +133,32 @@ def test_hex_metadata_decoding_preserves_duplicates_and_unicode():
         decode_hex_list("61,,62", 3)
 
 
+
+def test_dump_cell_expression_is_bounded_and_quotes_selected_identifiers():
+    from swarm.engines.sql.adapters.postgresql import dump_cell_expression
+
+    expression = dump_cell_expression("public", "lab_accounts", "display_name", 2)
+    assert '"public"."lab_accounts"' in expression
+    assert '"display_name"' in expression
+    assert "ORDER BY ctid LIMIT 1 OFFSET 2" in expression
+    assert "pg_typeof" in expression
+    assert "encode(" in expression
+    assert "THEN 'N'" in expression
+    assert "THEN 'B'||encode(" in expression
+    assert "convert_to(" in expression
+
+
+def test_dump_cell_expression_rejects_invalid_offset_and_identifiers():
+    from swarm.engines.sql.adapters.postgresql import dump_cell_expression
+
+    with pytest.raises(ValueError):
+        dump_cell_expression("public", "lab_accounts", "id", 5)
+    with pytest.raises(ValueError):
+        dump_cell_expression("public", "lab_accounts", "id", True)
+    with pytest.raises(ValueError):
+        dump_cell_expression("public", "lab_accounts", "bad\\x00name", 0)
+
+
 def test_column_metadata_decoding_is_strict_and_ordered():
     encoded = "6964:bigint,7469746c65:text"
     assert decode_column_list(encoded) == (("id", "bigint"), ("title", "text"))
