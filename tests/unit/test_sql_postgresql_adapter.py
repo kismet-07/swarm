@@ -78,9 +78,12 @@ def test_metadata_expressions_are_bounded_and_escape_selected_schema():
     assert "schemaname=E'owner''s schema'" in expression
     assert "LIMIT 100" in expression
     columns = column_list_expression("public", "articles")
-    assert "ordinal_position" in columns
-    assert "table_schema NOT IN ('information_schema', 'pg_catalog')" in columns
-    assert "table_name = E'articles'" in columns
+    assert "pg_attribute" in columns
+    assert "attisdropped" in columns
+    assert "attnum" in columns
+    assert "to_regclass" in columns
+    predicate = "1' AND (ASCII(SUBSTRING(COALESCE((" + columns + "),''),1,1))>109)-- "
+    assert len(predicate.encode("ascii")) <= 256
     with pytest.raises(ValueError):
         database_list_expression(51)
     with pytest.raises(ValueError):
@@ -129,7 +132,7 @@ def test_hex_metadata_decoding_preserves_duplicates_and_unicode():
 
 
 def test_column_metadata_decoding_is_strict_and_ordered():
-    encoded = "6964:626967696e74,7469746c65:74657874"
+    encoded = "6964:bigint,7469746c65:text"
     assert decode_column_list(encoded) == (("id", "bigint"), ("title", "text"))
     with pytest.raises(ValueError):
         decode_column_list("6964:626967696e74:bad")
