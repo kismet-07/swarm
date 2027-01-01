@@ -71,7 +71,7 @@ def test_metadata_expressions_are_bounded_and_escape_selected_schema():
     assert "FROM pg_database" in database_expression
     assert "has_database_privilege(datname,'CONNECT')" in database_expression
     assert "LIMIT 10" in database_expression
-    assert "information_schema.schemata" in schema_list_expression()
+    assert "FROM pg_namespace" in schema_list_expression()
     expression = table_list_expression("owner's schema")
     assert "owner''s schema" in expression
     assert "table_schema NOT IN ('information_schema', 'pg_catalog')" in expression
@@ -84,6 +84,15 @@ def test_metadata_expressions_are_bounded_and_escape_selected_schema():
         database_list_expression(51)
     with pytest.raises(ValueError):
         table_list_expression("public", 101)
+
+
+def test_postgresql_schema_catalog_predicate_fits_legacy_lab_input_bound():
+    expression = schema_list_expression(20)
+    predicate = (
+        "1' AND (ASCII(SUBSTRING(COALESCE((" + expression
+        + "),''),1,1))>109)-- "
+    )
+    assert len(predicate.encode("ascii")) <= 256
 
 
 def test_postgresql_database_catalog_predicate_fits_legacy_lab_input_bound():
