@@ -34,6 +34,7 @@ def test_boolean_metadata_profile_registry_is_extensible_and_only_enables_verifi
     postgresql = get_extraction_capabilities("postgresql")
     sql_server = get_extraction_capabilities("microsoft_sql_server")
     assert mysql.union_catalog and mysql.boolean_catalog and mysql.boolean_dump
+    assert mysql.metadata_adapter == "mysql" and mysql.dump_adapter == "mysql"
     assert postgresql.boolean_current_database
     assert not postgresql.union_catalog and not postgresql.boolean_catalog and not postgresql.boolean_dump
     assert not sql_server.boolean_current_database and not sql_server.union_catalog
