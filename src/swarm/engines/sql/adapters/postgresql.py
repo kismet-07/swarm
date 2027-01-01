@@ -157,20 +157,19 @@ def table_list_expression(schema_name: str, limit: int = 100) -> str:
 
 def column_list_expression(schema_name: str, table_name: str, limit: int = 100) -> str:
     """Return ordered hex-encoded column-name/type pairs for one selected table."""
-    schema = quote_literal(schema_name)
-    table = quote_literal(table_name)
+    relation = quote_literal(
+        quote_identifier(schema_name) + "." + quote_identifier(table_name)
+    )
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("PostgreSQL column limit must be between 1 and 100.")
+    # Resolve the fully quoted relation once, then read its live attributes.
+    # This avoids the verbose information_schema predicates that exceeded the
+    # legacy lab's 256-byte HTTP input limit during Boolean extraction.
     return (
-        "COALESCE((SELECT string_agg("
-        "encode(convert_to(column_name, 'UTF8'), 'hex') || ':' || "
-        "encode(convert_to(data_type, 'UTF8'), 'hex'), ',' ORDER BY ordinal_position) "
-        "FROM (SELECT column_name, data_type, ordinal_position "
-        "FROM information_schema.columns "
-        f"WHERE table_schema = {schema} AND table_name = {table} "
-        "AND table_schema NOT IN ('information_schema', 'pg_catalog') "
-        "AND table_schema NOT LIKE 'pg_toast%' AND table_schema NOT LIKE 'pg_temp_%' "
-        f"ORDER BY ordinal_position LIMIT {limit}) AS swarm_rows), '')"
+        "array_to_string(ARRAY(SELECT encode(convert_to(attname,'UTF8'),'hex')||':'||"
+        "format_type(atttypid,atttypmod) FROM pg_attribute "
+        f"WHERE attrelid=to_regclass({relation}) AND attnum>0 AND NOT attisdropped "
+        f"ORDER BY attnum LIMIT {limit}),',')"
     )
 
 
