@@ -1272,6 +1272,22 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
     assert result.report["techniques"]["enumeration"]["status"] == "confirmed"
 
 
+def test_boolean_metadata_profile_probe_propagates_transport_abort():
+    from swarm.engines.sql.engine import enumerate_boolean_current_database
+
+    url = "https://example.test/item?id=7"
+
+    def blocked_request(_candidate):
+        raise RuntimeError("HTTP 403 blocked")
+
+    with pytest.raises(RuntimeError, match="HTTP 403 blocked"):
+        enumerate_boolean_current_database(
+            url, "id", blocked_request, baseline=response(url),
+            boolean_true_suffix=" AND 1=1",
+            boolean_false_suffix=" AND 1=2",
+        )
+
+
 def test_mysql_dump_marker_extraction_handles_html_split_markers():
     from swarm.engines.sql.engine import _mysql_dump_result_value
 
