@@ -37,7 +37,7 @@ def test_get_assessment_does_not_assume_mysql_without_dbms_evidence():
 
 
 def test_postgresql_quoted_numeric_parameter_boolean_differential_is_detected():
-    from urllib.parse import parse_qs, urlsplit
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
 
     url = "http://127.0.0.1:8080/?id=1"
     baseline_body = b"<article><h2>First article</h2><p>Known PostgreSQL fixture value</p></article>"
@@ -45,6 +45,7 @@ def test_postgresql_quoted_numeric_parameter_boolean_differential_is_detected():
     def request(candidate):
         query = parse_qs(urlsplit(candidate).query, keep_blank_values=True)
         value = query["id"][0]
+        decoded = unquote_plus(candidate)
         # The lab query is: WHERE id = '<id>'. The single-quoted predicate
         # pair is valid PostgreSQL syntax and produces a stable true/false
         # response differential without requiring an exposed DB error.
