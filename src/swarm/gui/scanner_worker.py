@@ -690,7 +690,7 @@ def sqli_metadata_process_entry(
     boolean_dbms: str | None = None,
     error_dbms: str | None = None,
 ) -> None:
-    """Run explicitly requested, bounded MySQL information_schema enumeration."""
+    """Run explicitly requested, bounded DBMS metadata enumeration."""
     cookie_header = ""
     try:
         if credential_receiver is not None:
@@ -834,7 +834,7 @@ def sqli_metadata_process_entry(
     except Exception as exc:
         event_queue.put({
             "type": "error", "error_type": type(exc).__name__,
-            "stage": "mysql_metadata_enumeration",
+            "stage": "sqli_metadata_enumeration",
             "reason": str(exc)[:240] if isinstance(exc, ValueError) else "",
         })
     finally:
