@@ -710,6 +710,21 @@ This section records observed behavior separately from automated test status. Do
 - Keep current-session assessment gating and exact finding/endpoint/parameter binding intact.
 - Record CI results and Kali/lab acceptance separately. Mutillidae and both FVGFL table dumps are operator-verified; PostgreSQL adapter coverage and MySQL Boolean-blind validation remain separate items.
 
+## PostgreSQL integration lab
+
+The reproducible local PostgreSQL test target is maintained at `tests/integration/postgres_lab/`. It uses Docker Compose with PostgreSQL 16 and an intentionally vulnerable PHP endpoint. The web service is bound to `127.0.0.1:8080`; PostgreSQL is reachable only on the private internal Compose network and does not publish port 5432 to the host.
+
+- [x] Add a Docker Compose PostgreSQL 16 service with health checking and persistent lab volume.
+- [x] Add a loopback-only PHP/Apache HTTP service and PDO PostgreSQL driver.
+- [x] Add an intentionally vulnerable GET `id` endpoint for controlled SQLi assessment.
+- [x] Add a prepared-statement safe endpoint as a negative control.
+- [x] Seed known fixtures covering multiple tables, a second schema, NULL, empty strings, duplicate values, Unicode, large text, and binary values.
+- [ ] Build and start the lab on a developer Kali machine.
+- [ ] Verify vulnerable and safe endpoint reachability from SWARM.
+- [ ] Record PostgreSQL detection and extraction acceptance results after adapter implementation.
+
+See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md). This lab infrastructure is a test fixture, not evidence that PostgreSQL SQLi extraction is implemented. The PostgreSQL adapter remains the next active development milestone.
+
 ## Current baseline
 
 - Next active development milestone: **Milestone D.1 — PostgreSQL support**. Kimi comparison items are tracked in the capability expansion backlog and are not claimed as implemented.
