@@ -735,9 +735,10 @@ def sqli_metadata_process_entry(
                 "The selected DBMS adapter does not provide table/column catalog extraction for this channel."
             )
         if operation == "dump" and not (
-            union_catalog_ready or (boolean_ready and capabilities.boolean_dump)
+            capabilities.dump_adapter is not None
+            and (union_catalog_ready or (boolean_ready and capabilities.boolean_dump))
         ):
-            raise ValueError("Dump Data requires a verified DBMS adapter with a bounded dump implementation.")
+            raise ValueError("Dump Data requires a registered DBMS adapter with a bounded dump implementation.")
 
         event_queue.put({
             "type": "sqli_stage",
@@ -773,6 +774,8 @@ def sqli_metadata_process_entry(
                 event_queue.put(safe)
 
         if operation == "dump":
+            if capabilities.dump_adapter != "mysql":
+                raise ValueError("No dump executor is registered for the selected DBMS adapter.")
             from swarm.engines.sql.engine import dump_mysql_table_data
             rows = dump_mysql_table_data(
                 endpoint_url, parameter, request, database_name=database_name,
@@ -808,6 +811,8 @@ def sqli_metadata_process_entry(
                     probe_callback=report_probe,
                 )
             elif union_catalog_ready or boolean_catalog_ready:
+                if capabilities.metadata_adapter != "mysql":
+                    raise ValueError("No catalog enumerator is registered for the selected DBMS adapter.")
                 result = enumerate_mysql_metadata(
                     endpoint_url, parameter, request,
                     union_columns=union_columns, union_quote_style=union_quote_style,
@@ -819,6 +824,8 @@ def sqli_metadata_process_entry(
                     boolean_true_suffix=boolean_true_suffix if not union_ready else None,
                     boolean_false_suffix=boolean_false_suffix if not union_ready else None,
                 )
+            else:
+                raise ValueError("No metadata executor is registered for the selected DBMS adapter.")
             event_queue.put({
                 "type": "metadata_result",
                 "database_name": result.database_name,
