@@ -220,6 +220,7 @@ def test_sqli_database_explorer_requires_confirmed_finding_and_verified_union_ch
         "status": "awaiting_verification",
         "method": "GET",
         "target_id": "target-1",
+        "dbms": "mysql",
     }
     window._load_sqli_request(candidate)
     assert window.sqli_url.text() == "https://example.com/item.php?id=7"
@@ -272,6 +273,36 @@ def test_sqli_explorer_enables_boolean_metadata_but_not_dump(window):
     assert not window.sqli_dump_button.isEnabled()
 
 
+def test_postgresql_boolean_channel_enables_current_database_only(window):
+    window._sqli_context = {
+        "id": "finding-postgresql-boolean",
+        "type": "sql_injection",
+        "status": "confirmed",
+        "parameter": "id",
+        "url": "http://127.0.0.1/item.php?id=1",
+        "assessment_verified": "true",
+        "assessment_session_verified": "true",
+        "dbms": "postgresql",
+        "boolean_true_suffix": "' AND '1'='1",
+        "boolean_false_suffix": "' AND '1'='2",
+    }
+    window._sqli_assessment_verified_findings.add("finding-postgresql-boolean")
+    window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
+    window.sqli_parameter.setText("id")
+    database = QTreeWidgetItem(["store", "DATABASE / SCHEMA"])
+    database.setData(0, Qt.ItemDataRole.UserRole, "database")
+    database.setData(0, Qt.ItemDataRole.UserRole + 1, "store")
+    window.sqli_metadata_tree.addTopLevelItem(database)
+    window.sqli_metadata_tree.setCurrentItem(database)
+
+    window._update_sqli_explorer_controls()
+
+    assert window.sqli_get_databases_button.isEnabled()
+    assert not window.sqli_get_tables_button.isEnabled()
+    assert not window.sqli_get_columns_button.isEnabled()
+    assert not window.sqli_dump_button.isEnabled()
+
+
 def test_boolean_metadata_column_results_enable_bounded_dump_data(window):
     window._sqli_context = {
         "id": "finding-boolean-columns", "type": "sql_injection", "status": "confirmed",
@@ -320,7 +351,7 @@ def test_explorer_gate_requires_exact_request_and_session_proof(window):
         "id": "finding-exact", "type": "sql_injection", "status": "confirmed",
         "parameter": "id", "url": "http://127.0.0.1/item.php?id=1",
         "assessment_verified": "true", "assessment_session_verified": "true",
-        "union_columns": "3",
+        "union_columns": "3", "dbms": "mysql",
     }
     window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
     window.sqli_parameter.setText("id")
@@ -342,7 +373,7 @@ def test_new_scan_invalidation_revokes_all_session_assessments(window):
         "id": "finding-revoked", "type": "sql_injection", "status": "confirmed",
         "parameter": "id", "url": "http://127.0.0.1/item.php?id=1",
         "assessment_verified": "true", "assessment_session_verified": "true",
-        "union_columns": "3",
+        "union_columns": "3", "dbms": "mysql",
     }
     window._sqli_assessment_verified_findings.add("finding-revoked")
     window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
@@ -1167,6 +1198,7 @@ def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
         # This fixture represents a finding with a repeatably verified UNION
         # result shape; confirmation alone must not enable metadata actions.
         "union_columns": "3",
+        "dbms": "mysql",
         "assessment_verified": "true",
         "assessment_session_verified": "true",
         "url": "http://127.0.0.1/item.php?id=7",
@@ -1215,6 +1247,7 @@ def test_sqli_column_selection_updates_dump_preview_and_selected_columns(window)
         "status": "confirmed",
         "parameter": "id",
         "union_columns": "3",
+        "dbms": "mysql",
         "assessment_verified": "true",
         "assessment_session_verified": "true",
         "url": "http://127.0.0.1/item.php?id=7",
@@ -1264,6 +1297,7 @@ def test_sqli_dump_button_allows_all_enumerated_columns(window):
         "status": "confirmed",
         "parameter": "id",
         "union_columns": "3",
+        "dbms": "mysql",
         "assessment_verified": "true",
         "assessment_session_verified": "true",
         "url": "http://127.0.0.1/item.php?id=7",
@@ -1523,6 +1557,32 @@ def test_sqli_workbench_allows_direct_assessment_without_findings(window, monkey
         assert session.scalar(select(AuthorizationGrant).where(
             AuthorizationGrant.target_id == target.id, AuthorizationGrant.confirmed.is_(True)
         )) is not None
+
+
+def test_sqli_workbench_routes_edited_request_away_from_stale_finding_context(window, monkeypatch):
+    window._sqli_context = {
+        "id": "old-finding",
+        "target_id": "old-target",
+        "url": "https://example.com/old.php?item=7",
+        "parameter": "item",
+        "method": "GET",
+    }
+    window.sqli_method.setCurrentText("GET")
+    window.sqli_url.setText("http://127.0.0.1:8080/?id=1")
+    window.sqli_parameter.setText("id")
+    captured = {}
+    monkeypatch.setattr(
+        window, "_start_sqli_direct_assessment",
+        lambda method: captured.update(method=method),
+    )
+    monkeypatch.setattr(
+        window, "_start_sqli_candidate_assessment",
+        lambda candidate, **kwargs: captured.update(candidate=candidate),
+    )
+
+    window._run_sqli_from_workspace()
+
+    assert captured == {"method": "GET"}
 
 
 def test_sqli_workbench_defers_post_assessment_with_clear_message(window, monkeypatch):
@@ -2073,11 +2133,11 @@ def test_sqli_activity_renders_rich_probe_technique_and_explorer_progress(window
         "outcome": "response_captured", "failure_reason": "",
     })
     window._poll_scan_worker()
+    window._scan_queue = None
     explorer_text = window.sqli_activity.toPlainText().splitlines()[-1]
     assert explorer_text.startswith("EXPLORER ·")
     assert "ENUMERATION probe [control]" in explorer_text
-    assert "MySQL databases enumeration in progress" in window.sqli_result.text()
-    window._scan_queue = None
+    assert "SQLi databases enumeration in progress" in window.sqli_result.text()
 
 
 def test_sqli_finish_scan_error_is_explicit_and_resets_explorer_state(window):
@@ -2091,7 +2151,7 @@ def test_sqli_finish_scan_error_is_explicit_and_resets_explorer_state(window):
     window._sqli_assessment_parameter = "id"
     window._sqli_explorer_operation = "databases"
     window._finish_scan_error("ValueError")
-    assert "MySQL databases enumeration failed: ValueError" in window.sqli_result.text()
+    assert "SQLi databases enumeration failed: ValueError" in window.sqli_result.text()
     assert window._sqli_explorer_operation is None
     assert window._sqli_assessment_parameter is None
 

@@ -1,0 +1,92 @@
+# SQLi DBMS adapter contract
+
+## Purpose
+
+Keep DBMS syntax and result decoding out of the shared HTTP assessment and
+operator-permission workflow. The PostgreSQL adapter is introduced incrementally;
+it does not make PostgreSQL extraction available merely because PostgreSQL was
+fingerprinted or an injection technique was detected.
+
+## Ownership boundaries
+
+The shared SQLi engine and worker remain responsible for:
+
+- Scope-validated HTTP transport, request budgets, deadlines and cancellation.
+- Baseline collection, response normalization and reflected-input removal.
+- Repeatability checks and independent channel verification.
+- Exact finding/endpoint/parameter/session identity.
+- Bounded IPC events and result validation.
+
+A DBMS adapter owns:
+
+- Dialect-specific SQL expressions and catalog queries.
+- SQL identifier/literal handling for values selected by the operator.
+- Result encoding/decoding, including NULL, empty, Unicode and binary values.
+- DBMS-specific bounds and metadata shape.
+
+Adapters must not perform HTTP I/O, change GUI state, bypass authorization, or
+persist extracted values directly.
+
+## Capability stages
+
+These stages are independent and must not be inferred from one another:
+
+1. **Fingerprint identified** — a DBMS error signature or other fingerprint evidence.
+2. **Detection verified** — a repeatable SQLi technique has independent evidence.
+3. **Channel verified** — the selected extraction channel returns repeatable,
+   non-reflected, independently validated data.
+4. **Metadata enumerated** — database/schema/table/column results pass strict
+   decoding, repeatability and bounds checks.
+5. **Data dump verified** — each selected row/column result passes shape,
+   integrity, repeatability and size checks.
+
+A profile's advertised assessment techniques are not proof that its metadata
+enumeration or data-dump adapter is implemented. The SQLi Explorer must continue
+to enforce its current-session finding gate before every operator action.
+
+## PostgreSQL scalar wire format
+
+PostgreSQL text and BYTEA values use an explicit NULL-aware token:
+
+- `N`: SQL NULL.
+- `V`: non-NULL empty value.
+- `V` followed by even-length hexadecimal bytes: non-NULL value.
+
+Text bytes are UTF-8 and must decode strictly. BYTEA bytes remain binary and
+must not be coerced through UTF-8. This avoids conflating NULL with empty text,
+preserves Unicode and arbitrary binary values, and prevents delimiter collisions.
+
+Metadata lists use comma-delimited hex tokens. Commas cannot occur inside a
+hex token. Column entries use `hex(column_name):hex(data_type)`. Decoders reject
+malformed entries, invalid UTF-8, duplicate ambiguity where applicable, and
+results that exceed configured limits; they never silently discard malformed
+values or truncate a result.
+
+## Current implementation boundary
+
+The PostgreSQL adapter foundation provides safe identifier/literal quoting,
+NULL-aware text/BYTEA codecs, bounded catalog-expression builders, and strict
+metadata decoders. The shared Boolean scalar reader now has a dialect-profile
+registry and can identify a DBMS and recover its current database name when a
+repeatable Boolean oracle is verified. The Boolean detection-predicate registry currently covers MySQL,
+PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2. The current
+database scalar-extraction registry enables MySQL and PostgreSQL only. A
+separate capability registry declares which metadata and dump executors are
+actually available per DBMS; an unregistered capability must remain disabled
+even if a generic detection technique succeeds. Additional metadata profiles
+and executors must remain disabled until their dialect expressions pass
+dedicated tests and an isolated integration lab.
+
+The current Boolean scalar reader is limited to printable ASCII database
+identifiers. PostgreSQL identifiers containing non-ASCII characters require a
+byte/hex scalar codec before that edge case can be considered supported. The
+shared reader also applies one total request budget across all attempted DBMS
+profiles, rather than granting each profile a fresh budget.
+
+This does **not** mean PostgreSQL catalog enumeration or data dumping is
+complete. PostgreSQL database/schema/table/column catalog extraction through
+UNION, Boolean-blind catalog extraction, and PostgreSQL row dumping still
+require adapter-specific implementation and integration tests. New DBMS support
+must be added as a profile/adapter with its own syntax, codecs, bounds, and lab
+coverage; do not add vendor conditionals throughout the shared transport or
+verification engine.

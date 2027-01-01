@@ -779,6 +779,11 @@ class MainWindow(QMainWindow):
         if self._scan_process is not None and self._sqli_assessment_parameter:
             self._cancel_sqli_assessment()
             return
+        # Make the click observable before validation, confirmation, or process
+        # startup. This prevents a rejected preflight from looking like a dead
+        # button and gives the operator a precise last-known stage.
+        self.sqli_result.setText("Check SQLi clicked · validating the selected request...")
+        self.sqli_activity.append("DIRECT SQLI · Check SQLi action received.")
         self._run_sqli_from_workspace()
 
     def _cancel_sqli_assessment(self) -> None:
@@ -1099,20 +1104,30 @@ class MainWindow(QMainWindow):
             kind = "table"
         selected_column_count = len(self._selected_sqli_columns(item)) if item is not None else 0
         has_valid_column_selection = 1 <= selected_column_count <= 100
+        from swarm.engines.sql.dbms import get_extraction_capabilities
+
         union_ready = ready and self._verified_union_column_count(context) is not None
+        capabilities = get_extraction_capabilities(context.get("dbms"))
+        error_capabilities = get_extraction_capabilities(context.get("error_dbms"))
         boolean_ready = (
             ready and isinstance(context.get("boolean_true_suffix"), str)
             and bool(context.get("boolean_true_suffix"))
             and isinstance(context.get("boolean_false_suffix"), str)
             and bool(context.get("boolean_false_suffix"))
         )
-        error_ready = ready and context.get("error_dbms") == "mysql"
-        metadata_ready = union_ready or boolean_ready or error_ready
+        union_catalog_ready = union_ready and capabilities.union_catalog and capabilities.metadata_adapter is not None
+        boolean_current_ready = boolean_ready and capabilities.boolean_current_database
+        boolean_catalog_ready = boolean_ready and capabilities.boolean_catalog and capabilities.metadata_adapter is not None
+        error_ready = ready and bool(context.get("error_dbms")) and error_capabilities.error_current_database
+        catalog_ready = union_catalog_ready or boolean_catalog_ready
+        metadata_ready = union_catalog_ready or boolean_current_ready or boolean_catalog_ready or error_ready
         self.sqli_get_databases_button.setEnabled(metadata_ready)
-        mysql_metadata_ready = union_ready or (boolean_ready and context.get("dbms") == "mysql")
-        self.sqli_get_tables_button.setEnabled(mysql_metadata_ready and kind == "database")
-        self.sqli_get_columns_button.setEnabled(mysql_metadata_ready and kind == "table")
-        self.sqli_dump_button.setEnabled((union_ready or (boolean_ready and context.get("dbms") == "mysql")) and kind == "table" and has_valid_column_selection)
+        self.sqli_get_tables_button.setEnabled(catalog_ready and kind == "database")
+        self.sqli_get_columns_button.setEnabled(catalog_ready and kind == "table")
+        dump_ready = capabilities.dump_adapter is not None and (
+            union_catalog_ready or (boolean_ready and capabilities.boolean_dump)
+        )
+        self.sqli_dump_button.setEnabled(dump_ready and kind == "table" and has_valid_column_selection)
 
     def _selected_sqli_tree_node(self):
         item = self.sqli_metadata_tree.currentItem()
@@ -1172,17 +1187,37 @@ class MainWindow(QMainWindow):
                 isinstance(boolean_true_suffix, str) and bool(boolean_true_suffix)
                 and isinstance(boolean_false_suffix, str) and bool(boolean_false_suffix)
             )
-            error_dbms = context.get("error_dbms") if context.get("error_dbms") == "mysql" else ""
-            error_ready = bool(error_dbms)
-            if union_columns is None and not boolean_ready and not error_ready:
+            from swarm.engines.sql.dbms import get_extraction_capabilities
+
+            error_dbms = context.get("error_dbms") or ""
+            capabilities = get_extraction_capabilities(context.get("dbms"))
+            error_capabilities = get_extraction_capabilities(error_dbms)
+            union_catalog_ready = (
+                union_columns is not None and capabilities.union_catalog
+                and capabilities.metadata_adapter is not None
+            )
+            boolean_current_ready = boolean_ready and capabilities.boolean_current_database
+            boolean_catalog_ready = (
+                boolean_ready and capabilities.boolean_catalog
+                and capabilities.metadata_adapter is not None
+            )
+            error_ready = bool(error_dbms) and error_capabilities.error_current_database
+            if not union_catalog_ready and not boolean_current_ready and not boolean_catalog_ready and not error_ready:
                 raise ValueError(
-                    "This finding has neither a verified UNION, Boolean, nor MySQL error extraction channel. "
-                    "Database identification is unavailable."
+                    "This finding has no verified extraction channel supported by the selected DBMS adapter."
                 )
-            if error_ready and union_columns is None and not boolean_ready and operation != "databases":
-                raise ValueError("The verified MySQL error channel supports current-database identification only.")
-            if operation == "dump" and union_columns is None and not (boolean_ready and context.get("dbms") == "mysql"):
-                raise ValueError("Dump Data requires a verified UNION or repeatable MySQL Boolean extraction channel.")
+            catalog_ready = union_catalog_ready or boolean_catalog_ready
+            if operation in {"tables", "columns"} and not catalog_ready:
+                raise ValueError(
+                    "The selected DBMS adapter does not provide table/column catalog extraction for this channel."
+                )
+            if operation == "dump" and not (
+                capabilities.dump_adapter is not None
+                and (union_catalog_ready or (boolean_ready and capabilities.boolean_dump))
+            ):
+                raise ValueError(
+                    "Dump Data requires a verified DBMS adapter with a bounded dump implementation."
+                )
             if self.sqli_method.currentText() != "GET":
                 raise ValueError("The database explorer currently requires a discovered GET query parameter.")
             parts = urlsplit(endpoint)
@@ -1607,23 +1642,45 @@ class MainWindow(QMainWindow):
                 "but POST verification is deferred and no POST payloads will be sent."
             )
             return
-        if not self._sqli_context:
-            self._start_sqli_direct_assessment(method)
-            return
         if method not in {"GET", "POST"}:
-            self.sqli_result.setText("Select a supported GET or POST request.")
+            message = "Select a supported GET or POST request."
+            self.sqli_result.setText(message)
+            self.sqli_activity.append(f"DIRECT SQLI · {message}")
             return
-        candidate = dict(self._sqli_context)
-        candidate["url"] = self.sqli_url.text().strip()
-        candidate["parameter"] = self.sqli_parameter.text().strip()
-        candidate["method"] = method
-        if not candidate.get("target_id"):
+
+        entered_url = self.sqli_url.text().strip()
+        entered_parameter = self.sqli_parameter.text().strip()
+        context = self._sqli_context if isinstance(self._sqli_context, dict) else {}
+        context_url = str(context.get("url", "")).strip()
+        context_parameter = str(context.get("parameter", "")).strip()
+        context_method = str(context.get("method", "GET")).upper()
+        context_matches = (
+            bool(context.get("target_id"))
+            and entered_url == context_url
+            and entered_parameter == context_parameter
+            and method == context_method
+        )
+        # A finding context is valid only for the exact request that was loaded.
+        # If the operator edits the endpoint, parameter, or method, do not keep
+        # using the old finding's target/authorization identity. Route the edited
+        # request through the explicit direct-assessment authorization flow.
+        if not context_matches:
             self._start_sqli_direct_assessment(method)
             return
+
+        candidate = dict(context)
+        candidate["url"] = entered_url
+        candidate["parameter"] = entered_parameter
+        candidate["method"] = method
         self._start_sqli_candidate_assessment(candidate)
 
     def _start_sqli_direct_assessment(self, method: str) -> None:
         """Run the SQLi engine on an operator-entered endpoint without crawling."""
+        # A just-exited worker may still have its final event queued. Drain it
+        # before deciding that the scanner is busy, rather than silently
+        # blocking a new direct assessment behind a stale process handle.
+        if self._scan_process is not None and not self._scan_process.is_alive():
+            self._poll_scan_worker()
         endpoint = self.sqli_url.text().strip()
         parameter = self.sqli_parameter.text().strip()
         if method not in {"GET", "POST"} or not endpoint or not parameter:
@@ -1648,6 +1705,11 @@ class MainWindow(QMainWindow):
         except (ValueError, ScopeViolation) as exc:
             self.sqli_result.setText(f"Direct SQLi assessment unavailable: {exc}")
             return
+        self.sqli_result.setText(
+            f"Preparing direct {method} SQLi assessment for parameter '{parameter}' at {endpoint}."
+        )
+        self.sqli_activity.clear()
+        self.sqli_activity.append("DIRECT SQLI · Validating scope and authorization...")
         answer = QMessageBox.question(
             self, "Confirm authorized SQLi assessment",
             f"Assess {method} parameter '{parameter}' at {endpoint}? "
@@ -2238,6 +2300,9 @@ class MainWindow(QMainWindow):
                if method == "POST" else "Maximum: bounded GET verification probes.")
         )
         self.sqli_activity.append("Starting isolated SQLi assessment worker...")
+        self.sqli_result.setText(
+            f"Starting direct {method} SQLi assessment for '{parameter}' at {endpoint}..."
+        )
         self._start_sqli_button_loading(self.sqli_assess_button, "Check SQLi", cancellable=True)
         try:
             self._scan_process.start()
@@ -2530,7 +2595,7 @@ class MainWindow(QMainWindow):
                     if operation:
                         self._append_sqli_activity(f"EXPLORER · {detail}")
                         self.sqli_result.setText(
-                            f"MySQL {operation} enumeration in progress · {detail}"
+                            f"SQLi {operation} enumeration in progress · {detail}"
                         )
                     else:
                         self._append_sqli_activity(f"TESTING · {detail}")
@@ -3760,7 +3825,7 @@ class MainWindow(QMainWindow):
     def _finish_scan_error(self, error_type: str) -> None:
         operation = getattr(self, "_sqli_explorer_operation", None)
         if operation:
-            message = f"MySQL {operation} enumeration failed: {error_type}"
+            message = f"SQLi {operation} enumeration failed: {error_type}"
             self._append_sqli_activity(f"EXPLORER · {message}")
             self.sqli_result.setText(message)
             self.sqli_activity.verticalScrollBar().setValue(self.sqli_activity.verticalScrollBar().maximum())

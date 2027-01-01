@@ -18,6 +18,35 @@ def test_parameter_contexts(value, context):
     assert classify_parameter_context("q", value).context == context
 
 
+def test_boolean_metadata_profile_registry_is_extensible_and_only_enables_verified_dialects():
+    from swarm.engines.sql.dbms import (
+        BOOLEAN_METADATA_PROFILES, get_boolean_metadata_profiles,
+        BOOLEAN_PREDICATE_PROFILES, get_boolean_predicate_profiles,
+        get_extraction_capabilities,
+    )
+
+    profiles = get_boolean_metadata_profiles()
+    assert tuple(profile.key for profile in profiles) == ("mysql", "postgresql")
+    assert set(BOOLEAN_METADATA_PROFILES) == {"mysql", "postgresql"}
+    assert BOOLEAN_METADATA_PROFILES["postgresql"].database_expression == "current_database()"
+    assert all(1 <= profile.max_database_name_bytes <= 128 for profile in profiles)
+    predicate_profiles = get_boolean_predicate_profiles()
+    assert set(BOOLEAN_PREDICATE_PROFILES) == {
+        "mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2"
+    }
+    assert all(profile.true_suffix.endswith("=1") and profile.false_suffix.endswith("=2")
+               for profile in predicate_profiles)
+
+    mysql = get_extraction_capabilities("mysql")
+    postgresql = get_extraction_capabilities("postgresql")
+    sql_server = get_extraction_capabilities("microsoft_sql_server")
+    assert mysql.union_catalog and mysql.boolean_catalog and mysql.boolean_dump
+    assert mysql.metadata_adapter == "mysql" and mysql.dump_adapter == "mysql"
+    assert postgresql.boolean_current_database
+    assert not postgresql.union_catalog and not postgresql.boolean_catalog and not postgresql.boolean_dump
+    assert not sql_server.boolean_current_database and not sql_server.union_catalog
+
+
 def test_sensitive_parameters_rejected():
     with pytest.raises(ValueError):
         classify_parameter_context("session_token", "abc")
@@ -34,6 +63,36 @@ def test_get_assessment_does_not_assume_mysql_without_dbms_evidence():
     assert result.fingerprint_confidence == "unknown"
     assert not any("SLEEP" in item for item in seen)
     assert not any("SWARM_VERSION:" in item or "SWARM_DATABASE:" in item for item in seen)
+
+
+def test_postgresql_quoted_numeric_parameter_boolean_differential_is_detected():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+
+    url = "http://127.0.0.1:8080/?id=1"
+    baseline_body = b"<article><h2>First article</h2><p>Known PostgreSQL fixture value</p></article>"
+
+    def request(candidate):
+        query = parse_qs(urlsplit(candidate).query, keep_blank_values=True)
+        value = query["id"][0]
+        decoded = unquote_plus(candidate)
+        # The lab query is: WHERE id = '<id>'. The single-quoted predicate
+        # pair is valid PostgreSQL syntax and produces a stable true/false
+        # response differential without requiring an exposed DB error.
+        if "' AND '1'='2" in value:
+            return response(candidate, b"<p>No records found.</p>")
+        if "' AND '1'='1" in value:
+            return response(candidate, baseline_body)
+        if decoded.endswith("%27"):
+            return response(candidate, b"Database query failed", status=500)
+        return response(candidate, baseline_body)
+
+    result = assess_get_parameter(
+        url, "id", response(url, baseline_body), request, dbms=None
+    )
+    assert any(
+        '"detection":"active_boolean_differential"' in finding.evidence_json
+        for finding in result.findings
+    )
 
 
 def test_get_assessment_reports_filter_interference_as_inconclusive():
@@ -1142,9 +1201,9 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
 
     def request(candidate):
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
-        if payload.endswith(" AND 1=2"):
+        if payload.endswith(" AND CAST(1 AS INTEGER)=2"):
             return response(candidate, false_body)
-        if payload.endswith(" AND 1=1"):
+        if payload.endswith(" AND CAST(1 AS INTEGER)=1"):
             return response(candidate, baseline_body)
         if "DATABASE()" in payload or "DB_NAME()" in payload or "SYS_CONTEXT(" in payload:
             return response(candidate, b"SQL syntax error")
@@ -1166,12 +1225,87 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
 
     result = enumerate_boolean_current_database(
         url, "id", request, baseline=response(url, baseline_body),
-        boolean_true_suffix=" AND 1=1", boolean_false_suffix=" AND 1=2",
+        boolean_true_suffix=" AND CAST(1 AS INTEGER)=1",
+        boolean_false_suffix=" AND CAST(1 AS INTEGER)=2",
     )
     assert result.database_name == database
     assert result.schemas == (database,)
     assert result.extraction_mode == "boolean-postgresql"
 
+
+
+def test_assessment_identifies_postgresql_and_extracts_current_database_from_boolean_oracle():
+    import re
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+
+    url = "https://example.test/item?id=7"
+    database = "kingdom_gourmet"
+    baseline_body = b"<html>record found</html>"
+    false_body = b"<html>no record</html>"
+
+    def request(candidate):
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if payload.endswith(" AND 1=2"):
+            return response(candidate, false_body)
+        if payload.endswith(" AND 1=1"):
+            return response(candidate, baseline_body)
+        if "DATABASE()" in payload or "DB_NAME()" in payload or "SYS_CONTEXT(" in payload:
+            return response(candidate, b"SQL syntax error", status=500)
+        if "current_database()" not in payload:
+            return response(candidate, b"SQL syntax error", status=500)
+
+        length_match = re.search(
+            r"LENGTH\(COALESCE\(\(.*?\),''\)\)(>=|<|>)(\d+)", payload
+        )
+        if length_match:
+            operator, threshold_text = length_match.groups()
+            threshold = int(threshold_text)
+            actual = len(database)
+            matched = (
+                actual >= threshold if operator == ">=" else
+                actual < threshold if operator == "<" else
+                actual > threshold
+            )
+            return response(candidate, baseline_body if matched else false_body)
+
+        char_match = re.search(
+            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)(<|>)(\d+)",
+            payload,
+        )
+        if char_match:
+            position, operator, threshold_text = char_match.groups()
+            actual = ord(database[int(position) - 1]) if int(position) <= len(database) else 0
+            threshold = int(threshold_text)
+            matched = actual < threshold if operator == "<" else actual > threshold
+            return response(candidate, baseline_body if matched else false_body)
+        return response(candidate, baseline_body)
+
+    result = assess_get_parameter(
+        url, "id", response(url, baseline_body), request, dbms=None
+    )
+
+    assert result.fingerprint == "postgresql"
+    assert result.fingerprint_confidence == "identified"
+    assert result.report["enumeration"]["attempted"] is True
+    assert result.report["enumeration"]["confirmed"] is True
+    assert result.report["enumeration"]["database_name"] == database
+    assert result.report["techniques"]["enumeration"]["status"] == "confirmed"
+
+
+def test_boolean_metadata_profile_probe_propagates_transport_abort():
+    from swarm.engines.sql.engine import enumerate_boolean_current_database
+
+    url = "https://example.test/item?id=7"
+
+    def blocked_request(_candidate):
+        raise RuntimeError("HTTP 403 blocked")
+
+    with pytest.raises(RuntimeError, match="HTTP 403 blocked"):
+        enumerate_boolean_current_database(
+            url, "id", blocked_request, baseline=response(url),
+            boolean_true_suffix=" AND 1=1",
+            boolean_false_suffix=" AND 1=2",
+        )
 
 
 def test_mysql_dump_marker_extraction_handles_html_split_markers():

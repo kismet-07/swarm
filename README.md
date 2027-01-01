@@ -721,22 +721,27 @@ The reproducible local PostgreSQL test target is maintained at `tests/integratio
 - [x] Seed known fixtures covering multiple tables, a second schema, NULL, empty strings, duplicate values, Unicode, large text, and binary values.
 - [ ] Build and start the lab on a developer Kali machine.
 - [ ] Verify vulnerable and safe endpoint reachability from SWARM.
-- [ ] Record PostgreSQL detection and extraction acceptance results after adapter implementation.
+- [~] Add PostgreSQL adapter foundation: identifier/literal quoting, NULL-aware text/BYTEA hex codecs, bounded catalog-expression builders, and strict metadata decoders. The Boolean current-database path is wired into assessment/Explorer; catalog and row extraction remain pending.
+- [~] Add direct SQLi assessment startup diagnostics, visible worker progress, and PostgreSQL quoted-numeric Boolean differential regression coverage. This is not end-to-end PostgreSQL acceptance; lab verification remains pending.
+- [~] Add an extensible Boolean metadata dialect registry and PostgreSQL `current_database()` identification through a repeatable Boolean oracle. Unit regression coverage is added; CI and Kali lab acceptance remain pending.
+- [ ] Implement and independently verify PostgreSQL UNION-based, Boolean-blind, error-based, and time-based assessment/extraction paths.
+- [ ] Integrate PostgreSQL metadata enumeration and bounded selected-row dumping into the SQLi Explorer without changing MySQL behavior.
+- [ ] Record PostgreSQL channel, metadata, and data-dump acceptance results after end-to-end implementation.
 
-See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md). This lab infrastructure is a test fixture, not evidence that PostgreSQL SQLi extraction is implemented. The PostgreSQL adapter remains the next active development milestone.
+See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and the [SQLi DBMS adapter contract](docs/postgresql-adapter-contract.md). The PostgreSQL path now supports verified Boolean-based current-database identification. PostgreSQL catalog enumeration and row dumping are not implemented yet.
 
 ## Current baseline
 
-- Next active development milestone: **Milestone D.1 — PostgreSQL support**. Kimi comparison items are tracked in the capability expansion backlog and are not claimed as implemented.
+- Next active development milestone: **Milestone D.1 — multi-DBMS SQLi adapters**. PostgreSQL is the current integration target, but the architecture must support additional DBMS without vendor-specific branches in shared transport/verification code.
 
-- Development branch: `fix/sqli-boolean-dump-union-shape-dialect-enumeration`
-- Latest implementation commit: `5f1a39ba0f61c85894248b8ca5a1c921682c894f` (duplicate marker handling and regression tests).
-- Latest CI for that commit: passed; see the PR #12 Actions checks.
+- Development branch: `feature/postgresql-adapter` (draft PR #14; not merged).
+- The Boolean detection-predicate registry covers MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2. Current-database scalar extraction is enabled for MySQL and PostgreSQL only. A separate capability registry gates catalog and dump executors per DBMS; unsupported PostgreSQL catalog/dump actions remain disabled. Additional metadata profiles and executors will be added only after dialect-specific tests and isolated lab verification.
+- Latest CI and operator acceptance status must be refreshed from the current PR head before claiming completion.
 - Operator-verified Kali/lab acceptance: Mutillidae UNION dump (10 columns, complete and non-duplicated); FVGFL `news` dump (8 columns); FVGFL `content` dump (2 columns).
-- PostgreSQL `store` was initially mistaken for MySQL by the operator. It must be tracked as PostgreSQL; no PostgreSQL metadata/data extraction adapter is claimed.
+- PostgreSQL `store` was initially mistaken for MySQL by the operator. It must be tracked as PostgreSQL; only current-database identification is implemented in this slice, not PostgreSQL catalog enumeration or row dumping.
 - Strict two-phase lifecycle is the current scan contract; older concurrent Worker 1/Worker 2 descriptions are superseded.
-- Latest automated full-suite result: `352 passed in 62.78s`, including the controlled MariaDB/PHP SQLi integration fixture (`book.php` first-row-only UNION metadata and `bookPerPub.php` dual-query limitation) and GUI/worker regression tests.
-- The lab called `store` in the latest user validation is PostgreSQL. Do not label it MySQL or count its successful test as MySQL-specific Boolean-blind extraction.
+- Latest GitHub Actions unit-test result: `453 passed in 21.32s` on the current PR head. [Run #636](https://github.com/kismet-07/swarm/actions/runs/53088795387). PostgreSQL Docker-lab acceptance has not yet been run by the operator.
+- The lab called `store` in the latest user validation is PostgreSQL. Do not label it MySQL. Boolean-based current-database identification is implemented through the shared dialect registry; operator lab acceptance is still pending.
 - Kali VM GUI acceptance confirmation of this latest SQLi build: pending user confirmation.
 
 Update this section whenever the branch baseline or verified test status changes.

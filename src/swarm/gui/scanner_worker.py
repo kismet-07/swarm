@@ -549,12 +549,25 @@ def sqli_assessment_process_entry(
         from swarm.engines.sql.signals import analyze_sql_error_signals
         from swarm.engines.sql.dbms import fingerprint_from_signals
 
+        event_queue.put({
+            "type": "sqli_stage",
+            "message": f"SQLI · Starting baseline request for GET parameter '{parameter}'.",
+        })
+        event_queue.put({"type": "request_started", "url": start_url[:2048]})
         baseline = fetch_scanner_observation(target, start_url, settings, cookie_header)
+        event_queue.put({
+            "type": "sqli_stage",
+            "message": f"SQLI · Baseline received · HTTP {baseline.status_code} · {baseline.response_bytes} bytes.",
+        })
         fingerprint = fingerprint_from_signals(
             analyze_sql_error_signals(baseline.body.decode("utf-8", errors="replace")).signals
         )
-        event_queue.put({"type": "sqli_dbms", "name": fingerprint.display_name,
-                         "confidence": fingerprint.confidence})
+        # Baseline error signatures are only preliminary evidence. Do not
+        # display an "unknown" result here; the completed assessment may
+        # identify the DBMS through a verified Boolean dialect expression.
+        if fingerprint.key is not None:
+            event_queue.put({"type": "sqli_dbms", "name": fingerprint.display_name,
+                             "confidence": fingerprint.confidence})
 
         def report(probe_method: str, name: str, payload: str, condition: str,
                    repetition: int, status: int) -> None:
@@ -582,6 +595,7 @@ def sqli_assessment_process_entry(
             from swarm.engines.sql.engine import assess_get_parameter
 
             def request(url: str):
+                event_queue.put({"type": "request_started", "url": url[:2048]})
                 return fetch_scanner_observation(target, url, settings, cookie_header)
 
             result = assess_get_parameter(
@@ -662,7 +676,8 @@ def sqli_assessment_process_entry(
         reason = re.sub(r"([?&][^=&\s]+)=([^&\s]*)", r"\1=[redacted]", reason)
         event_queue.put({
             "type": "error", "error_type": type(exc).__name__,
-            "stage": "sqli_assessment", "reason": reason[:240],
+            "stage": "sqli_assessment",
+            "reason": reason[:240] or "Assessment worker failed before producing a result.",
         })
     finally:
         cookie_header = ""
@@ -679,7 +694,7 @@ def sqli_metadata_process_entry(
     boolean_dbms: str | None = None,
     error_dbms: str | None = None,
 ) -> None:
-    """Run explicitly requested, bounded MySQL information_schema enumeration."""
+    """Run explicitly requested, bounded DBMS metadata enumeration."""
     cookie_header = ""
     try:
         if credential_receiver is not None:
@@ -702,17 +717,28 @@ def sqli_metadata_process_entry(
             and boolean_true_suffix.isascii() and boolean_false_suffix.isascii()
             and not any(ord(ch) < 0x20 for ch in boolean_true_suffix + boolean_false_suffix)
         )
-        error_ready = error_dbms == "mysql"
-        if not union_ready and not boolean_ready and not error_ready:
+        from swarm.engines.sql.dbms import get_extraction_capabilities
+
+        capabilities = get_extraction_capabilities(boolean_dbms)
+        error_capabilities = get_extraction_capabilities(error_dbms)
+        union_catalog_ready = union_ready and capabilities.union_catalog and capabilities.metadata_adapter is not None
+        boolean_current_ready = boolean_ready and capabilities.boolean_current_database
+        boolean_catalog_ready = boolean_ready and capabilities.boolean_catalog and capabilities.metadata_adapter is not None
+        error_ready = bool(error_dbms) and error_capabilities.error_current_database
+        if not union_catalog_ready and not boolean_current_ready and not boolean_catalog_ready and not error_ready:
             raise ValueError(
-                "The explorer worker requires verified UNION, Boolean, or MySQL error-channel assessment evidence."
+                "The explorer worker requires a verified channel supported by the selected DBMS adapter."
             )
-        if error_ready and not union_ready and not boolean_ready and operation != "databases":
+        catalog_ready = union_catalog_ready or boolean_catalog_ready
+        if operation in {"tables", "columns"} and not catalog_ready:
             raise ValueError(
-                "The verified MySQL error channel supports current-database identification only."
+                "The selected DBMS adapter does not provide table/column catalog extraction for this channel."
             )
-        if operation == "dump" and not union_ready and not (boolean_ready and boolean_dbms == "mysql"):
-            raise ValueError("Dump Data requires a verified UNION or MySQL Boolean extraction channel.")
+        if operation == "dump" and not (
+            capabilities.dump_adapter is not None
+            and (union_catalog_ready or (boolean_ready and capabilities.boolean_dump))
+        ):
+            raise ValueError("Dump Data requires a registered DBMS adapter with a bounded dump implementation.")
 
         event_queue.put({
             "type": "sqli_stage",
@@ -734,7 +760,9 @@ def sqli_metadata_process_entry(
             explorer_requests += 1
             observation = fetch_scanner_observation(target, candidate_url, settings, cookie_header)
             if observation.status_code in blocked_statuses:
-                raise ValueError(
+                # Do not let the dialect-probing loop interpret a transport or
+                # security-control block as an unsupported SQL expression.
+                raise RuntimeError(
                     f"Explorer stopped immediately after HTTP {observation.status_code}; "
                     "the endpoint or an upstream security control blocked an enumeration request."
                 )
@@ -746,6 +774,8 @@ def sqli_metadata_process_entry(
                 event_queue.put(safe)
 
         if operation == "dump":
+            if capabilities.dump_adapter != "mysql":
+                raise ValueError("No dump executor is registered for the selected DBMS adapter.")
             from swarm.engines.sql.engine import dump_mysql_table_data
             rows = dump_mysql_table_data(
                 endpoint_url, parameter, request, database_name=database_name,
@@ -762,17 +792,17 @@ def sqli_metadata_process_entry(
         else:
             if operation not in {"databases", "tables", "columns"}:
                 raise ValueError("Unsupported SQLi explorer operation.")
-            if error_ready and not union_ready and not boolean_ready:
+            if error_ready and not union_catalog_ready and not boolean_catalog_ready:
                 if operation != "databases":
-                    raise ValueError("The verified MySQL error channel supports current-database identification only.")
+                    raise ValueError("The verified DBMS error channel supports current-database identification only.")
                 from swarm.engines.sql.engine import enumerate_mysql_error_database
                 result = enumerate_mysql_error_database(
                     endpoint_url, parameter, request, baseline=baseline,
                     probe_callback=report_probe,
                 )
-            elif boolean_ready and not union_ready and boolean_dbms != "mysql":
+            elif boolean_current_ready and not boolean_catalog_ready and not union_catalog_ready:
                 if operation != "databases":
-                    raise ValueError("This Boolean-blind DBMS profile currently supports current-database identification only.")
+                    raise ValueError("This DBMS adapter currently supports current-database identification only through Boolean extraction.")
                 from swarm.engines.sql.engine import enumerate_boolean_current_database
                 result = enumerate_boolean_current_database(
                     endpoint_url, parameter, request, baseline=baseline,
@@ -780,7 +810,9 @@ def sqli_metadata_process_entry(
                     boolean_false_suffix=boolean_false_suffix,
                     probe_callback=report_probe,
                 )
-            else:
+            elif union_catalog_ready or boolean_catalog_ready:
+                if capabilities.metadata_adapter != "mysql":
+                    raise ValueError("No catalog enumerator is registered for the selected DBMS adapter.")
                 result = enumerate_mysql_metadata(
                     endpoint_url, parameter, request,
                     union_columns=union_columns, union_quote_style=union_quote_style,
@@ -792,6 +824,8 @@ def sqli_metadata_process_entry(
                     boolean_true_suffix=boolean_true_suffix if not union_ready else None,
                     boolean_false_suffix=boolean_false_suffix if not union_ready else None,
                 )
+            else:
+                raise ValueError("No metadata executor is registered for the selected DBMS adapter.")
             event_queue.put({
                 "type": "metadata_result",
                 "database_name": result.database_name,
@@ -823,7 +857,7 @@ def sqli_metadata_process_entry(
     except Exception as exc:
         event_queue.put({
             "type": "error", "error_type": type(exc).__name__,
-            "stage": "mysql_metadata_enumeration",
+            "stage": "sqli_metadata_enumeration",
             "reason": str(exc)[:240] if isinstance(exc, ValueError) else "",
         })
     finally:

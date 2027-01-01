@@ -315,6 +315,14 @@ def test_sqli_assessment_worker_emits_rich_probe_technique_and_report_events(mon
             received.append(events.get_nowait())
         except queue.Empty:
             break
+    stages = [item for item in received if item.get("type") == "sqli_stage"]
+    assert len(stages) >= 2
+    assert stages[0]["message"].startswith("SQLI · Starting baseline request")
+    assert stages[1]["message"].startswith("SQLI · Baseline received")
+    requests = [item for item in received if item.get("type") == "request_started"]
+    assert requests[0]["url"] == baseline_url
+    assert len(requests) == 1  # mocked assessment does not invoke the request callback
+
     probe_events = [item for item in received if item.get("type") == "sqli_probe"]
     assert len(probe_events) == 2
     assert probe_events[0]["technique"] == "union"
@@ -373,7 +381,7 @@ def test_sqli_metadata_worker_emits_rich_probes_and_timed_completion(monkeypatch
     scanner_worker.sqli_metadata_process_entry(
         events, Settings().model_dump(mode="python"),
         "http://127.0.0.1/store/", endpoint, "bookisbn", "databases",
-        union_columns=1,
+        union_columns=1, boolean_dbms="mysql",
     )
     received = []
     while True:
@@ -417,7 +425,7 @@ def test_sqli_metadata_worker_rejects_missing_union_evidence_before_network():
     )
 
     assert events.events[-1]["type"] == "error"
-    assert "verified UNION, Boolean, or MySQL error-channel" in events.events[-1]["reason"]
+    assert "verified channel supported by the selected DBMS adapter" in events.events[-1]["reason"]
 
 
 def test_sqli_metadata_worker_accepts_persisted_boolean_evidence(monkeypatch):
@@ -486,7 +494,7 @@ def test_sqli_metadata_worker_rejects_boolean_union_count_before_network():
     )
 
     assert events.events[-1]["type"] == "error"
-    assert "verified UNION, Boolean, or MySQL error-channel" in events.events[-1]["reason"]
+    assert "verified channel supported by the selected DBMS adapter" in events.events[-1]["reason"]
 
 
 
@@ -520,7 +528,7 @@ def test_sqli_metadata_worker_uses_generic_boolean_dbms_detection(monkeypatch):
         "http://127.0.0.1/kingdom/", endpoint, "id", "databases",
         boolean_true_suffix=" AND 1=1",
         boolean_false_suffix=" AND 1=2",
-        boolean_dbms="",
+        boolean_dbms="postgresql",
     )
     received = []
     while True:
@@ -532,6 +540,35 @@ def test_sqli_metadata_worker_uses_generic_boolean_dbms_detection(monkeypatch):
     assert metadata["database_name"] == "kingdom_gourmet"
     assert metadata["extraction_mode"] == "boolean-postgresql"
 
+
+
+def test_sqli_metadata_worker_rejects_non_mysql_union_from_mysql_catalog_path(monkeypatch):
+    import queue
+    from swarm.engines.scanner import engine as scanner_engine
+    from swarm.gui import scanner_worker
+
+    endpoint = "http://127.0.0.1/item.php?id=7"
+    baseline = _response(endpoint, b"<html>record</html>")
+    monkeypatch.setattr(
+        scanner_engine, "fetch_scanner_observation",
+        lambda target, url, settings, cookie=None: baseline,
+    )
+    events = queue.Queue()
+
+    scanner_worker.sqli_metadata_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/", endpoint, "id", "tables",
+        database_name="store", union_columns=2, boolean_dbms="postgresql",
+    )
+
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    error = next(item for item in received if item.get("type") == "error")
+    assert "verified channel supported by the selected DBMS adapter" in error["reason"]
 
 
 def test_sqli_assessment_worker_exposes_redacted_runtime_error_reason(monkeypatch):
