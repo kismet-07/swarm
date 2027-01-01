@@ -727,7 +727,7 @@ The reproducible local PostgreSQL test target is maintained at `tests/integratio
 - [ ] Integrate PostgreSQL metadata enumeration and bounded selected-row dumping into the SQLi Explorer without changing MySQL behavior.
 - [ ] Record PostgreSQL channel, metadata, and data-dump acceptance results after end-to-end implementation.
 
-See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and the [SQLi DBMS adapter contract](docs/postgresql-adapter-contract.md). The current adapter code is a tested foundation only; it does not yet establish PostgreSQL extraction support.
+See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and the [SQLi DBMS adapter contract](docs/postgresql-adapter-contract.md). The PostgreSQL path now supports verified Boolean-based current-database identification. PostgreSQL catalog enumeration and row dumping are not implemented yet.
 
 ## Current baseline
 
@@ -740,7 +740,7 @@ See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and 
 - PostgreSQL `store` was initially mistaken for MySQL by the operator. It must be tracked as PostgreSQL; no PostgreSQL metadata/data extraction adapter is claimed.
 - Strict two-phase lifecycle is the current scan contract; older concurrent Worker 1/Worker 2 descriptions are superseded.
 - Latest automated full-suite result: `352 passed in 62.78s`, including the controlled MariaDB/PHP SQLi integration fixture (`book.php` first-row-only UNION metadata and `bookPerPub.php` dual-query limitation) and GUI/worker regression tests.
-- The lab called `store` in the latest user validation is PostgreSQL. Do not label it MySQL or count its successful test as MySQL-specific Boolean-blind extraction.
+- The lab called `store` in the latest user validation is PostgreSQL. Do not label it MySQL. Boolean-based current-database identification is being added through the shared dialect registry; operator lab acceptance is still pending.
 - Kali VM GUI acceptance confirmation of this latest SQLi build: pending user confirmation.
 
 Update this section whenever the branch baseline or verified test status changes.
