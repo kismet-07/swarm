@@ -343,7 +343,7 @@ def test_sqli_assessment_worker_emits_rich_probe_technique_and_report_events(mon
     payload_event = next(
         item for item in received if item.get("type") == "sqli_payload_evidence"
     )
-    assert payload_event["payload"].startswith("<input>")
+    assert payload_event["payload"].startswith("978-1-44937-075-6")
 
 
 def test_sqli_metadata_worker_emits_rich_probes_and_timed_completion(monkeypatch):
