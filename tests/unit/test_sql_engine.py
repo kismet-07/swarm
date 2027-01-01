@@ -1723,6 +1723,62 @@ def test_mysql_dump_accepts_large_text_field_within_safety_limit():
     assert decoded == (raw.decode("utf-8"),)
 
 
+
+def test_postgresql_boolean_dump_preserves_null_text_and_bytea(monkeypatch):
+    from swarm.engines.sql import engine as sql_engine
+
+    endpoint = "https://example.test/item?id=1"
+    baseline = _response(endpoint, b"<html>record</html>")
+    seen = []
+
+    def fake_extractor(*args, **kwargs):
+        def predicate(_expression):
+            return True
+
+        def scalar(expression, max_length, length_function, substring_function):
+            seen.append(expression)
+            if "SELECT 'R'" in expression:
+                return "R" if "OFFSET 0" in expression else ""
+            if '"id"' in expression:
+                return "V31"
+            if '"username"' in expression:
+                return "Valice"
+            if '"display_name"' in expression:
+                return "N"
+            if '"avatar"' in expression:
+                return "B00FF"
+            raise AssertionError(expression)
+        return predicate, scalar
+
+    monkeypatch.setattr(sql_engine, "_generic_boolean_scalar_extractor", fake_extractor)
+    rows = sql_engine.dump_postgresql_table_data(
+        endpoint, "id", lambda _url: baseline,
+        schema_name="public", table_name="lab_accounts",
+        columns=("id", "username", "display_name", "avatar"),
+        boolean_true_suffix=" AND 1=1",
+        boolean_false_suffix=" AND 1=2",
+        baseline=baseline,
+    )
+    assert rows == (("1", "alice", "[NULL]", "0x00FF"),)
+    assert any("ORDER BY ctid LIMIT 1 OFFSET 0" in expression for expression in seen)
+
+
+def test_postgresql_boolean_dump_rejects_more_than_eight_columns():
+    from swarm.engines.sql.engine import dump_postgresql_table_data
+
+    endpoint = "https://example.test/item?id=1"
+    baseline = _response(endpoint, b"<html>record</html>")
+    with pytest.raises(ValueError, match="one to eight"):
+        dump_postgresql_table_data(
+            endpoint, "id", lambda _url: baseline,
+            schema_name="public", table_name="lab_accounts",
+            columns=tuple(f"column_{index}" for index in range(9)),
+            boolean_true_suffix=" AND 1=1",
+            boolean_false_suffix=" AND 1=2",
+            baseline=baseline,
+        )
+
+
 def test_mysql_dump_rejects_field_over_65536_byte_safety_limit():
     from swarm.engines.sql.engine import _decode_mysql_dump_fields
 
