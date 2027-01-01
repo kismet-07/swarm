@@ -156,20 +156,18 @@ def table_list_expression(schema_name: str, limit: int = 100) -> str:
     )
 
 def column_list_expression(schema_name: str, table_name: str, limit: int = 100) -> str:
-    """Return ordered hex-encoded column-name/type pairs for one selected table."""
+    """Return ordered hex-encoded column names and PostgreSQL type names."""
     relation = quote_literal(
         quote_identifier(schema_name) + "." + quote_identifier(table_name)
     )
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("PostgreSQL column limit must be between 1 and 100.")
-    # Resolve the fully quoted relation once, then read its live attributes.
-    # This avoids the verbose information_schema predicates that exceeded the
-    # legacy lab's 256-byte HTTP input limit during Boolean extraction.
+    # Keep the scalar expression below the legacy lab's HTTP input bound.
+    # The type is returned via regtype text; column names remain hex encoded.
     return (
-        "array_to_string(ARRAY(SELECT encode(convert_to(attname,'UTF8'),'hex')||':'||"
-        "format_type(atttypid,atttypmod) FROM pg_attribute "
-        f"WHERE attrelid=to_regclass({relation}) AND attnum>0 AND NOT attisdropped "
-        f"ORDER BY attnum LIMIT {limit}),',')"
+        "(SELECT string_agg(encode(convert_to(attname,'UTF8'),'hex')||':'||"
+        "atttypid::regtype,',' ORDER BY attnum) FROM pg_attribute "
+        f"WHERE attrelid={relation}::regclass AND attnum>0 AND NOT attisdropped)"
     )
 
 
@@ -216,13 +214,14 @@ def decode_column_list(raw: str, limit: int = 100) -> tuple[tuple[str, str], ...
         name_hex, type_hex = token.split(":", 1)
         if (not name_hex or not type_hex or len(name_hex) > 126
                 or len(type_hex) > _MAX_METADATA_TOKEN_CHARS
-                or not _HEX.fullmatch(name_hex) or not _HEX.fullmatch(type_hex)):
-            raise ValueError("PostgreSQL column result contained malformed hex.")
+                or not _HEX.fullmatch(name_hex)
+                or not re.fullmatch(r'[A-Za-z0-9_ .\[\]"(),+-]+', type_hex)):
+            raise ValueError("PostgreSQL column result contained malformed metadata.")
         try:
             name = bytes.fromhex(name_hex).decode("utf-8")
-            data_type = bytes.fromhex(type_hex).decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise ValueError("PostgreSQL column metadata is not valid UTF-8.") from exc
+            raise ValueError("PostgreSQL column name is not valid UTF-8.") from exc
+        data_type = type_hex
         if not name or not data_type or len(name.encode("utf-8")) > _MAX_IDENTIFIER_BYTES:
             raise ValueError("PostgreSQL column metadata contained an invalid identifier or type.")
         columns.append((name, data_type))
