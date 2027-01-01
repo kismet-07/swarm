@@ -1851,8 +1851,8 @@ def enumerate_mysql_metadata(
         database_name=database_name, schemas=schemas, tables=tables, columns=columns,
         extraction_mode="boolean" if boolean_mode else "union",
         evidence=(
-            {"source": "information_schema.schemata", "limit": 50},
-            {"source": "information_schema.tables", "database": database_name, "limit": 100},
+            {"source": "pg_catalog.pg_namespace", "limit": 50},
+            {"source": "pg_catalog.pg_class", "database": database_name, "limit": 100},
             *(
                 ({"source": "information_schema.columns", "database": database_name,
                   "table": table_name, "limit": 100},)
