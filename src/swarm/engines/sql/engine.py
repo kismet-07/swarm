@@ -842,7 +842,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
     enumeration_database: str | None = None
     enumeration_confirmed = False
     enumeration_failure = ""
-    if vendor and union_column_count is not None:
+    if vendor == "mysql" and union_column_count is not None:
         enumeration_attempted = True
         version_expr = _DBMS_VERSION[vendor]
         version_value = _mysql_metadata_union_value(
@@ -911,7 +911,8 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             )
     else:
         enumeration_failure = (
-            "Skipped: metadata-only enumeration requires an identified DBMS profile and a confirmed UNION result shape."
+            "No catalog UNION executor is registered for the identified DBMS profile; "
+            "a verified Boolean current-database channel may still be used."
         )
     boolean_database_name: str | None = None
     boolean_extraction_attempted = False
