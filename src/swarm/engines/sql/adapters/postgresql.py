@@ -122,10 +122,10 @@ def database_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL database limit must be between 1 and 50.")
     return (
-        "COALESCE((SELECT string_agg(encode(convert_to(datname, 'UTF8'), 'hex'), ',' "
-        "ORDER BY datname) FROM (SELECT datname FROM pg_catalog.pg_database "
-        "WHERE datistemplate IS FALSE AND datallowconn IS TRUE AND has_database_privilege(datname, 'CONNECT') "
-        f"ORDER BY datname LIMIT {limit}) AS swarm_rows), '')"
+        "array_to_string(ARRAY(SELECT encode(convert_to(datname,'UTF8'),'hex') "
+        "FROM pg_database WHERE datallowconn AND NOT datistemplate "
+        "AND has_database_privilege(datname,'CONNECT') ORDER BY 1 "
+        f"LIMIT {limit}),',')"
     )
 
 
