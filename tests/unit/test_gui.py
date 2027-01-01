@@ -373,7 +373,7 @@ def test_new_scan_invalidation_revokes_all_session_assessments(window):
         "id": "finding-revoked", "type": "sql_injection", "status": "confirmed",
         "parameter": "id", "url": "http://127.0.0.1/item.php?id=1",
         "assessment_verified": "true", "assessment_session_verified": "true",
-        "union_columns": "3",
+        "union_columns": "3", "dbms": "mysql",
     }
     window._sqli_assessment_verified_findings.add("finding-revoked")
     window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
@@ -1247,6 +1247,7 @@ def test_sqli_column_selection_updates_dump_preview_and_selected_columns(window)
         "status": "confirmed",
         "parameter": "id",
         "union_columns": "3",
+        "dbms": "mysql",
         "assessment_verified": "true",
         "assessment_session_verified": "true",
         "url": "http://127.0.0.1/item.php?id=7",
