@@ -59,7 +59,7 @@ def test_expression_encoder_rejects_statement_or_comment_injection():
 
 def test_identifier_and_literal_quoting():
     assert quote_identifier('odd"name') == '"odd""name"'
-    assert quote_literal("owner's schema") == "'owner''s schema'"
+    assert quote_literal("owner's schema") == "E'owner''s schema'"
     with pytest.raises(ValueError):
         quote_identifier("x" * 64)
     with pytest.raises(ValueError):
