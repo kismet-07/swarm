@@ -891,7 +891,7 @@ def sqli_metadata_process_entry(
                 "extraction_mode": getattr(result, "extraction_mode", "union"),
             })
         result_count = (
-            len(result.schemas) if operation == "databases" else
+            len(result.schemas) if operation in {"databases", "schemas"} else
             len(result.tables) if operation == "tables" else
             len(result.columns) if operation == "columns" else
             len(rows)
@@ -905,7 +905,7 @@ def sqli_metadata_process_entry(
             "duration_ms": explorer_duration,
             "message": (
                 f"SQLi {operation} enumeration completed · {result_count} "
-                f"{'databases' if operation == 'databases' else 'tables' if operation == 'tables' else 'columns' if operation == 'columns' else 'rows'} returned"
+                f"{'databases' if operation == 'databases' else 'schemas' if operation == 'schemas' else 'tables' if operation == 'tables' else 'columns' if operation == 'columns' else 'rows'} returned"
                 f" · {explorer_requests} requests · {explorer_duration} ms."
             ),
         })
