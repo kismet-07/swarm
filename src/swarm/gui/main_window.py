@@ -2533,9 +2533,27 @@ class MainWindow(QMainWindow):
                 continue
             if event.get("type") == "request_started":
                 url = event.get("url")
-                if isinstance(url, str) and len(url) <= 2048 and self._scan_target is not None:
+                request_id = event.get("request_id")
+                if (isinstance(url, str) and len(url) <= 2048 and self._scan_target is not None
+                        and (request_id is None or (
+                            isinstance(request_id, int) and not isinstance(request_id, bool)
+                            and 1 <= request_id <= 10000
+                        ))):
                     try:
-                        self._record_scan_request_started(url)
+                        self._record_scan_request_started(url, request_id=request_id)
+                    except ValueError:
+                        self._finish_scan_error("InvalidWorkerURL")
+                        return
+            elif event.get("type") == "request_completed":
+                request_id, url, status = (
+                    event.get("request_id"), event.get("url"), event.get("status")
+                )
+                if (isinstance(request_id, int) and not isinstance(request_id, bool)
+                        and 1 <= request_id <= 10000 and isinstance(url, str)
+                        and len(url) <= 2048 and isinstance(status, int)
+                        and not isinstance(status, bool) and 100 <= status <= 599):
+                    try:
+                        self._record_scan_request_completed(url, status, request_id=request_id)
                     except ValueError:
                         self._finish_scan_error("InvalidWorkerURL")
                         return
@@ -2596,6 +2614,10 @@ class MainWindow(QMainWindow):
                     if failure:
                         parts.append(f"failure: {failure}")
                     detail = " · ".join(parts)
+                    request_id = event.get("request_id")
+                    if (isinstance(request_id, int) and not isinstance(request_id, bool)
+                            and 1 <= request_id <= 10000):
+                        detail = f"request #{request_id} · " + detail
                     operation = getattr(self, "_sqli_explorer_operation", None)
                     if operation:
                         self._append_sqli_activity(f"EXPLORER · {detail}")
@@ -2850,14 +2872,18 @@ class MainWindow(QMainWindow):
         if self._scan_process is not None and not self._scan_process.is_alive() and not received:
             self._finish_scan_error("WorkerExitedWithoutResult")
 
-    def _record_scan_request_started(self, url: str) -> None:
-        """Add a validated in-scope URL to the live activity list."""
+    def _record_scan_request_started(self, url: str, *, request_id: int | None = None) -> None:
+        """Add one validated request event; SQLi requests are never coalesced by URL."""
         if self._scan_target is None:
             raise ValueError("No active scan target.")
         self._validate_scanner_url(self._scan_target, url)
         is_sqli = bool(self._sqli_assessment_parameter)
         activity = self.sqli_activity if is_sqli else self.scan_activity
-        line = f"REQUEST  {url}" if is_sqli else f"WORKER 1 · CRAWLING  {url}"
+        if is_sqli:
+            suffix = f" · request #{request_id}" if request_id is not None else ""
+            self._append_sqli_activity(f"REQUEST{suffix}  {url}")
+            return
+        line = f"WORKER 1 · CRAWLING  {url}"
         if url in self._scan_activity_rows:
             row = self._scan_activity_rows[url]
             if is_sqli:
@@ -2923,11 +2949,17 @@ class MainWindow(QMainWindow):
         self.scan_activity.addItem(f"DISCOVERED {method}  {url}{suffix}")
         self._scan_activity_rows[url] = row
 
-    def _record_scan_request_completed(self, url: str, status: int) -> None:
-        """Update the matching activity row with the HTTP response status."""
+    def _record_scan_request_completed(
+        self, url: str, status: int, *, request_id: int | None = None
+    ) -> None:
+        """Record each SQLi response independently; update crawl rows for Worker 1."""
         if self._scan_target is None:
             raise ValueError("No active scan target.")
         self._validate_scanner_url(self._scan_target, url)
+        if self._sqli_assessment_parameter:
+            suffix = f" · request #{request_id}" if request_id is not None else ""
+            self._append_sqli_activity(f"RESPONSE{suffix} · HTTP {status}  {url}")
+            return
         row = self._scan_activity_rows.get(url)
         if row is None:
             self._record_scan_request_started(url)
