@@ -1525,6 +1525,32 @@ def test_sqli_workbench_allows_direct_assessment_without_findings(window, monkey
         )) is not None
 
 
+def test_sqli_workbench_routes_edited_request_away_from_stale_finding_context(window, monkeypatch):
+    window._sqli_context = {
+        "id": "old-finding",
+        "target_id": "old-target",
+        "url": "https://example.com/old.php?item=7",
+        "parameter": "item",
+        "method": "GET",
+    }
+    window.sqli_method.setCurrentText("GET")
+    window.sqli_url.setText("http://127.0.0.1:8080/?id=1")
+    window.sqli_parameter.setText("id")
+    captured = {}
+    monkeypatch.setattr(
+        window, "_start_sqli_direct_assessment",
+        lambda method: captured.update(method=method),
+    )
+    monkeypatch.setattr(
+        window, "_start_sqli_candidate_assessment",
+        lambda candidate, **kwargs: captured.update(candidate=candidate),
+    )
+
+    window._run_sqli_from_workspace()
+
+    assert captured == {"method": "GET"}
+
+
 def test_sqli_workbench_defers_post_assessment_with_clear_message(window, monkeypatch):
     window.target_input.setText("https://example.com/mutillidae/")
     window.sqli_method.setCurrentText("POST")
