@@ -1120,7 +1120,7 @@ class MainWindow(QMainWindow):
         boolean_catalog_ready = boolean_ready and capabilities.boolean_catalog and capabilities.metadata_adapter is not None
         error_ready = ready and bool(context.get("error_dbms")) and error_capabilities.error_current_database
         catalog_ready = union_catalog_ready or boolean_catalog_ready
-        metadata_ready = union_catalog_ready or boolean_current_ready or error_ready
+        metadata_ready = union_catalog_ready or boolean_current_ready or boolean_catalog_ready or error_ready
         self.sqli_get_databases_button.setEnabled(metadata_ready)
         self.sqli_get_tables_button.setEnabled(catalog_ready and kind == "database")
         self.sqli_get_columns_button.setEnabled(catalog_ready and kind == "table")
@@ -1202,7 +1202,7 @@ class MainWindow(QMainWindow):
                 and capabilities.metadata_adapter is not None
             )
             error_ready = bool(error_dbms) and error_capabilities.error_current_database
-            if not union_catalog_ready and not boolean_current_ready and not error_ready:
+            if not union_catalog_ready and not boolean_current_ready and not boolean_catalog_ready and not error_ready:
                 raise ValueError(
                     "This finding has no verified extraction channel supported by the selected DBMS adapter."
                 )
