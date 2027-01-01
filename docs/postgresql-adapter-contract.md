@@ -96,7 +96,7 @@ PostgreSQL Boolean-blind catalog enumeration is implemented for:
 Catalog values are hex-encoded by adapter expressions and strictly decoded as
 UTF-8. The shared Boolean scalar reader revalidates the persisted true/false
 controls and repeats each predicate before accepting its result. Each operation
-has a bounded request budget and a 100-character encoded-result ceiling.
+has a bounded request budget of at most 7,000 HTTP requests and a 200-character encoded-result ceiling.
 The full catalog scalar is extracted twice and must match exactly. The Explorer
 models PostgreSQL navigation as database → schema → table → columns.
 
