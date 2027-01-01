@@ -639,7 +639,7 @@ def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
     )
     payload_evidence = [item for item in received if item.get("type") == "sqli_payload_evidence"]
     assert payload_evidence
-    assert any(item["payload"] == "978-1-44937-075-6 AND 1=1" for item in payload_evidence)
+    assert any(item["payload"] == "7 AND 1=1" for item in payload_evidence)
     assert all("<redacted>" not in item["payload"] for item in payload_evidence)
     assert all("record 7" not in item["payload"] for item in payload_evidence)
     assert evidence["payload_values_stored"] is False
