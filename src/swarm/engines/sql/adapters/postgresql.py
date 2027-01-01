@@ -215,7 +215,7 @@ def decode_column_list(raw: str, limit: int = 100) -> tuple[tuple[str, str], ...
         if (not name_hex or not type_hex or len(name_hex) > 126
                 or len(type_hex) > _MAX_METADATA_TOKEN_CHARS
                 or not _HEX.fullmatch(name_hex)
-                or not re.fullmatch(r'[A-Za-z0-9_ .\[\]"(),+-]+', type_hex)):
+                or not re.fullmatch(r'[A-Za-z0-9_ .\[\]"()+-]+', type_hex)):
             raise ValueError("PostgreSQL column result contained malformed metadata.")
         try:
             name = bytes.fromhex(name_hex).decode("utf-8")
