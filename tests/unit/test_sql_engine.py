@@ -1378,6 +1378,90 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
 
 
 
+
+@pytest.mark.parametrize(
+    ("operation", "database_name", "schema_name", "table_name", "expected_field"),
+    [
+        ("databases", "", "", "", "schemas"),
+        ("schemas", "swarm_lab", "", "", "schemas"),
+        ("tables", "swarm_lab", "public", "", "tables"),
+        ("columns", "swarm_lab", "public", "articles", "columns"),
+    ],
+)
+def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decoders(
+    monkeypatch, operation, database_name, schema_name, table_name, expected_field,
+):
+    from swarm.engines.sql import engine as sql_engine
+
+    values = {
+        "databases": ",".join(name.encode("utf-8").hex() for name in ("postgres", "swarm_lab")),
+        "schemas": ",".join(name.encode("utf-8").hex() for name in ("public", "audit")),
+        "tables": ",".join(name.encode("utf-8").hex() for name in ("articles", "audit_log")),
+        "columns": ",".join(
+            f"{name.encode('utf-8').hex()}:{kind.encode('utf-8').hex()}"
+            for name, kind in (("id", "bigint"), ("title", "text"))
+        ),
+    }
+    expressions = []
+
+    def fake_generic(url, parameter, selected, context, request, report, baseline,
+                     true_suffix, false_suffix, *, request_budget=1200):
+        def predicate(_predicate):
+            return True
+
+        def scalar(expression, max_length, length_function, substring_function):
+            expressions.append(expression)
+            if "pg_catalog.pg_database" in expression:
+                return values["databases"]
+            if "information_schema.schemata" in expression:
+                return values["schemas"]
+            if "information_schema.tables" in expression:
+                return values["tables"]
+            if "information_schema.columns" in expression:
+                return values["columns"]
+            raise AssertionError(f"Unexpected PostgreSQL catalog expression: {expression}")
+
+        return predicate, scalar
+
+    monkeypatch.setattr(sql_engine, "_generic_boolean_scalar_extractor", fake_generic)
+    url = "http://127.0.0.1/item.php?id=1"
+    result = sql_engine.enumerate_postgresql_metadata(
+        url, "id", lambda candidate: pytest.fail("mock scalar extractor must own test requests"),
+        operation=operation, baseline=response(url, b"record"),
+        boolean_true_suffix="' AND '1'='1",
+        boolean_false_suffix="' AND '1'='2",
+        database_name=database_name, schema_name=schema_name, table_name=table_name,
+    )
+
+    assert result.extraction_mode == "boolean-postgresql"
+    assert expressions
+    if expected_field == "columns":
+        assert result.columns == (("id", "bigint"), ("title", "text"))
+    else:
+        assert getattr(result, expected_field) == (
+            ("postgres", "swarm_lab") if operation == "databases"
+            else ("public", "audit") if operation == "schemas"
+            else ("articles", "audit_log")
+        )
+
+
+def test_postgresql_catalog_enumerator_refuses_non_current_database(monkeypatch):
+    from swarm.engines.sql import engine as sql_engine
+
+    def fake_generic(*args, **kwargs):
+        return (lambda predicate: False), (lambda *args: pytest.fail("catalog extraction must not run"))
+
+    monkeypatch.setattr(sql_engine, "_generic_boolean_scalar_extractor", fake_generic)
+    url = "http://127.0.0.1/item.php?id=1"
+    with pytest.raises(ValueError, match="not the application's current PostgreSQL database"):
+        sql_engine.enumerate_postgresql_metadata(
+            url, "id", lambda candidate: response(candidate), operation="schemas",
+            baseline=response(url, b"record"),
+            boolean_true_suffix="' AND '1'='1",
+            boolean_false_suffix="' AND '1'='2",
+            database_name="another_database",
+        )
+
 def test_assessment_does_not_create_metadata_finding_when_boolean_extraction_is_nonrepeatable():
     import json
     from collections import defaultdict
