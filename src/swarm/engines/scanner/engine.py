@@ -869,7 +869,7 @@ def run_website_scan(
         # without assuming that any particular parameter (such as id) exists.
         # These are baseline discovery requests only; Worker 2 performs SQLi
         # assessment after Worker 1 has completed its crawl.
-        if parameter_guesses < _MAX_PARAMETER_GUESSES:
+        if parameter_guesses < _MAX_PARAMETER_GUESSES and not urlsplit(url).query:
             parts = urlsplit(url)
             existing_pairs = parse_qsl(
                 parts.query, keep_blank_values=True, max_num_fields=256
