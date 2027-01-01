@@ -725,7 +725,7 @@ def sqli_metadata_process_entry(
         boolean_current_ready = boolean_ready and capabilities.boolean_current_database
         boolean_catalog_ready = boolean_ready and capabilities.boolean_catalog and capabilities.metadata_adapter is not None
         error_ready = bool(error_dbms) and error_capabilities.error_current_database
-        if not union_catalog_ready and not boolean_current_ready and not error_ready:
+        if not union_catalog_ready and not boolean_current_ready and not boolean_catalog_ready and not error_ready:
             raise ValueError(
                 "The explorer worker requires a verified channel supported by the selected DBMS adapter."
             )
