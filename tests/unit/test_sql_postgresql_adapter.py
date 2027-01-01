@@ -1,0 +1,99 @@
+import pytest
+
+from swarm.engines.sql.adapters.postgresql import (
+    column_list_expression,
+    database_list_expression,
+    decode_bytea_token,
+    decode_column_list,
+    decode_hex_list,
+    decode_text_token,
+    encode_bytea_expression,
+    encode_text_expression,
+    quote_identifier,
+    quote_literal,
+    schema_list_expression,
+    table_list_expression,
+)
+
+
+def test_text_token_preserves_null_empty_and_unicode():
+    assert decode_text_token("N") is None
+    assert decode_text_token("V") == ""
+    assert decode_text_token("V" + "43656275c2b920e697a5e69cace8aa9e") == "Cebu · 日本語"
+
+
+def test_bytea_token_preserves_null_empty_and_arbitrary_bytes():
+    assert decode_bytea_token("N") is None
+    assert decode_bytea_token("V") == b""
+    assert decode_bytea_token("V0001027f80feff") == bytes.fromhex("0001027f80feff")
+
+
+@pytest.mark.parametrize("token", ["", "X00", "V0", "VGG", "V0g"])
+def test_scalar_decoders_reject_malformed_tokens(token):
+    with pytest.raises(ValueError):
+        decode_text_token(token)
+    with pytest.raises(ValueError):
+        decode_bytea_token(token)
+
+
+def test_scalar_decoders_enforce_byte_limits():
+    with pytest.raises(ValueError, match="byte limit"):
+        decode_text_token("V" + "41" * 3, max_bytes=2)
+    with pytest.raises(ValueError, match="byte limit"):
+        decode_bytea_token("V" + "41" * 3, max_bytes=2)
+
+
+def test_text_and_bytea_expression_encoders_are_null_aware():
+    text_expr = encode_text_expression("body")
+    binary_expr = encode_bytea_expression("payload")
+    assert "IS NULL THEN 'N'" in text_expr
+    assert "convert_to(CAST((body) AS text), 'UTF8')" in text_expr
+    assert "encode((payload), 'hex')" in binary_expr
+
+
+def test_expression_encoder_rejects_statement_or_comment_injection():
+    for value in ("body; SELECT 1", "body -- comment", "body /* comment */"):
+        with pytest.raises(ValueError):
+            encode_text_expression(value)
+
+
+def test_identifier_and_literal_quoting():
+    assert quote_identifier('odd"name') == '"odd""name"'
+    assert quote_literal("owner's schema") == "'owner''s schema'"
+    with pytest.raises(ValueError):
+        quote_identifier("x" * 64)
+    with pytest.raises(ValueError):
+        quote_literal("bad\x00value")
+
+
+def test_metadata_expressions_are_bounded_and_escape_selected_schema():
+    assert "pg_catalog.pg_database" in database_list_expression()
+    assert "information_schema.schemata" in schema_list_expression()
+    expression = table_list_expression("owner's schema")
+    assert "owner''s schema" in expression
+    assert "LIMIT 100" in expression
+    columns = column_list_expression("public", "articles")
+    assert "ordinal_position" in columns
+    assert "table_name = 'articles'" in columns
+    with pytest.raises(ValueError):
+        database_list_expression(51)
+    with pytest.raises(ValueError):
+        table_list_expression("public", 101)
+
+
+def test_hex_metadata_decoding_preserves_duplicates_and_unicode():
+    encoded = "616c706861,616c706861,e697a5e69cace8aa9e"
+    assert decode_hex_list(encoded, 3) == ("alpha", "alpha", "日本語")
+    with pytest.raises(ValueError):
+        decode_hex_list("61,zz", 2)
+    with pytest.raises(ValueError):
+        decode_hex_list("61,,62", 3)
+
+
+def test_column_metadata_decoding_is_strict_and_ordered():
+    encoded = "6964:626967696e74,7469746c65:74657874"
+    assert decode_column_list(encoded) == (("id", "bigint"), ("title", "text"))
+    with pytest.raises(ValueError):
+        decode_column_list("6964:626967696e74:bad")
+    with pytest.raises(ValueError):
+        decode_column_list("zz:74657874")
