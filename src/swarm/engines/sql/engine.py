@@ -2040,6 +2040,7 @@ def enumerate_boolean_current_database(
     url: str, parameter: str, request: Callable[[str], ScannerObservation], *,
     baseline: ScannerObservation, boolean_true_suffix: str, boolean_false_suffix: str,
     probe_callback: Callable[[dict], None] | None = None,
+    request_budget: int = MAX_BOOLEAN_METADATA_REQUESTS,
 ) -> MySQLMetadataResult:
     """Identify a supported DBMS profile using Boolean predicates and recover its current database name."""
     pairs = parse_qsl(urlsplit(url).query, keep_blank_values=True, max_num_fields=256)
@@ -2058,13 +2059,28 @@ def enumerate_boolean_current_database(
                 "failure_reason": failure_reason[:240],
             })
 
-    predicate, extract = _generic_boolean_scalar_extractor(
-        url, parameter, selected, context, request, report, baseline,
-        boolean_true_suffix, boolean_false_suffix,
-    )
+    if (isinstance(request_budget, bool) or not isinstance(request_budget, int)
+            or not 8 <= request_budget <= MAX_BOOLEAN_METADATA_REQUESTS):
+        raise ValueError("Boolean metadata request budget is outside the supported bound.")
+    requests_used = [0]
+
+    def bounded_request(candidate_url: str) -> ScannerObservation:
+        if requests_used[0] >= request_budget:
+            raise ValueError("Boolean metadata request budget exhausted.")
+        requests_used[0] += 1
+        return request(candidate_url)
+
     from swarm.engines.sql.dbms import get_boolean_metadata_profiles
 
     for profile in get_boolean_metadata_profiles():
+        remaining_budget = request_budget - requests_used[0]
+        if remaining_budget < 8:
+            break
+        predicate, extract = _generic_boolean_scalar_extractor(
+            url, parameter, selected, context, bounded_request, report, baseline,
+            boolean_true_suffix, boolean_false_suffix,
+            request_budget=remaining_budget,
+        )
         expression = profile.database_expression
         length_function = profile.length_function
         substring_function = profile.substring_function
@@ -2089,8 +2105,10 @@ def enumerate_boolean_current_database(
             )
         except ValueError:
             continue
+    if requests_used[0] >= request_budget:
+        raise ValueError("Boolean metadata request budget exhausted before DBMS identification completed.")
     raise ValueError(
-        "Boolean SQLi is confirmed, but no supported DBMS current-database expression passed repeatable Boolean verification."
+        "Boolean SQLi is confirmed, but no registered DBMS current-database expression passed repeatable Boolean verification."
     )
 
 
