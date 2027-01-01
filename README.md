@@ -721,7 +721,7 @@ The reproducible local PostgreSQL test target is maintained at `tests/integratio
 - [x] Seed known fixtures covering multiple tables, a second schema, NULL, empty strings, duplicate values, Unicode, large text, and binary values.
 - [ ] Build and start the lab on a developer Kali machine.
 - [ ] Verify vulnerable and safe endpoint reachability from SWARM.
-- [~] Add PostgreSQL adapter foundation: identifier/literal quoting, NULL-aware text/BYTEA hex codecs, bounded catalog-expression builders, and strict metadata decoders. Unit tests are added; CI is pending. These primitives are not yet wired into SQLi assessment or the Explorer.
+- [~] Add PostgreSQL adapter foundation: identifier/literal quoting, NULL-aware text/BYTEA hex codecs, bounded catalog-expression builders, and strict metadata decoders. The Boolean current-database path is wired into assessment/Explorer; catalog and row extraction remain pending.
 - [~] Add direct SQLi assessment startup diagnostics, visible worker progress, and PostgreSQL quoted-numeric Boolean differential regression coverage. This is not end-to-end PostgreSQL acceptance; lab verification remains pending.
 - [~] Add an extensible Boolean metadata dialect registry and PostgreSQL `current_database()` identification through a repeatable Boolean oracle. Unit regression coverage is added; CI and Kali lab acceptance remain pending.
 - [ ] Implement and independently verify PostgreSQL UNION-based, Boolean-blind, error-based, and time-based assessment/extraction paths.
@@ -740,7 +740,7 @@ See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and 
 - Operator-verified Kali/lab acceptance: Mutillidae UNION dump (10 columns, complete and non-duplicated); FVGFL `news` dump (8 columns); FVGFL `content` dump (2 columns).
 - PostgreSQL `store` was initially mistaken for MySQL by the operator. It must be tracked as PostgreSQL; only current-database identification is implemented in this slice, not PostgreSQL catalog enumeration or row dumping.
 - Strict two-phase lifecycle is the current scan contract; older concurrent Worker 1/Worker 2 descriptions are superseded.
-- Latest automated full-suite result: `352 passed in 62.78s`, including the controlled MariaDB/PHP SQLi integration fixture (`book.php` first-row-only UNION metadata and `bookPerPub.php` dual-query limitation) and GUI/worker regression tests.
+- Latest GitHub Actions unit-test result: `453 passed in 21.32s` on the current PR head. [Run #636](https://github.com/kismet-07/swarm/actions/runs/53088795387). PostgreSQL Docker-lab acceptance has not yet been run by the operator.
 - The lab called `store` in the latest user validation is PostgreSQL. Do not label it MySQL. Boolean-based current-database identification is implemented through the shared dialect registry; operator lab acceptance is still pending.
 - Kali VM GUI acceptance confirmation of this latest SQLi build: pending user confirmation.
 
