@@ -735,6 +735,7 @@ def sqli_metadata_process_entry(
     boolean_false_suffix: str | None = None,
     boolean_dbms: str | None = None,
     error_dbms: str | None = None,
+    schema_name: str = "",
 ) -> None:
     """Run explicitly requested, bounded DBMS metadata enumeration."""
     cookie_header = ""
@@ -772,7 +773,7 @@ def sqli_metadata_process_entry(
                 "The explorer worker requires a verified channel supported by the selected DBMS adapter."
             )
         catalog_ready = union_catalog_ready or boolean_catalog_ready
-        if operation in {"tables", "columns"} and not catalog_ready:
+        if operation in {"schemas", "tables", "columns"} and not catalog_ready:
             raise ValueError(
                 "The selected DBMS adapter does not provide table/column catalog extraction for this channel."
             )
@@ -832,7 +833,7 @@ def sqli_metadata_process_entry(
                 "rows": [list(row) for row in rows],
             })
         else:
-            if operation not in {"databases", "tables", "columns"}:
+            if operation not in {"databases", "schemas", "tables", "columns"}:
                 raise ValueError("Unsupported SQLi explorer operation.")
             if error_ready and not union_catalog_ready and not boolean_catalog_ready:
                 if operation != "databases":
@@ -850,6 +851,18 @@ def sqli_metadata_process_entry(
                     endpoint_url, parameter, request, baseline=baseline,
                     boolean_true_suffix=boolean_true_suffix,
                     boolean_false_suffix=boolean_false_suffix,
+                    probe_callback=report_probe,
+                )
+            elif boolean_catalog_ready and capabilities.metadata_adapter == "postgresql":
+                from swarm.engines.sql.engine import enumerate_postgresql_metadata
+                result = enumerate_postgresql_metadata(
+                    endpoint_url, parameter, request,
+                    operation=operation, baseline=baseline,
+                    boolean_true_suffix=boolean_true_suffix,
+                    boolean_false_suffix=boolean_false_suffix,
+                    database_name=database_name,
+                    schema_name=schema_name,
+                    table_name=table_name,
                     probe_callback=report_probe,
                 )
             elif union_catalog_ready or boolean_catalog_ready:
