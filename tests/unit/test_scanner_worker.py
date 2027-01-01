@@ -542,6 +542,35 @@ def test_sqli_metadata_worker_uses_generic_boolean_dbms_detection(monkeypatch):
 
 
 
+def test_sqli_metadata_worker_rejects_non_mysql_union_from_mysql_catalog_path(monkeypatch):
+    import queue
+    from swarm.engines.scanner import engine as scanner_engine
+    from swarm.gui import scanner_worker
+
+    endpoint = "http://127.0.0.1/item.php?id=7"
+    baseline = _response(endpoint, b"<html>record</html>")
+    monkeypatch.setattr(
+        scanner_engine, "fetch_scanner_observation",
+        lambda target, url, settings, cookie=None: baseline,
+    )
+    events = queue.Queue()
+
+    scanner_worker.sqli_metadata_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/", endpoint, "id", "tables",
+        database_name="store", union_columns=2, boolean_dbms="postgresql",
+    )
+
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    error = next(item for item in received if item.get("type") == "error")
+    assert "verified channel supported by the selected DBMS adapter" in error["reason"]
+
+
 def test_sqli_assessment_worker_exposes_redacted_runtime_error_reason(monkeypatch):
     import queue
     from swarm.engines.scanner import engine as scanner_engine
