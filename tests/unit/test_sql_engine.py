@@ -1251,6 +1251,52 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
 
 
 
+def test_boolean_current_database_rejects_nonrepeatable_metadata_predicate():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import enumerate_boolean_current_database
+
+    url = "https://example.test/item?id=7"
+    baseline_body = b"<html>record found</html>"
+    false_body = b"<html>no record</html>"
+    unstable_length_checks = 0
+
+    def request(candidate):
+        nonlocal unstable_length_checks
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+
+        if payload.endswith(" AND CAST(1 AS INTEGER)=1"):
+            return response(candidate, baseline_body)
+        if payload.endswith(" AND CAST(1 AS INTEGER)=2"):
+            return response(candidate, false_body)
+
+        # The MySQL expression is unsupported in this PostgreSQL fixture.
+        if "DATABASE()" in payload:
+            return response(candidate, b"SQL syntax error", status=500)
+
+        if "current_database()" in payload and "LENGTH(" in payload and ">=0" in payload:
+            unstable_length_checks += 1
+            # The same metadata predicate deliberately changes class on its
+            # second execution. A non-repeatable oracle must abort extraction.
+            return response(
+                candidate,
+                baseline_body if unstable_length_checks == 1 else false_body,
+            )
+
+        if "current_database()" in payload:
+            return response(candidate, false_body)
+        return response(candidate, b"SQL syntax error", status=500)
+
+    with pytest.raises(ValueError, match="repeatable Boolean verification"):
+        enumerate_boolean_current_database(
+            url, "id", request, baseline=response(url, baseline_body),
+            boolean_true_suffix=" AND CAST(1 AS INTEGER)=1",
+            boolean_false_suffix=" AND CAST(1 AS INTEGER)=2",
+        )
+
+    assert unstable_length_checks == 2
+
+
+
 def test_assessment_identifies_postgresql_and_extracts_current_database_from_boolean_oracle():
     import re
     from urllib.parse import parse_qs, unquote_plus, urlsplit
