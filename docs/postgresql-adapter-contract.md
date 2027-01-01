@@ -68,9 +68,12 @@ The PostgreSQL adapter foundation provides safe identifier/literal quoting,
 NULL-aware text/BYTEA codecs, bounded catalog-expression builders, and strict
 metadata decoders. The shared Boolean scalar reader now has a dialect-profile
 registry and can identify a DBMS and recover its current database name when a
-repeatable Boolean oracle is verified. The currently enabled profiles are
-MySQL and PostgreSQL. Additional DBMS profiles must remain disabled until their
-dialect expressions pass dedicated tests and an isolated integration lab.
+repeatable Boolean oracle is verified. The currently enabled Boolean scalar profiles are
+MySQL and PostgreSQL. A separate capability registry declares which metadata
+and dump executors are actually available per DBMS; an unregistered capability
+must remain disabled even if a generic detection technique succeeds. Additional
+DBMS profiles and executors must remain disabled until their dialect expressions
+pass dedicated tests and an isolated integration lab.
 
 The current Boolean scalar reader is limited to printable ASCII database
 identifiers. PostgreSQL identifiers containing non-ASCII characters require a
