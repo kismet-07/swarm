@@ -1743,7 +1743,7 @@ def test_postgresql_boolean_dump_preserves_null_text_and_bytea(monkeypatch):
             if '"id"' in expression:
                 return "V31"
             if '"username"' in expression:
-                return "Valice"
+                return "V616c696365"
             if '"display_name"' in expression:
                 return "N"
             if '"avatar"' in expression:
@@ -1768,7 +1768,7 @@ def test_postgresql_boolean_dump_rejects_more_than_eight_columns():
     from swarm.engines.sql.engine import dump_postgresql_table_data
 
     endpoint = "https://example.test/item?id=1"
-    baseline = _response(endpoint, b"<html>record</html>")
+    baseline = response(endpoint, b"<html>record</html>")
     with pytest.raises(ValueError, match="one to eight"):
         dump_postgresql_table_data(
             endpoint, "id", lambda _url: baseline,
