@@ -1981,7 +1981,7 @@ def _generic_boolean_scalar_extractor(
         true_left, _, true_right = true_suffix.rpartition("=")
         false_left, _, false_right = false_suffix.rpartition("=")
         if true_left == false_left and true_right == "1" and false_right == "2":
-            operator = re.match(r"(?is)^(.*\\b(?:AND|OR)\\s+)", true_left)
+            operator = re.match(r"(?is)^(.*\b(?:AND|OR)\s+)", true_left)
             if operator is not None:
                 return operator.group(1) + f"({predicate})"
         raise ValueError("Persisted Boolean syntax cannot accept generic scalar predicates.")
