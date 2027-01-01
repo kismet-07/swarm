@@ -1309,8 +1309,8 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
 
 
 @dataclass(frozen=True, slots=True)
-class MySQLMetadataResult:
-    """Bounded, repeatable MySQL schema metadata; never contains application rows."""
+class SqlMetadataResult:
+    """Bounded, validated DBMS metadata result; never contains application rows."""
 
     database_name: str
     schemas: tuple[str, ...]
@@ -1318,6 +1318,11 @@ class MySQLMetadataResult:
     columns: tuple[tuple[str, str], ...]
     evidence: tuple[dict, ...]
     extraction_mode: str = "union"
+
+
+# Backwards-compatible name for existing MySQL-specific call sites. New DBMS
+# adapters should return the DBMS-neutral SqlMetadataResult type.
+MySQLMetadataResult = SqlMetadataResult
 
 
 def _mysql_default_quote_style(context: SqlParameterContext) -> str:
