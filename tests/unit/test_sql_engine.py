@@ -459,7 +459,7 @@ def test_mysql_metadata_enumeration_supports_verified_boolean_oracle_without_uni
         if below:
             position = int(below.group(1))
             return response(candidate, true_body if ord(schema_value[position - 1]) < 32 else false_body)
-        above = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)? >126", payload)
+        above = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)?>126", payload)
         if above:
             position = int(above.group(1))
             return response(candidate, true_body if ord(schema_value[position - 1]) > 126 else false_body)
