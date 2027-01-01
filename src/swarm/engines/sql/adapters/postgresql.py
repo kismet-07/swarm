@@ -162,10 +162,10 @@ def column_list_expression(schema_name: str, table_name: str, limit: int = 100) 
     )
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("PostgreSQL column limit must be between 1 and 100.")
-    # Keep the scalar expression below the legacy lab's HTTP input bound.
-    # The type is returned via regtype text; column names remain hex encoded.
+    # Compact catalog expression: attnum > 0 excludes system columns; the
+    # explicit dropped-column check preserves correct visible ordinal order.
     return (
-        "(SELECT string_agg(encode(convert_to(attname,'UTF8'),'hex')||':'||"
+        "(SELECT string_agg(encode(attname::bytea,'hex')||':'||"
         "atttypid::regtype,',' ORDER BY attnum) FROM pg_attribute "
         f"WHERE attrelid={relation}::regclass AND attnum>0 AND NOT attisdropped)"
     )
