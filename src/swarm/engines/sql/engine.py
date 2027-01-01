@@ -106,7 +106,7 @@ def _boolean_pairs(context: SqlParameterContext, dbms: str | None):
     for profile in get_boolean_predicate_profiles():
         if dbms is None or dbms == profile.key:
             pairs.append((
-                f"{profile.key}_integer_predicate",
+                profile.technique_name,
                 profile.true_suffix,
                 profile.false_suffix,
             ))
