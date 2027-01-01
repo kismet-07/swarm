@@ -71,17 +71,18 @@ class BooleanPredicateProfile:
     """DBMS-specific true/false predicate pair used during SQLi verification."""
 
     key: str
+    technique_name: str
     true_suffix: str
     false_suffix: str
 
 
 _BOOLEAN_PREDICATE_PROFILES = (
-    BooleanPredicateProfile("mysql", " AND CAST(1 AS SIGNED)=1", " AND CAST(1 AS SIGNED)=2"),
-    BooleanPredicateProfile("postgresql", " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2"),
-    BooleanPredicateProfile("microsoft_sql_server", " AND CONVERT(INT,1)=1", " AND CONVERT(INT,1)=2"),
-    BooleanPredicateProfile("oracle", " AND TO_NUMBER('1')=1", " AND TO_NUMBER('1')=2"),
-    BooleanPredicateProfile("sqlite", " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2"),
-    BooleanPredicateProfile("ibm_db2", " AND INTEGER(1)=1", " AND INTEGER(1)=2"),
+    BooleanPredicateProfile("mysql", "mysql_integer_predicate", " AND CAST(1 AS SIGNED)=1", " AND CAST(1 AS SIGNED)=2"),
+    BooleanPredicateProfile("postgresql", "postgres_integer_predicate", " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2"),
+    BooleanPredicateProfile("microsoft_sql_server", "mssql_integer_predicate", " AND CONVERT(INT,1)=1", " AND CONVERT(INT,1)=2"),
+    BooleanPredicateProfile("oracle", "oracle_integer_predicate", " AND TO_NUMBER('1')=1", " AND TO_NUMBER('1')=2"),
+    BooleanPredicateProfile("sqlite", "sqlite_integer_predicate", " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2"),
+    BooleanPredicateProfile("ibm_db2", "db2_integer_predicate", " AND INTEGER(1)=1", " AND INTEGER(1)=2"),
 )
 BOOLEAN_PREDICATE_PROFILES = {profile.key: profile for profile in _BOOLEAN_PREDICATE_PROFILES}
 
