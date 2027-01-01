@@ -147,14 +147,12 @@ def table_list_expression(schema_name: str, limit: int = 100) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("PostgreSQL table limit must be between 1 and 100.")
     return (
-        "COALESCE((SELECT string_agg(encode(convert_to(table_name, 'UTF8'), 'hex'), ',' "
-        "ORDER BY table_name) FROM (SELECT table_name FROM information_schema.tables "
-        f"WHERE table_schema = {schema} AND table_schema NOT IN ('information_schema', 'pg_catalog') "
-        "AND table_schema NOT LIKE 'pg_toast%' AND table_schema NOT LIKE 'pg_temp_%' "
-        f"AND table_type IN ('BASE TABLE', 'VIEW') "
-        f"ORDER BY table_name LIMIT {limit}) AS swarm_rows), '')"
+        "COALESCE((SELECT string_agg(encode(convert_to(c.relname,'UTF8'),'hex'),',' "
+        "ORDER BY c.relname) FROM (SELECT c.relname FROM pg_class c "
+        "JOIN pg_namespace n ON n.oid=c.relnamespace "
+        f"WHERE n.nspname = {schema} AND c.relkind IN ('r','p','v','m','f') "
+        f"ORDER BY c.relname LIMIT {limit}) c),'')"
     )
-
 
 def column_list_expression(schema_name: str, table_name: str, limit: int = 100) -> str:
     """Return ordered hex-encoded column-name/type pairs for one selected table."""
