@@ -1240,11 +1240,17 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
             return response(candidate, baseline_body if result else false_body)
         return response(candidate, baseline_body)
 
+    probe_events = []
     result = enumerate_boolean_current_database(
         url, "id", request, baseline=response(url, baseline_body),
         boolean_true_suffix=" AND CAST(1 AS INTEGER)=1",
         boolean_false_suffix=" AND CAST(1 AS INTEGER)=2",
+        probe_callback=probe_events.append,
     )
+    oracle_classes = {event.get("oracle_class") for event in probe_events}
+    assert {"TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS"} <= oracle_classes
+    assert all(event["technique"] == "enumeration" for event in probe_events)
+    assert all(event["status"] == 200 for event in probe_events)
     assert result.database_name == database
     assert result.schemas == (database,)
     assert result.extraction_mode == "boolean-postgresql"
