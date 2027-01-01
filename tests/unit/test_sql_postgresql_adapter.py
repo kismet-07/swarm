@@ -166,3 +166,15 @@ def test_column_metadata_decoding_is_strict_and_ordered():
         decode_column_list("6964:626967696e74:bad")
     with pytest.raises(ValueError):
         decode_column_list("zz:74657874")
+
+
+def test_postgresql_dump_capability_is_registered_without_changing_mysql():
+    from swarm.engines.sql.dbms import get_extraction_capabilities
+
+    postgres = get_extraction_capabilities("postgresql")
+    mysql = get_extraction_capabilities("mysql")
+    assert postgres.boolean_dump is True
+    assert postgres.dump_adapter == "postgresql"
+    assert mysql.boolean_dump is True
+    assert mysql.dump_adapter == "mysql"
+
