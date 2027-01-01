@@ -779,6 +779,11 @@ class MainWindow(QMainWindow):
         if self._scan_process is not None and self._sqli_assessment_parameter:
             self._cancel_sqli_assessment()
             return
+        # Make the click observable before validation, confirmation, or process
+        # startup. This prevents a rejected preflight from looking like a dead
+        # button and gives the operator a precise last-known stage.
+        self.sqli_result.setText("Check SQLi clicked · validating the selected request...")
+        self.sqli_activity.append("DIRECT SQLI · Check SQLi action received.")
         self._run_sqli_from_workspace()
 
     def _cancel_sqli_assessment(self) -> None:
