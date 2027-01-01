@@ -72,6 +72,12 @@ repeatable Boolean oracle is verified. The currently enabled profiles are
 MySQL and PostgreSQL. Additional DBMS profiles must remain disabled until their
 dialect expressions pass dedicated tests and an isolated integration lab.
 
+The current Boolean scalar reader is limited to printable ASCII database
+identifiers. PostgreSQL identifiers containing non-ASCII characters require a
+byte/hex scalar codec before that edge case can be considered supported. The
+shared reader also applies one total request budget across all attempted DBMS
+profiles, rather than granting each profile a fresh budget.
+
 This does **not** mean PostgreSQL catalog enumeration or data dumping is
 complete. PostgreSQL database/schema/table/column catalog extraction through
 UNION, Boolean-blind catalog extraction, and PostgreSQL row dumping still
