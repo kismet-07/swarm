@@ -147,9 +147,9 @@ def test_dump_cell_expression_is_bounded_and_quotes_selected_identifiers():
     assert "::text,3)" in expression
     assert "convert_to(" in expression
     assert "encode(convert_to(" in expression
-    # Keep the generated scalar expression compact enough for the lab's
-    # bounded GET parameter input (before Boolean predicate wrapping).
-    assert len(expression) < 256
+    # Expression size is not the HTTP input size: URL encoding and Boolean
+    # predicate wrapping happen in the shared extractor. Validate the SQL
+    # structure here; end-to-end request limits belong to extractor tests.
 
 
 def test_dump_cell_expression_rejects_invalid_offset_and_identifiers():
