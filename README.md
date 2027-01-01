@@ -739,10 +739,9 @@ See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and 
 - The Boolean detection-predicate registry covers MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2. Current-database scalar extraction and bounded Boolean catalog enumeration are enabled for MySQL and PostgreSQL only. PostgreSQL catalog access is limited to the application's current database for schemas/tables/columns; PostgreSQL dump remains disabled. A separate capability registry gates each executor per DBMS.
 - Latest CI and operator acceptance status must be refreshed from the current PR head before claiming completion.
 - Operator-verified Kali/lab acceptance: Mutillidae UNION dump (10 columns, complete and non-duplicated); FVGFL `news` dump (8 columns); FVGFL `content` dump (2 columns).
-- PostgreSQL `store` was initially mistaken for MySQL by the operator. It must be tracked as PostgreSQL; only current-database identification is implemented in this slice, not PostgreSQL catalog enumeration or row dumping.
+- PostgreSQL Docker lab assessment was operator-tested: PostgreSQL fingerprinting and repeatable Boolean current-database extraction returned `swarm_lab`; the operator also confirmed visible TRUE/FALSE oracle classifications and request-correlated Activity events. This validates the assessment/current-database path, not the new PR #16 catalog navigation.
 - Strict two-phase lifecycle is the current scan contract; older concurrent Worker 1/Worker 2 descriptions are superseded.
-- Latest GitHub Actions unit-test result: `453 passed in 21.32s` on the current PR head. [Run #636](https://github.com/kismet-07/swarm/actions/runs/53088795387). PostgreSQL Docker-lab acceptance has not yet been run by the operator.
-- The lab called `store` in the latest user validation is PostgreSQL. Do not label it MySQL. Boolean-based current-database identification is implemented through the shared dialect registry; operator lab acceptance is still pending.
-- Kali VM GUI acceptance confirmation of this latest SQLi build: pending user confirmation.
+- PR #15 base commit `268e0ee913d544b2548a8ebc6e4c9daf61c8638e` passed the operator's full Kali suite: `461 passed in 65.50s`. Its GitHub Actions run [#675](https://github.com/kismet-07/swarm/actions/runs/53110871187) also succeeded. PR #16 adds catalog code after that baseline; its CI and Kali test results must be checked independently.
+- PostgreSQL row dumping remains disabled. PR #16 catalog enumeration is not considered accepted until its CI and operator lab tests pass.
 
 Update this section whenever the branch baseline or verified test status changes.
