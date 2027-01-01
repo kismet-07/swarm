@@ -89,6 +89,8 @@ class DbmsExtractionCapabilities:
     boolean_catalog: bool = False
     boolean_dump: bool = False
     error_current_database: bool = False
+    metadata_adapter: str | None = None
+    dump_adapter: str | None = None
 
 
 _EXTRACTION_CAPABILITIES = {
@@ -98,6 +100,8 @@ _EXTRACTION_CAPABILITIES = {
         boolean_catalog=True,
         boolean_dump=True,
         error_current_database=True,
+        metadata_adapter="mysql",
+        dump_adapter="mysql",
     ),
     "postgresql": DbmsExtractionCapabilities(
         boolean_current_database=True,
