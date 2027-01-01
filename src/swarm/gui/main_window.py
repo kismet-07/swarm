@@ -1624,6 +1624,11 @@ class MainWindow(QMainWindow):
 
     def _start_sqli_direct_assessment(self, method: str) -> None:
         """Run the SQLi engine on an operator-entered endpoint without crawling."""
+        # A just-exited worker may still have its final event queued. Drain it
+        # before deciding that the scanner is busy, rather than silently
+        # blocking a new direct assessment behind a stale process handle.
+        if self._scan_process is not None and not self._scan_process.is_alive():
+            self._poll_scan_worker()
         endpoint = self.sqli_url.text().strip()
         parameter = self.sqli_parameter.text().strip()
         if method not in {"GET", "POST"} or not endpoint or not parameter:
@@ -1648,6 +1653,11 @@ class MainWindow(QMainWindow):
         except (ValueError, ScopeViolation) as exc:
             self.sqli_result.setText(f"Direct SQLi assessment unavailable: {exc}")
             return
+        self.sqli_result.setText(
+            f"Preparing direct {method} SQLi assessment for parameter '{parameter}' at {endpoint}."
+        )
+        self.sqli_activity.clear()
+        self.sqli_activity.append("DIRECT SQLI · Validating scope and authorization...")
         answer = QMessageBox.question(
             self, "Confirm authorized SQLi assessment",
             f"Assess {method} parameter '{parameter}' at {endpoint}? "
@@ -2238,6 +2248,9 @@ class MainWindow(QMainWindow):
                if method == "POST" else "Maximum: bounded GET verification probes.")
         )
         self.sqli_activity.append("Starting isolated SQLi assessment worker...")
+        self.sqli_result.setText(
+            f"Starting direct {method} SQLi assessment for '{parameter}' at {endpoint}..."
+        )
         self._start_sqli_button_loading(self.sqli_assess_button, "Check SQLi", cancellable=True)
         try:
             self._scan_process.start()
