@@ -54,6 +54,33 @@ _PROFILES = (
 )
 DBMS_PROFILES = {p.key: p for p in _PROFILES}
 
+
+@dataclass(frozen=True, slots=True)
+class BooleanMetadataProfile:
+    """Dialect-specific scalar expressions supported by the Boolean metadata reader."""
+
+    key: str
+    database_expression: str
+    length_function: str
+    substring_function: str
+    max_database_name_bytes: int = 64
+
+
+# Add a profile only after its expressions and response behavior have
+# integration coverage. The shared oracle remains DBMS-neutral.
+_BOOLEAN_METADATA_PROFILES = (
+    BooleanMetadataProfile("mysql", "DATABASE()", "LENGTH", "SUBSTRING"),
+    BooleanMetadataProfile("postgresql", "current_database()", "LENGTH", "SUBSTRING"),
+    BooleanMetadataProfile("microsoft_sql_server", "DB_NAME()", "LEN", "SUBSTRING"),
+    BooleanMetadataProfile("oracle", "SYS_CONTEXT('USERENV','DB_NAME')", "LENGTH", "SUBSTR"),
+)
+BOOLEAN_METADATA_PROFILES = {profile.key: profile for profile in _BOOLEAN_METADATA_PROFILES}
+
+
+def get_boolean_metadata_profiles() -> tuple[BooleanMetadataProfile, ...]:
+    """Return registered dialect profiles in deterministic detection order."""
+    return _BOOLEAN_METADATA_PROFILES
+
 @dataclass(frozen=True, slots=True)
 class DbmsFingerprint:
     key: str | None
