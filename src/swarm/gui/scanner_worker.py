@@ -775,7 +775,7 @@ def sqli_metadata_process_entry(
         catalog_ready = union_catalog_ready or boolean_catalog_ready
         if operation in {"schemas", "tables", "columns"} and not catalog_ready:
             raise ValueError(
-                "The selected DBMS adapter does not provide table/column catalog extraction for this channel."
+                "The selected DBMS adapter does not provide catalog extraction for this channel."
             )
         if operation == "dump" and not (
             capabilities.dump_adapter is not None
