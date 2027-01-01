@@ -40,7 +40,7 @@ def quote_literal(value: str) -> str:
         value.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise ValueError("PostgreSQL literal is not valid UTF-8.") from exc
-    return "'" + value.replace("'", "''") + "'"
+    return "E'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
 
 
 def _expression(value: str) -> str:
@@ -226,3 +226,26 @@ def decode_column_list(raw: str, limit: int = 100) -> tuple[tuple[str, str], ...
             raise ValueError("PostgreSQL column metadata contained an invalid identifier or type.")
         columns.append((name, data_type))
     return tuple(columns)
+
+
+class PostgreSQLAdapter:
+    """Small DBMS adapter facade for PostgreSQL syntax and scalar codecs."""
+
+    key = "postgresql"
+    display_name = "PostgreSQL"
+
+    encode_text_expression = staticmethod(encode_text_expression)
+    encode_bytea_expression = staticmethod(encode_bytea_expression)
+    decode_text_token = staticmethod(decode_text_token)
+    decode_bytea_token = staticmethod(decode_bytea_token)
+    database_list_expression = staticmethod(database_list_expression)
+    schema_list_expression = staticmethod(schema_list_expression)
+    table_list_expression = staticmethod(table_list_expression)
+    column_list_expression = staticmethod(column_list_expression)
+    decode_hex_list = staticmethod(decode_hex_list)
+    decode_column_list = staticmethod(decode_column_list)
+    quote_identifier = staticmethod(quote_identifier)
+    quote_literal = staticmethod(quote_literal)
+
+
+POSTGRESQL_ADAPTER = PostgreSQLAdapter()
