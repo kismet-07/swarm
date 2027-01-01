@@ -1612,19 +1612,36 @@ class MainWindow(QMainWindow):
                 "but POST verification is deferred and no POST payloads will be sent."
             )
             return
-        if not self._sqli_context:
-            self._start_sqli_direct_assessment(method)
-            return
         if method not in {"GET", "POST"}:
-            self.sqli_result.setText("Select a supported GET or POST request.")
+            message = "Select a supported GET or POST request."
+            self.sqli_result.setText(message)
+            self.sqli_activity.append(f"DIRECT SQLI · {message}")
             return
-        candidate = dict(self._sqli_context)
-        candidate["url"] = self.sqli_url.text().strip()
-        candidate["parameter"] = self.sqli_parameter.text().strip()
-        candidate["method"] = method
-        if not candidate.get("target_id"):
+
+        entered_url = self.sqli_url.text().strip()
+        entered_parameter = self.sqli_parameter.text().strip()
+        context = self._sqli_context if isinstance(self._sqli_context, dict) else {}
+        context_url = str(context.get("url", "")).strip()
+        context_parameter = str(context.get("parameter", "")).strip()
+        context_method = str(context.get("method", "GET")).upper()
+        context_matches = (
+            bool(context.get("target_id"))
+            and entered_url == context_url
+            and entered_parameter == context_parameter
+            and method == context_method
+        )
+        # A finding context is valid only for the exact request that was loaded.
+        # If the operator edits the endpoint, parameter, or method, do not keep
+        # using the old finding's target/authorization identity. Route the edited
+        # request through the explicit direct-assessment authorization flow.
+        if not context_matches:
             self._start_sqli_direct_assessment(method)
             return
+
+        candidate = dict(context)
+        candidate["url"] = entered_url
+        candidate["parameter"] = entered_parameter
+        candidate["method"] = method
         self._start_sqli_candidate_assessment(candidate)
 
     def _start_sqli_direct_assessment(self, method: str) -> None:
