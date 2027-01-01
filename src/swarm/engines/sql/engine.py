@@ -917,6 +917,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
     boolean_database_name: str | None = None
     boolean_extraction_attempted = False
     boolean_extraction_failure = ""
+    request_counter = [0]
     if vendor == "mysql" and union_column_count is None and boolean_confirmed_pair and boolean_true_suffix:
         # A repeatable Boolean oracle can recover a bounded scalar metadata
         # value even when a shared parameter feeds incompatible UNION queries.
@@ -1051,8 +1052,8 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             )
             if candidate_value is None:
                 raise ValueError("Boolean metadata request lost the selected parameter.")
-            boolean_repetition[0] += 1
-            return send(candidate_value, "enumeration", boolean_repetition[0])
+            request_counter[0] += 1
+            return send(candidate_value, "enumeration", request_counter[0])
 
         try:
             boolean_result = enumerate_boolean_current_database(
@@ -1168,7 +1169,8 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         if fingerprint_vendor and signal.vendor == fingerprint_vendor
     }
     fingerprint_confidence = (
-        "probable" if len(vendor_signatures) >= 2
+        "identified" if boolean_database_name is not None
+        else "probable" if len(vendor_signatures) >= 2
         else "possible" if len(vendor_signatures) == 1
         else "low" if base_vendors
         else "unknown"
