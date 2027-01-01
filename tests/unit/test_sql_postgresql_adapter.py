@@ -81,8 +81,8 @@ def test_metadata_expressions_are_bounded_and_escape_selected_schema():
     assert "pg_attribute" in columns
     assert "attisdropped" in columns
     assert "attnum" in columns
-    assert "to_regclass" in columns
-    predicate = "1' AND (ASCII(SUBSTRING(COALESCE((" + columns + "),''),1,1))>109)-- "
+    assert "::regclass" in columns
+    predicate = "1' AND (ASCII(SUBSTRING((" + columns + "),1,1))>109)-- "
     assert len(predicate.encode("ascii")) <= 256
     with pytest.raises(ValueError):
         database_list_expression(51)
