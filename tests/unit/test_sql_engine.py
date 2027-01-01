@@ -451,15 +451,15 @@ def test_mysql_metadata_enumeration_supports_verified_boolean_oracle_without_uni
         if "LENGTH(COALESCE((" in payload:
             threshold = int(re.search(r"\)\)>(\d+)", payload).group(1))
             return response(candidate, true_body if len(schema_value) > threshold else false_body)
-        match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)?>(\d+)", payload)
+        match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>(\d+)", payload)
         if match:
             position, threshold = map(int, match.groups())
             return response(candidate, true_body if ord(schema_value[position - 1]) > threshold else false_body)
-        below = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)?<32", payload)
+        below = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+<32", payload)
         if below:
             position = int(below.group(1))
             return response(candidate, true_body if ord(schema_value[position - 1]) < 32 else false_body)
-        above = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)?>126", payload)
+        above = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>126", payload)
         if above:
             position = int(above.group(1))
             return response(candidate, true_body if ord(schema_value[position - 1]) > 126 else false_body)
@@ -1166,17 +1166,17 @@ def test_mysql_boolean_dump_extracts_selected_row_with_bounded_oracle():
         length_match = re.search(r"LENGTH\(COALESCE\(\(.*?\),''\)\)>(\d+)", payload)
         if length_match:
             return response(candidate, baseline_body if len(encoded) > int(length_match.group(1)) else false_body)
-        char_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)?>(\d+)", payload)
+        char_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>(\d+)", payload)
         if char_match:
             position, threshold = map(int, char_match.groups())
             value = ord(encoded[position - 1]) if position <= len(encoded) else 0
             return response(candidate, baseline_body if value > threshold else false_body)
-        below_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)?>(\d+)", payload)
+        below_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>(\d+)", payload)
         if below_match:
             position = int(below_match.group(1))
             value = ord(encoded[position - 1]) if position <= len(encoded) else 0
             return response(candidate, baseline_body if value < 32 else false_body)
-        above_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)?>(\d+)", payload)
+        above_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>(\d+)", payload)
         if above_match:
             position = int(above_match.group(1))
             value = ord(encoded[position - 1]) if position <= len(encoded) else 0
@@ -1233,7 +1233,7 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
             first, second = map(int, range_match.groups())
             code = ord(database[first - 1]) if first == second and first <= len(database) else 0
             return response(candidate, false_body if 32 <= code <= 126 else baseline_body)
-        char_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)?>(\d+)", payload)
+        char_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>(\d+)", payload)
         if char_match:
             position, op, threshold = char_match.groups()
             code = ord(database[int(position) - 1]) if int(position) <= len(database) else 0
