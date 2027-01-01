@@ -3612,7 +3612,15 @@ class MainWindow(QMainWindow):
                             assessment_report.get("dbms", "")
                             if isinstance(assessment_report, dict) else ""
                         )
-                        assessed_dbms = "mysql" if isinstance(assessed_dbms, str) and assessed_dbms.lower() == "mysql" else ""
+                        assessed_dbms = (
+                            assessed_dbms.strip().lower()
+                            if isinstance(assessed_dbms, str)
+                            and assessed_dbms.strip().lower() in {
+                                "mysql", "postgresql", "microsoft_sql_server",
+                                "oracle", "sqlite", "ibm_db2",
+                            }
+                            else ""
+                        )
                         for assessed_item in checked_findings:
                             if (
                                 assessed_item.get("vulnerability_type") != "sql_injection"
