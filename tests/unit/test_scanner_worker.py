@@ -752,3 +752,48 @@ def test_sqli_metadata_worker_routes_mysql_error_channel_to_database_only(monkey
     assert metadata["database_name"] == "pem_lab"
     assert metadata["extraction_mode"] == "error-mysql"
     assert metadata["tables"] == []
+
+
+def test_postgresql_dump_worker_routes_to_postgresql_executor(monkeypatch):
+    import queue
+    from swarm.engines.scanner import engine as scanner_engine
+    from swarm.engines.sql import engine as sql_engine
+    from swarm.gui import scanner_worker
+
+    endpoint = "http://127.0.0.1/item.php?id=1"
+    baseline = _response(endpoint, b"<html>record</html>")
+    monkeypatch.setattr(
+        scanner_engine, "fetch_scanner_observation",
+        lambda target, url, settings, cookie=None: baseline,
+    )
+    captured = {}
+
+    def fake_dump(url, parameter, request, **kwargs):
+        captured.update(kwargs)
+        return (("1", "alice"), ("2", "[NULL]"))
+
+    monkeypatch.setattr(sql_engine, "dump_postgresql_table_data", fake_dump)
+    events = queue.Queue()
+    scanner_worker.sqli_metadata_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/", endpoint, "id", "dump",
+        database_name="swarm_lab", table_name="lab_accounts",
+        selected_columns=("id", "username"), schema_name="public",
+        boolean_true_suffix=" AND 1=1",
+        boolean_false_suffix=" AND 1=2",
+        boolean_dbms="postgresql",
+    )
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    result = next(item for item in received if item.get("type") == "dump_result")
+    assert result["columns"] == ["id", "username"]
+    assert result["rows"] == [["1", "alice"], ["2", "[NULL]"]]
+    assert captured["schema_name"] == "public"
+    assert captured["table_name"] == "lab_accounts"
+    completed = next(item for item in received if item.get("type") == "explorer_completed")
+    assert completed["result_count"] == 2
+
