@@ -731,11 +731,11 @@ See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and 
 
 ## Current baseline
 
-- Next active development milestone: **Milestone D.1 — PostgreSQL support**. Kimi comparison items are tracked in the capability expansion backlog and are not claimed as implemented.
+- Next active development milestone: **Milestone D.1 — multi-DBMS SQLi adapters**. PostgreSQL is the current integration target, but the architecture must support additional DBMS without vendor-specific branches in shared transport/verification code.
 
 - Development branch: `feature/postgresql-adapter` (draft PR #14; not merged).
-- Latest PostgreSQL adapter foundation commit: `0205b1715e13f9fd1b2035c24c8cdde9d5d09d1d`.
-- PostgreSQL adapter CI: pending; see [PR #14 Actions](https://github.com/kismet-07/swarm/pull/14).
+- The Boolean metadata dialect registry currently defines MySQL, PostgreSQL, Microsoft SQL Server, and Oracle current-database expressions. This is current-database identification only, not full catalog or row extraction.
+- Latest CI and operator acceptance status must be refreshed from the current PR head before claiming completion.
 - Operator-verified Kali/lab acceptance: Mutillidae UNION dump (10 columns, complete and non-duplicated); FVGFL `news` dump (8 columns); FVGFL `content` dump (2 columns).
 - PostgreSQL `store` was initially mistaken for MySQL by the operator. It must be tracked as PostgreSQL; no PostgreSQL metadata/data extraction adapter is claimed.
 - Strict two-phase lifecycle is the current scan contract; older concurrent Worker 1/Worker 2 descriptions are superseded.
