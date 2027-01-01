@@ -1274,8 +1274,12 @@ class MainWindow(QMainWindow):
             self.sqli_result.setText(f"Database explorer unavailable: {exc}")
             return
         scope = database_name if database_name else "all visible databases"
-        if operation == "columns":
-            scope += "." + table_name
+        if operation == "schemas":
+            scope += " (schemas)"
+        elif operation == "tables" and schema_name:
+            scope += "." + schema_name
+        elif operation == "columns":
+            scope += "." + schema_name + "." + table_name if schema_name else "." + table_name
         answer = QMessageBox.question(
             self, "Confirm SQLi database enumeration",
             f"Run {operation} enumeration against {scope} at {endpoint}? "
