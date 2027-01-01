@@ -458,7 +458,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
 
     def record_response(
         technique: str, repetition: int, observation: ScannerObservation,
-        sent_value: str | None, *, notify_payload: bool,
+        sent_value: str | None, *, notify_payload: bool, notify_probe: bool = True,
     ) -> None:
         record = ensure_record(technique)
         record["requests"] += 1
@@ -468,7 +468,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         outcome, failure_reason, _has_error = _probe_characteristics(
             observation, sent_value
         )
-        if probe_callback is not None:
+        if notify_probe and probe_callback is not None:
             probe_callback({
                 "phase": "probe",
                 "technique": technique,
@@ -1053,13 +1053,25 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
             if candidate_value is None:
                 raise ValueError("Boolean metadata request lost the selected parameter.")
             request_counter[0] += 1
-            return send(candidate_value, "enumeration", request_counter[0])
+            observed = request(candidate_url)
+            events.append({
+                "technique": "enumeration", "parameter": parameter,
+                "payload": candidate_value, "repetition": request_counter[0],
+                "status": observed.status_code, "duration_ms": observed.duration_ms,
+                "response_bytes": observed.response_bytes,
+            })
+            record_response(
+                "enumeration", request_counter[0], observed, candidate_value,
+                notify_payload=True, notify_probe=False,
+            )
+            return observed
 
         try:
             boolean_result = enumerate_boolean_current_database(
                 url, parameter, metadata_request, baseline=baseline,
                 boolean_true_suffix=boolean_true_suffix,
                 boolean_false_suffix=boolean_false_suffix,
+                probe_callback=probe_callback,
             )
             boolean_database_name = boolean_result.database_name
             profile_key = str(boolean_result.evidence[0].get("dbms_profile", ""))
