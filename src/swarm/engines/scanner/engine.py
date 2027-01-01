@@ -797,8 +797,10 @@ def run_website_scan(
                 parts.query, keep_blank_values=True, max_num_fields=256
             )
             existing_names = {name.casefold() for name, _value in existing_pairs}
+            guesses_on_page = 0
             for parameter_name in _COMMON_GET_PARAMETER_NAMES:
-                if parameter_guesses >= _MAX_PARAMETER_GUESSES:
+                if (parameter_guesses >= _MAX_PARAMETER_GUESSES
+                        or guesses_on_page >= _MAX_PARAMETER_GUESSES_PER_PAGE):
                     break
                 if parameter_name.casefold() in existing_names:
                     continue
@@ -825,6 +827,7 @@ def run_website_scan(
                 queued.add(guessed_url)
                 queue.append((guessed_url, depth + 1))
                 parameter_guesses += 1
+                guesses_on_page += 1
                 record_get_parameters(guessed_url, (parameter_name,), "parameter_wordlist")
                 if candidate_callback is not None:
                     candidate_callback("GET", guessed_url, (parameter_name,))
