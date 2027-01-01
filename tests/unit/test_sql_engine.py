@@ -367,6 +367,14 @@ def test_unquoted_token_gets_quoted_string_variant():
     context = classify_parameter_context("q", "alice")
     assert any(name == "single_quoted_string_boolean_pair" for name, _, _ in _boolean_pairs(context, "mysql"))
 
+def test_numeric_boolean_context_prefers_quoted_application_string_before_numeric():
+    from swarm.engines.sql.engine import _boolean_pairs
+
+    context = classify_parameter_context("id", "7")
+    names = [name for name, _true, _false in _boolean_pairs(context, None)]
+    assert names.index("single_quoted_string_boolean_pair") < names.index("numeric_and")
+
+
 def test_current_database_metadata_is_limited_to_dbms_name():
     url = "https://example.test/item?id=7"
     def request(candidate):
@@ -1215,6 +1223,15 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
             length = len(database)
             result = length >= threshold if op == ">=" else length < threshold if op == "<" else length > threshold
             return response(candidate, baseline_body if result else false_body)
+        range_match = re.search(
+            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)<32 OR "
+            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>126",
+            payload,
+        )
+        if range_match:
+            first, second = map(int, range_match.groups())
+            code = ord(database[first - 1]) if first == second and first <= len(database) else 0
+            return response(candidate, false_body if 32 <= code <= 126 else baseline_body)
         char_match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)(<|>)(\d+)", payload)
         if char_match:
             position, op, threshold = char_match.groups()
@@ -1268,6 +1285,15 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
             )
             return response(candidate, baseline_body if matched else false_body)
 
+        range_match = re.search(
+            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)<32 OR "
+            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>126",
+            payload,
+        )
+        if range_match:
+            first, second = map(int, range_match.groups())
+            actual = ord(database[first - 1]) if first == second and first <= len(database) else 0
+            return response(candidate, false_body if 32 <= actual <= 126 else baseline_body)
         char_match = re.search(
             r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)(<|>)(\d+)",
             payload,
