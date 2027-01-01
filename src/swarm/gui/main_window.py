@@ -2855,15 +2855,29 @@ class MainWindow(QMainWindow):
         if self._scan_target is None:
             raise ValueError("No active scan target.")
         self._validate_scanner_url(self._scan_target, url)
-        activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
+        is_sqli = bool(self._sqli_assessment_parameter)
+        activity = self.sqli_activity if is_sqli else self.scan_activity
+        line = f"REQUEST  {url}" if is_sqli else f"WORKER 1 · CRAWLING  {url}"
         if url in self._scan_activity_rows:
             row = self._scan_activity_rows[url]
-            activity.item(row).setText(f"REQUEST  {url}" if self._sqli_assessment_parameter else f"WORKER 1 · CRAWLING  {url}")
+            if is_sqli:
+                block = activity.document().findBlockByNumber(row)
+                if block.isValid():
+                    cursor = activity.textCursor()
+                    cursor.setPosition(block.position())
+                    cursor.select(cursor.SelectionType.BlockUnderCursor)
+                    cursor.insertText(line)
+            else:
+                activity.item(row).setText(line)
             return
-        row = activity.count()
-        activity.addItem(f"REQUEST  {url}" if self._sqli_assessment_parameter else f"WORKER 1 · CRAWLING  {url}")
+        if is_sqli:
+            row = activity.document().blockCount()
+            activity.append(line)
+        else:
+            row = activity.count()
+            activity.addItem(line)
         self._scan_activity_rows[url] = row
-        activity.scrollToBottom()
+        activity.verticalScrollBar().setValue(activity.verticalScrollBar().maximum())
 
     def _record_scan_payload(
         self, method: str, parameter: str, payload: str, condition: str, repetition: int, status: int
@@ -2918,9 +2932,19 @@ class MainWindow(QMainWindow):
         if row is None:
             self._record_scan_request_started(url)
             row = self._scan_activity_rows[url]
-        activity = self.sqli_activity if self._sqli_assessment_parameter else self.scan_activity
-        activity.item(row).setText(f"HTTP {status}  {url}")
-        activity.scrollToBottom()
+        is_sqli = bool(self._sqli_assessment_parameter)
+        activity = self.sqli_activity if is_sqli else self.scan_activity
+        line = f"HTTP {status}  {url}"
+        if is_sqli:
+            block = activity.document().findBlockByNumber(row)
+            if block.isValid():
+                cursor = activity.textCursor()
+                cursor.setPosition(block.position())
+                cursor.select(cursor.SelectionType.BlockUnderCursor)
+                cursor.insertText(line)
+        else:
+            activity.item(row).setText(line)
+        activity.verticalScrollBar().setValue(activity.verticalScrollBar().maximum())
 
     def _persist_live_detection_candidate(self, event: dict) -> bool:
         """Validate and persist a Worker 2 candidate for immediate workbench handoff."""
