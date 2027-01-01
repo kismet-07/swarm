@@ -621,6 +621,16 @@ def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
     first_probe = next(i for i, item in enumerate(received)
                        if item.get("type") == "detection_probe")
     assert discovery_done < detection_started < first_probe
+    detection_probes = [item for item in received if item.get("type") == "detection_probe"]
+    assert detection_probes
+    assert all(isinstance(item.get("request_id"), int) and item["request_id"] > 0
+               for item in detection_probes)
+    payload_evidence = [item for item in received if item.get("type") == "sqli_payload_evidence"]
+    assert payload_evidence
+    assert all(isinstance(item.get("request_id"), int) and item["request_id"] > 0
+               for item in payload_evidence)
+    assert all(item["request_id"] <= max(probe["request_id"] for probe in detection_probes)
+               for item in payload_evidence)
     assert any("AND 1=1" in parse_qs(urlsplit(url).query).get("id", [""])[0] for url in calls if "/item?" in url)
 
     completed = next(item for item in received if item.get("type") == "completed")
