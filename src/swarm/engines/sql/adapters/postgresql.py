@@ -239,9 +239,9 @@ def dump_cell_expression(schema_name: str, table_name: str, column_name: str, of
     # their PostgreSQL text representation, and NULL is distinct from empty.
     return (
         "(SELECT CASE WHEN " + column + " IS NULL THEN 'N' "
-        "WHEN pg_typeof(" + column + ")='bytea'::regtype THEN "
-        "'B'||substr(" + column + "::text,3) "
-        "ELSE 'V'||encode(convert_to(" + column + "::text,'UTF8'),'hex') END FROM " + relation
+        "WHEN pg_typeof(" + column + ")='bytea' THEN "
+        "'B'||substr(" + column + "::text,3) ELSE 'V'||encode(convert_to("
+        + column + "::text,'UTF8'),'hex') END FROM " + relation
         + " ORDER BY ctid LIMIT 1 OFFSET " + str(offset) + ")"
     )
 
