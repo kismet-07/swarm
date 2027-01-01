@@ -1427,7 +1427,16 @@ class MainWindow(QMainWindow):
                 f"Column discovery complete: {len(columns)} columns in {table_name}. "
                 f"All {len(columns)} columns are initially selected; uncheck any columns you do not want to dump."
             )
-        self.sqli_activity.append(f"EXPLORER · {operation}: {len(schemas)} databases, {len(tables)} tables, {len(columns)} columns returned.")
+        result_count = (
+            len(schemas) if operation in {"databases", "schemas"} else
+            len(tables) if operation == "tables" else
+            len(columns) if operation == "columns" else 0
+        )
+        result_label = {
+            "databases": "databases", "schemas": "schemas",
+            "tables": "tables", "columns": "columns",
+        }.get(operation, "metadata items")
+        self.sqli_activity.append(f"EXPLORER · {operation}: {result_count} {result_label} returned.")
         # Worker results cannot independently grant actions. Cleanup refreshes
         # controls after the worker exits and _scan_process is reset.
         self._update_sqli_explorer_controls()
