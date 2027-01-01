@@ -1118,7 +1118,7 @@ class MainWindow(QMainWindow):
         mysql_metadata_ready = mysql_union_ready or (boolean_ready and context.get("dbms") == "mysql")
         self.sqli_get_tables_button.setEnabled(mysql_metadata_ready and kind == "database")
         self.sqli_get_columns_button.setEnabled(mysql_metadata_ready and kind == "table")
-        self.sqli_dump_button.setEnabled((union_ready or (boolean_ready and context.get("dbms") == "mysql")) and kind == "table" and has_valid_column_selection)
+        self.sqli_dump_button.setEnabled((mysql_union_ready or (boolean_ready and context.get("dbms") == "mysql")) and kind == "table" and has_valid_column_selection)
 
     def _selected_sqli_tree_node(self):
         item = self.sqli_metadata_tree.currentItem()
