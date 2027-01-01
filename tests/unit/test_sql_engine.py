@@ -1204,6 +1204,64 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
 
 
 
+def test_assessment_identifies_postgresql_and_extracts_current_database_from_boolean_oracle():
+    import re
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+
+    url = "https://example.test/item?id=7"
+    database = "kingdom_gourmet"
+    baseline_body = b"<html>record found</html>"
+    false_body = b"<html>no record</html>"
+
+    def request(candidate):
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if payload.endswith(" AND 1=2"):
+            return response(candidate, false_body)
+        if payload.endswith(" AND 1=1"):
+            return response(candidate, baseline_body)
+        if "DATABASE()" in payload or "DB_NAME()" in payload or "SYS_CONTEXT(" in payload:
+            return response(candidate, b"SQL syntax error", status=500)
+        if "current_database()" not in payload:
+            return response(candidate, b"SQL syntax error", status=500)
+
+        length_match = re.search(
+            r"LENGTH\\(COALESCE\\(\\(.*?\\),''\\)\\)(>=|<|>)(\\d+)", payload
+        )
+        if length_match:
+            operator, threshold_text = length_match.groups()
+            threshold = int(threshold_text)
+            actual = len(database)
+            matched = (
+                actual >= threshold if operator == ">=" else
+                actual < threshold if operator == "<" else
+                actual > threshold
+            )
+            return response(candidate, baseline_body if matched else false_body)
+
+        char_match = re.search(
+            r"ASCII\\(SUBSTRING\\(COALESCE\\(\\(.*?\\),''\\),(\\d+),1\\)\\)(<|>)(\\d+)",
+            payload,
+        )
+        if char_match:
+            position, operator, threshold_text = char_match.groups()
+            actual = ord(database[int(position) - 1]) if int(position) <= len(database) else 0
+            threshold = int(threshold_text)
+            matched = actual < threshold if operator == "<" else actual > threshold
+            return response(candidate, baseline_body if matched else false_body)
+        return response(candidate, baseline_body)
+
+    result = assess_get_parameter(
+        url, "id", response(url, baseline_body), request, dbms=None
+    )
+
+    assert result.fingerprint == "postgresql"
+    assert result.fingerprint_confidence == "identified"
+    assert result.report["enumeration"]["attempted"] is True
+    assert result.report["enumeration"]["confirmed"] is True
+    assert result.report["enumeration"]["database_name"] == database
+    assert result.report["techniques"]["enumeration"]["status"] == "confirmed"
+
+
 def test_mysql_dump_marker_extraction_handles_html_split_markers():
     from swarm.engines.sql.engine import _mysql_dump_result_value
 
