@@ -2743,7 +2743,9 @@ class MainWindow(QMainWindow):
                             isinstance(request_id, int) and not isinstance(request_id, bool)
                             and 1 <= request_id <= 10000
                         ))
-                        and oracle_class in {None, "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS"}
+                        and (oracle_class is None or (isinstance(oracle_class, str) and oracle_class in {
+                            "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS",
+                        }))
                         and self.scan_activity.count() < 500):
                     request_label = f"request #{request_id} · " if request_id is not None else ""
                     oracle_label = f" · oracle={oracle_class}" if oracle_class is not None else ""
