@@ -68,8 +68,9 @@ The PostgreSQL adapter foundation provides safe identifier/literal quoting,
 NULL-aware text/BYTEA codecs, bounded catalog-expression builders, and strict
 metadata decoders. The shared Boolean scalar reader now has a dialect-profile
 registry and can identify a DBMS and recover its current database name when a
-repeatable Boolean oracle is verified. Registered profiles currently cover
-MySQL, PostgreSQL, Microsoft SQL Server, and Oracle.
+repeatable Boolean oracle is verified. The currently enabled profiles are
+MySQL and PostgreSQL. Additional DBMS profiles must remain disabled until their
+dialect expressions pass dedicated tests and an isolated integration lab.
 
 This does **not** mean PostgreSQL catalog enumeration or data dumping is
 complete. PostgreSQL database/schema/table/column catalog extraction through
