@@ -72,9 +72,11 @@ def test_metadata_expressions_are_bounded_and_escape_selected_schema():
     assert "information_schema.schemata" in schema_list_expression()
     expression = table_list_expression("owner's schema")
     assert "owner''s schema" in expression
+    assert "table_schema NOT IN ('information_schema', 'pg_catalog')" in expression
     assert "LIMIT 100" in expression
     columns = column_list_expression("public", "articles")
     assert "ordinal_position" in columns
+    assert "table_schema NOT IN ('information_schema', 'pg_catalog')" in columns
     assert "table_name = E'articles'" in columns
     with pytest.raises(ValueError):
         database_list_expression(51)
