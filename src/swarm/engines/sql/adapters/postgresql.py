@@ -142,16 +142,17 @@ def schema_list_expression(limit: int = 50) -> str:
 
 
 def table_list_expression(schema_name: str, limit: int = 100) -> str:
-    """Return bounded table/view names for one explicitly selected schema."""
+    """Return bounded table names for one explicitly selected PostgreSQL schema."""
     schema = quote_literal(schema_name)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("PostgreSQL table limit must be between 1 and 100.")
+    # pg_tables is substantially shorter than a joined pg_class query. Keep
+    # generated Boolean predicates below the 256-byte limit used by older
+    # versions of the isolated PostgreSQL lab as well as the current 512 limit.
     return (
-        "COALESCE((SELECT string_agg(encode(convert_to(c.relname,'UTF8'),'hex'),',' "
-        "ORDER BY c.relname) FROM (SELECT c.relname FROM pg_class c "
-        "JOIN pg_namespace n ON n.oid=c.relnamespace "
-        f"WHERE n.nspname = {schema} AND c.relkind IN ('r','p','v','m','f') "
-        f"ORDER BY c.relname LIMIT {limit}) c),'')"
+        "array_to_string(ARRAY(SELECT encode(convert_to(tablename,'UTF8'),'hex') "
+        f"FROM pg_tables WHERE schemaname={schema} "
+        f"ORDER BY tablename LIMIT {limit}),',')"
     )
 
 def column_list_expression(schema_name: str, table_name: str, limit: int = 100) -> str:
