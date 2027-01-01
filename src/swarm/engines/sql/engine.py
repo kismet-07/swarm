@@ -1034,9 +1034,53 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
                 if budget_exhausted[0] else
                 "Boolean oracle was confirmed, but repeatable scalar metadata predicates did not produce a complete database identifier."
             )
+    elif union_column_count is None and boolean_confirmed_pair and boolean_true_suffix and boolean_false_suffix:
+        # Reuse the shared Boolean oracle with registered DBMS scalar expressions.
+        # The first profile passing repeatable predicate checks identifies the
+        # dialect without relying on an exposed DBMS error message.
+        boolean_extraction_attempted = True
+        enumeration_attempted = True
+        boolean_repetition = [0]
+
+        def metadata_request(candidate_url: str) -> ScannerObservation:
+            candidate_pairs = parse_qsl(
+                urlsplit(candidate_url).query, keep_blank_values=True, max_num_fields=256
+            )
+            candidate_value = next(
+                (value for name, value in candidate_pairs if name == parameter), None
+            )
+            if candidate_value is None:
+                raise ValueError("Boolean metadata request lost the selected parameter.")
+            boolean_repetition[0] += 1
+            return send(candidate_value, "enumeration", boolean_repetition[0])
+
+        try:
+            boolean_result = enumerate_boolean_current_database(
+                url, parameter, metadata_request, baseline=baseline,
+                boolean_true_suffix=boolean_true_suffix,
+                boolean_false_suffix=boolean_false_suffix,
+            )
+            boolean_database_name = boolean_result.database_name
+            profile_key = str(boolean_result.evidence[0].get("dbms_profile", ""))
+            if profile_key not in _DBMS_VERSION:
+                raise ValueError("Boolean metadata profile is not registered for assessment.")
+            vendor = profile_key
+            enumeration_confirmed = True
+            enumeration_database = boolean_database_name
+            findings.append(_finding(
+                url, parameter,
+                f"Current database metadata exposed ({profile_key}, Boolean-based)",
+                "info", 80,
+                "A bounded database identifier was recovered through repeatable, dialect-specific Boolean predicates; no application records were queried.",
+                {"method": "GET", "detection": "dbms_database_metadata",
+                 "technique": "boolean_blind_metadata", "dbms": profile_key,
+                 "database_name": boolean_database_name, "payload_values_stored": False},
+            ))
+        except ValueError as exc:
+            boolean_extraction_failure = str(exc)[:240]
     elif union_column_count is None and boolean_confirmed_pair:
         boolean_extraction_failure = (
-            "Boolean-based metadata extraction is currently implemented only for the MySQL profile."
+            "Boolean metadata extraction requires a supported, registered DBMS scalar profile."
         )
 
     error_database_name: str | None = None
@@ -1192,7 +1236,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
         channel_assessment(
             "boolean",
             tested=boolean_confirmed_pair is not None,
-            supported=vendor == "mysql",
+            supported=vendor in _DBMS_VERSION,
             verification_passed=boolean_database_name is not None,
             independent_result=boolean_database_name is not None,
             valid_result_count=int(boolean_database_name is not None),
@@ -2016,27 +2060,30 @@ def enumerate_boolean_current_database(
         url, parameter, selected, context, request, report, baseline,
         boolean_true_suffix, boolean_false_suffix,
     )
-    profiles = (
-        ("mysql", "DATABASE()", "LENGTH", "SUBSTRING"),
-        ("postgresql", "current_database()", "LENGTH", "SUBSTRING"),
-        ("microsoft_sql_server", "DB_NAME()", "LEN", "SUBSTRING"),
-        ("oracle", "SYS_CONTEXT('USERENV','DB_NAME')", "LENGTH", "SUBSTR"),
-    )
-    for dbms, expression, length_function, substring_function in profiles:
+    from swarm.engines.sql.dbms import get_boolean_metadata_profiles
+
+    for profile in get_boolean_metadata_profiles():
+        expression = profile.database_expression
+        length_function = profile.length_function
+        substring_function = profile.substring_function
         try:
             length_expr = f"{length_function}(COALESCE(({expression}),''))"
             if not predicate(f"{length_expr}>=0") or predicate(f"{length_expr}<0"):
                 continue
-            database_name = extract(expression, 128, length_function, substring_function)
-            if not database_name or len(database_name.encode("utf-8")) > 64:
+            database_name = extract(
+                expression, profile.max_database_name_bytes,
+                length_function, substring_function,
+            )
+            if (not database_name
+                    or len(database_name.encode("utf-8")) > profile.max_database_name_bytes):
                 continue
             if any(ord(char) < 32 for char in database_name):
                 continue
             return MySQLMetadataResult(
                 database_name=database_name, schemas=(database_name,), tables=(),
                 columns=(), evidence=(
-                    {"source": "current-database scalar", "dbms_profile": dbms},
-                ), extraction_mode=f"boolean-{dbms}",
+                    {"source": "current-database scalar", "dbms_profile": profile.key},
+                ), extraction_mode=f"boolean-{profile.key}",
             )
         except ValueError:
             continue
