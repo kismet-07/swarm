@@ -41,6 +41,14 @@ _MAX_LINKS_PER_PAGE = 1000
 _MAX_QUEUED_URLS = 5000
 _MAX_SCRIPT_FETCHES = 100
 _MAX_URL_LENGTH = 2048
+
+# Bounded query-name discovery for reachable but unlinked endpoints.
+_COMMON_GET_PARAMETER_NAMES = (
+    "id", "item", "product_id", "user_id", "record_id", "page",
+    "q", "query", "search", "category", "term", "keyword",
+)
+_MAX_PARAMETER_GUESSES = 250
+_MAX_PARAMETER_GUESSES_PER_PAGE = 12
 _SENSITIVE_PARAMETER = re.compile(r"(?:pass(?:word)?|secret|token|csrf|session|auth|cookie|api[_-]?key|credential)", re.I)
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _SECURITY_HEADERS = {
@@ -528,6 +536,7 @@ def run_website_scan(
     skipped = 0
     script_fetches = 0
     sql_findings_added = 0
+    parameter_guesses = 0
     _MAX_SQL_TRIAGE_FINDINGS = 250
     _MAX_GET_PARAMETER_CANDIDATES = 10000
     active_sqli_requests = 0
@@ -777,8 +786,50 @@ def run_website_scan(
         except (TypeError, ValueError):
             continue
 
-        # Fetch same-scope script resources, then parse their static endpoint
-        # references. Dynamic JavaScript is intentionally not executed.
+        # Probe a small, bounded set of common query names on each reachable
+        # HTML route. This finds unlinked-but-reachable parameterized endpoints
+        # without assuming that any particular parameter (such as id) exists.
+        # These are baseline discovery requests only; Worker 2 performs SQLi
+        # assessment after Worker 1 has completed its crawl.
+        if parameter_guesses < _MAX_PARAMETER_GUESSES:
+            parts = urlsplit(url)
+            existing_pairs = parse_qsl(
+                parts.query, keep_blank_values=True, max_num_fields=256
+            )
+            existing_names = {name.casefold() for name, _value in existing_pairs}
+            for parameter_name in _COMMON_GET_PARAMETER_NAMES:
+                if parameter_guesses >= _MAX_PARAMETER_GUESSES:
+                    break
+                if parameter_name.casefold() in existing_names:
+                    continue
+                if len(existing_pairs) >= 256:
+                    break
+                seed_value = (
+                    "1" if parameter_name == "id" or parameter_name.endswith("_id")
+                    or parameter_name in {"item", "product", "user"}
+                    else "swarmprobe"
+                )
+                guessed_url = urlunsplit((
+                    parts.scheme, parts.netloc, parts.path or "/",
+                    urlencode((*existing_pairs, (parameter_name, seed_value))), "",
+                ))
+                try:
+                    _request_url(target, guessed_url)
+                except ScopeViolation:
+                    skipped += 1
+                    continue
+                if guessed_url in queued or guessed_url in visited:
+                    continue
+                if len(queued) >= _MAX_QUEUED_URLS:
+                    break
+                queued.add(guessed_url)
+                queue.append((guessed_url, depth + 1))
+                parameter_guesses += 1
+                record_get_parameters(guessed_url, (parameter_name,), "parameter_wordlist")
+                if candidate_callback is not None:
+                    candidate_callback("GET", guessed_url, (parameter_name,))
+
+        # Fetch same-scope script resources, then parse their static endpoint        # references. Dynamic JavaScript is intentionally not executed.
         script_refs = re.findall(
             r"""<script\b[^>]*\bsrc\s*=\s*['"]([^'"]{1,2048})['"]""",
             decoded_body,
