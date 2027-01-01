@@ -639,7 +639,7 @@ def test_worker_two_starts_after_worker_one_finishes_discovery(monkeypatch):
     )
     payload_evidence = [item for item in received if item.get("type") == "sqli_payload_evidence"]
     assert payload_evidence
-    assert any(item["payload"] == "<input> AND 1=1" for item in payload_evidence)
+    assert any(item["payload"] == "978-1-44937-075-6 AND 1=1" for item in payload_evidence)
     assert all("<redacted>" not in item["payload"] for item in payload_evidence)
     assert all("record 7" not in item["payload"] for item in payload_evidence)
     assert evidence["payload_values_stored"] is False
@@ -850,7 +850,7 @@ def test_independent_worker_two_detects_repeatable_string_boolean_sqli(monkeypat
     assert evidence["technique"] == "unquoted_token_boolean_pair"
     assert evidence["repeatable"] is True
     payload_events = [item for item in received if item.get("type") == "sqli_payload_evidence"]
-    assert any(item.get("payload") == "<input> AND 1=1" for item in payload_events)
+    assert any(item.get("payload") == "978-1-4028-9462-6 AND 1=1" for item in payload_events)
     assert all("<redacted>" not in item.get("payload", "") for item in payload_events)
     assert original not in finding["evidence_json"]
 
