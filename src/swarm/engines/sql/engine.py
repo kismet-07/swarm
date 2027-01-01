@@ -1992,7 +1992,6 @@ def _generic_boolean_scalar_extractor(
         candidate = selected + suffix
         observed = request(_make_url(url, parameter, candidate))
         used += 1
-        report(candidate, used, observed)
         if observed.status_code != baseline.status_code or _body_has_sql_error(
             observed.body.decode("utf-8", errors="replace")
         ):
