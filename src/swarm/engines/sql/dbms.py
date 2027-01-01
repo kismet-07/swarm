@@ -63,14 +63,22 @@ class BooleanMetadataProfile:
     database_expression: str
     length_function: str
     substring_function: str
+    boolean_true_suffix: str
+    boolean_false_suffix: str
     max_database_name_bytes: int = 64
 
 
 # Keep this registry explicit. Unit tests cover the candidate expressions;
 # operator lab acceptance is tracked separately before a DBMS is called complete.
 _BOOLEAN_METADATA_PROFILES = (
-    BooleanMetadataProfile("mysql", "DATABASE()", "LENGTH", "SUBSTRING"),
-    BooleanMetadataProfile("postgresql", "current_database()", "LENGTH", "SUBSTRING"),
+    BooleanMetadataProfile(
+        "mysql", "DATABASE()", "LENGTH", "SUBSTRING",
+        " AND CAST(1 AS SIGNED)=1", " AND CAST(1 AS SIGNED)=2",
+    ),
+    BooleanMetadataProfile(
+        "postgresql", "current_database()", "LENGTH", "SUBSTRING",
+        " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2",
+    ),
 )
 BOOLEAN_METADATA_PROFILES = {profile.key: profile for profile in _BOOLEAN_METADATA_PROFILES}
 
