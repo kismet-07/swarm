@@ -179,6 +179,7 @@ def scanner_process_entry(
             detection_settings = settings.model_copy(update={
                 "http_timeout_seconds": min(settings.http_timeout_seconds, 5.0)
             })
+            request_sequence = [0]
             while True:
                 item = detection_queue.get()
                 if item is stop_detection:
@@ -225,7 +226,6 @@ def scanner_process_entry(
                     "parameter": parameter,
                 })
 
-                request_sequence = [0]
                 last_request_id = [0]
 
                 def report_probe(probe_method, name, payload, condition, repetition, status):
