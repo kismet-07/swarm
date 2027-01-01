@@ -2656,7 +2656,13 @@ class MainWindow(QMainWindow):
                         and re.fullmatch(r"[a-z0-9_]{1,48}", condition)):
                     # Show the exact submitted parameter value and SQL fragment.
                     # This is activity-only data and is never copied into persisted finding evidence.
-                    line = f"WORKER 2 · PAYLOAD · {method} {parameter}={payload!r} [{condition.upper()}]"
+                    request_id = event.get("request_id")
+                    request_label = (
+                        f"request #{request_id} · "
+                        if isinstance(request_id, int) and not isinstance(request_id, bool)
+                        and 1 <= request_id <= 10000 else ""
+                    )
+                    line = f"WORKER 2 · {request_label}PAYLOAD · {method} {parameter}={payload!r} [{condition.upper()}]"
                     if self._sqli_assessment_parameter:
                         self._append_sqli_activity(line)
                     elif self.scan_activity.count() < 500:
