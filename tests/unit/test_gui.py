@@ -220,6 +220,7 @@ def test_sqli_database_explorer_requires_confirmed_finding_and_verified_union_ch
         "status": "awaiting_verification",
         "method": "GET",
         "target_id": "target-1",
+        "dbms": "mysql",
     }
     window._load_sqli_request(candidate)
     assert window.sqli_url.text() == "https://example.com/item.php?id=7"
@@ -350,7 +351,7 @@ def test_explorer_gate_requires_exact_request_and_session_proof(window):
         "id": "finding-exact", "type": "sql_injection", "status": "confirmed",
         "parameter": "id", "url": "http://127.0.0.1/item.php?id=1",
         "assessment_verified": "true", "assessment_session_verified": "true",
-        "union_columns": "3",
+        "union_columns": "3", "dbms": "mysql",
     }
     window.sqli_url.setText("http://127.0.0.1/item.php?id=1")
     window.sqli_parameter.setText("id")
@@ -1197,6 +1198,7 @@ def test_sqli_database_explorer_builds_database_table_and_column_tree(window):
         # This fixture represents a finding with a repeatably verified UNION
         # result shape; confirmation alone must not enable metadata actions.
         "union_columns": "3",
+        "dbms": "mysql",
         "assessment_verified": "true",
         "assessment_session_verified": "true",
         "url": "http://127.0.0.1/item.php?id=7",
