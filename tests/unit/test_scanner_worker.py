@@ -381,7 +381,7 @@ def test_sqli_metadata_worker_emits_rich_probes_and_timed_completion(monkeypatch
     scanner_worker.sqli_metadata_process_entry(
         events, Settings().model_dump(mode="python"),
         "http://127.0.0.1/store/", endpoint, "bookisbn", "databases",
-        union_columns=1,
+        union_columns=1, boolean_dbms="mysql",
     )
     received = []
     while True:
