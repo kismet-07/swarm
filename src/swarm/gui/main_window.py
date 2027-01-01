@@ -2565,7 +2565,7 @@ class MainWindow(QMainWindow):
                     if operation:
                         self._append_sqli_activity(f"EXPLORER · {detail}")
                         self.sqli_result.setText(
-                            f"MySQL {operation} enumeration in progress · {detail}"
+                            f"SQLi {operation} enumeration in progress · {detail}"
                         )
                     else:
                         self._append_sqli_activity(f"TESTING · {detail}")
@@ -3795,7 +3795,7 @@ class MainWindow(QMainWindow):
     def _finish_scan_error(self, error_type: str) -> None:
         operation = getattr(self, "_sqli_explorer_operation", None)
         if operation:
-            message = f"MySQL {operation} enumeration failed: {error_type}"
+            message = f"SQLi {operation} enumeration failed: {error_type}"
             self._append_sqli_activity(f"EXPLORER · {message}")
             self.sqli_result.setText(message)
             self.sqli_activity.verticalScrollBar().setValue(self.sqli_activity.verticalScrollBar().maximum())
