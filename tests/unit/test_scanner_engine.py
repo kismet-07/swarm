@@ -900,6 +900,7 @@ def test_scanner_discovers_unlinked_common_get_parameter_on_reachable_root(monke
 
     guessed_url = "http://127.0.0.1/?id=1"
     assert guessed_url in calls
+    assert all("&" not in urlsplit(url).query for url in calls)
     assert ("GET", guessed_url, ("id",)) in candidates
     assert (
         "http://127.0.0.1/", "id", "parameter_wordlist"
