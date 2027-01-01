@@ -142,12 +142,14 @@ def test_dump_cell_expression_is_bounded_and_quotes_selected_identifiers():
     assert '"display_name"' in expression
     assert "ORDER BY ctid LIMIT 1 OFFSET 2" in expression
     assert "pg_typeof" in expression
-    assert "encode(" in expression
     assert "THEN 'N'" in expression
-    assert "THEN 'B'||encode(decode(substr(" in expression
-    assert "::text,3),'hex'),'hex')" in expression
+    assert "THEN 'B'||substr(" in expression
+    assert "::text,3)" in expression
     assert "convert_to(" in expression
-    assert "encode(" in expression.replace("encode(decode(substr(", "", 1)
+    assert "encode(convert_to(" in expression
+    # Keep the generated scalar expression compact enough for the lab's
+    # bounded GET parameter input (before Boolean predicate wrapping).
+    assert len(expression) < 256
 
 
 def test_dump_cell_expression_rejects_invalid_offset_and_identifiers():
