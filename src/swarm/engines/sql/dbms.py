@@ -78,6 +78,7 @@ _BOOLEAN_METADATA_PROFILES = (
     BooleanMetadataProfile(
         "postgresql", "current_database()", "LENGTH", "SUBSTRING",
         " AND CAST(1 AS INTEGER)=1", " AND CAST(1 AS INTEGER)=2",
+        max_database_name_bytes=63,
     ),
 )
 BOOLEAN_METADATA_PROFILES = {profile.key: profile for profile in _BOOLEAN_METADATA_PROFILES}
