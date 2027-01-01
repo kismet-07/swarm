@@ -2611,6 +2611,9 @@ class MainWindow(QMainWindow):
                     if duration is not None:
                         parts.append(f"{duration} ms")
                     parts.append(outcome)
+                    oracle_class = event.get("oracle_class")
+                    if oracle_class in {"TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS"}:
+                        parts.append(f"oracle={oracle_class}")
                     if failure:
                         parts.append(f"failure: {failure}")
                     detail = " · ".join(parts)
