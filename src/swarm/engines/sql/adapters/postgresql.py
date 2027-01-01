@@ -134,11 +134,10 @@ def schema_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL schema limit must be between 1 and 50.")
     return (
-        "COALESCE((SELECT string_agg(encode(convert_to(schema_name, 'UTF8'), 'hex'), ',' "
-        "ORDER BY schema_name) FROM (SELECT schema_name FROM information_schema.schemata "
-        "WHERE schema_name NOT IN ('information_schema', 'pg_catalog') "
-        "AND schema_name NOT LIKE 'pg_toast%' AND schema_name NOT LIKE 'pg_temp_%' "
-        f"ORDER BY schema_name LIMIT {limit}) AS swarm_rows), '')"
+        "array_to_string(ARRAY(SELECT encode(convert_to(nspname,'UTF8'),'hex') "
+        "FROM pg_namespace WHERE nspname <> 'information_schema' "
+        "AND nspname NOT LIKE 'pg_%' ORDER BY 1 "
+        f"LIMIT {limit}),',')"
     )
 
 
