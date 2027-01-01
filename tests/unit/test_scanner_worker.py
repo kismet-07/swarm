@@ -291,6 +291,7 @@ def test_sqli_assessment_worker_emits_rich_probe_technique_and_report_events(mon
             "phase": "probe", "technique": "union", "repetition": 7,
             "status": 200, "duration_ms": 321, "response_bytes": 3949,
             "outcome": "response_captured_with_reflection", "failure_reason": "",
+            "oracle_class": "TRUE_CLASS",
         })
         probe_callback({
             "phase": "probe", "technique": "union", "repetition": 8,
@@ -338,7 +339,9 @@ def test_sqli_assessment_worker_emits_rich_probe_technique_and_report_events(mon
     assert probe_events[0]["duration_ms"] == 321
     assert probe_events[0]["response_bytes"] == 3949
     assert probe_events[0]["outcome"] == "response_captured_with_reflection"
+    assert probe_events[0]["oracle_class"] == "TRUE_CLASS"
     assert probe_events[1]["failure_reason"] == "HTTP status 500"
+    assert "oracle_class" not in probe_events[1]
     technique_events = [
         item for item in received if item.get("type") == "sqli_technique_result"
     ]
