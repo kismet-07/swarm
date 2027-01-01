@@ -136,7 +136,7 @@ def schema_list_expression(limit: int = 50) -> str:
     return (
         "array_to_string(ARRAY(SELECT encode(convert_to(nspname,'UTF8'),'hex') "
         "FROM pg_namespace WHERE nspname <> 'information_schema' "
-        "AND nspname NOT LIKE 'pg_%' ORDER BY 1 "
+        "AND left(nspname,3)<>'pg_' ORDER BY 1 "
         f"LIMIT {limit}),',')"
     )
 
