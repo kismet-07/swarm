@@ -2232,6 +2232,13 @@ def enumerate_postgresql_metadata(
         request_budget=remaining,
     )
 
+    def extract_repeatable(expression: str) -> str:
+        first = scalar(expression, 100, "LENGTH", "SUBSTRING")
+        second = scalar(expression, 100, "LENGTH", "SUBSTRING")
+        if first != second:
+            raise ValueError("PostgreSQL catalog result was not repeatable.")
+        return first
+
     current_database = ""
     if operation != "databases":
         current_database_matches = predicate(
@@ -2245,7 +2252,7 @@ def enumerate_postgresql_metadata(
         current_database = database_name
 
     if operation == "databases":
-        raw = scalar(POSTGRESQL_ADAPTER.database_list_expression(10), 200, "LENGTH", "SUBSTRING")
+        raw = extract_repeatable(POSTGRESQL_ADAPTER.database_list_expression(10))
         databases = POSTGRESQL_ADAPTER.decode_hex_list(raw, 10)
         return SqlMetadataResult(
             database_name="", schemas=databases, tables=(), columns=(),
@@ -2254,7 +2261,7 @@ def enumerate_postgresql_metadata(
                        "oracle": "repeatable_boolean"},),
         )
     if operation == "schemas":
-        raw = scalar(POSTGRESQL_ADAPTER.schema_list_expression(20), 200, "LENGTH", "SUBSTRING")
+        raw = extract_repeatable(POSTGRESQL_ADAPTER.schema_list_expression(20))
         schemas = POSTGRESQL_ADAPTER.decode_hex_list(raw, 20)
         return SqlMetadataResult(
             database_name=current_database, schemas=schemas, tables=(), columns=(),
@@ -2263,7 +2270,7 @@ def enumerate_postgresql_metadata(
                        "oracle": "repeatable_boolean"},),
         )
     if operation == "tables":
-        raw = scalar(POSTGRESQL_ADAPTER.table_list_expression(schema_name, 25), 200, "LENGTH", "SUBSTRING")
+        raw = extract_repeatable(POSTGRESQL_ADAPTER.table_list_expression(schema_name, 25))
         tables = POSTGRESQL_ADAPTER.decode_hex_list(raw, 25)
         return SqlMetadataResult(
             database_name=current_database, schemas=(), tables=tables, columns=(),
@@ -2271,9 +2278,8 @@ def enumerate_postgresql_metadata(
             evidence=({"source": "information_schema.tables", "schema": schema_name,
                        "limit": 25, "oracle": "repeatable_boolean"},),
         )
-    raw = scalar(
-        POSTGRESQL_ADAPTER.column_list_expression(schema_name, table_name, 30),
-        200, "LENGTH", "SUBSTRING",
+    raw = extract_repeatable(
+        POSTGRESQL_ADAPTER.column_list_expression(schema_name, table_name, 30)
     )
     columns = POSTGRESQL_ADAPTER.decode_column_list(raw, 30)
     return SqlMetadataResult(
