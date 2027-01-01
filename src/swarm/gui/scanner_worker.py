@@ -539,8 +539,23 @@ def sqli_assessment_process_entry(
             "type": "sqli_stage",
             "message": f"SQLI · Starting baseline request for GET parameter '{parameter}'.",
         })
-        event_queue.put({"type": "request_started", "url": start_url[:2048]})
+        request_sequence = [0]
+
+        def begin_request(request_url: str) -> int:
+            request_sequence[0] += 1
+            request_id = request_sequence[0]
+            event_queue.put({
+                "type": "request_started", "request_id": request_id,
+                "url": request_url[:2048],
+            })
+            return request_id
+
+        baseline_request_id = begin_request(start_url)
         baseline = fetch_scanner_observation(target, start_url, settings, cookie_header)
+        event_queue.put({
+            "type": "request_completed", "request_id": baseline_request_id,
+            "url": start_url[:2048], "status": baseline.status_code,
+        })
         event_queue.put({
             "type": "sqli_stage",
             "message": f"SQLI · Baseline received · HTTP {baseline.status_code} · {baseline.response_bytes} bytes.",
@@ -564,17 +579,25 @@ def sqli_assessment_process_entry(
                 "condition": technique, "repetition": repetition, "status": status,
             })
 
+        last_request_id = [baseline_request_id]
+
         def report_probe(event: dict) -> None:
             safe = _safe_probe_event(event)
             if safe is not None:
+                safe["request_id"] = last_request_id[0]
                 event_queue.put(safe)
 
         if method == "GET":
             from swarm.engines.sql.engine import assess_get_parameter
 
             def request(url: str):
-                event_queue.put({"type": "request_started", "url": url[:2048]})
-                return fetch_scanner_observation(target, url, settings, cookie_header)
+                last_request_id[0] = begin_request(url)
+                observation = fetch_scanner_observation(target, url, settings, cookie_header)
+                event_queue.put({
+                    "type": "request_completed", "request_id": last_request_id[0],
+                    "url": url[:2048], "status": observation.status_code,
+                })
+                return observation
 
             result = assess_get_parameter(
                 start_url, parameter, baseline, request,
