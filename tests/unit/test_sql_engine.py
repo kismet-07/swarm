@@ -1377,6 +1377,49 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
     assert result.report["techniques"]["enumeration"]["status"] == "confirmed"
 
 
+
+def test_assessment_does_not_create_metadata_finding_when_boolean_extraction_is_nonrepeatable():
+    from collections import defaultdict
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+
+    url = "https://example.test/item?id=7"
+    baseline_body = b"<html>record found</html>"
+    false_body = b"<html>no record</html>"
+    predicate_counts = defaultdict(int)
+
+    def request(candidate):
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        if payload.endswith(" AND 1=2"):
+            return response(candidate, false_body)
+        if payload.endswith(" AND 1=1"):
+            return response(candidate, baseline_body)
+        if "DATABASE()" in payload or "DB_NAME()" in payload or "SYS_CONTEXT(" in payload:
+            return response(candidate, b"SQL syntax error", status=500)
+        if "current_database()" in payload:
+            # Deliberately make each repeated metadata predicate disagree.
+            # The assessment must retain the SQLi finding but reject metadata.
+            predicate_counts[payload] += 1
+            return response(
+                candidate,
+                baseline_body if predicate_counts[payload] % 2 else false_body,
+            )
+        return response(candidate, b"SQL syntax error", status=500)
+
+    result = assess_get_parameter(
+        url, "id", response(url, baseline_body), request, dbms=None
+    )
+
+    assert any(
+        json.loads(finding.evidence_json).get("detection") == "active_boolean_differential"
+        for finding in result.findings
+    )
+    assert not any(
+        json.loads(finding.evidence_json).get("detection") == "dbms_database_metadata"
+        for finding in result.findings
+    )
+    assert result.report["enumeration"]["confirmed"] is False
+    assert result.report["enumeration"]["database_name"] is None
+
 def test_boolean_metadata_profile_probe_propagates_transport_abort():
     from swarm.engines.sql.engine import enumerate_boolean_current_database
 
