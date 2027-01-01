@@ -228,6 +228,24 @@ def decode_column_list(raw: str, limit: int = 100) -> tuple[tuple[str, str], ...
     return tuple(columns)
 
 
+def dump_cell_expression(schema_name: str, table_name: str, column_name: str, offset: int) -> str:
+    """Return one NULL-aware, lossless text/BYTEA token from a bounded table row."""
+    relation = quote_identifier(schema_name) + "." + quote_identifier(table_name)
+    column = quote_identifier(column_name)
+    if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset < 5:
+        raise ValueError("PostgreSQL dump row offset must be between 0 and 4.")
+    # ctid is used only to enumerate a bounded snapshot in physical row order;
+    # no write operation is performed. BYTEA stays byte-exact, other types use
+    # their PostgreSQL text representation, and NULL is distinct from empty.
+    return (
+        "(SELECT CASE WHEN " + column + " IS NULL THEN 'N' "
+        "WHEN pg_typeof(" + column + ")::text='bytea' THEN "
+        "'B'||encode(" + column + ",'hex') ELSE 'V'||encode(convert_to("
+        + column + "::text,'UTF8'),'hex') END FROM " + relation
+        + " ORDER BY ctid LIMIT 1 OFFSET " + str(offset) + ")"
+    )
+
+
 class PostgreSQLAdapter:
     """Small DBMS adapter facade for PostgreSQL syntax and scalar codecs."""
 
@@ -244,6 +262,7 @@ class PostgreSQLAdapter:
     column_list_expression = staticmethod(column_list_expression)
     decode_hex_list = staticmethod(decode_hex_list)
     decode_column_list = staticmethod(decode_column_list)
+    dump_cell_expression = staticmethod(dump_cell_expression)
     quote_identifier = staticmethod(quote_identifier)
     quote_literal = staticmethod(quote_literal)
 
