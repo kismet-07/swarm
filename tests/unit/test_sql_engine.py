@@ -1341,8 +1341,8 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
             return response(candidate, baseline_body if matched else false_body)
 
         range_match = re.search(
-            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)<32 OR "
-            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>126",
+            r"ASCII\(SUBSTRING\((?:COALESCE\(\(.*?\),''\)|\(.*?\)),(\d+),1\)\)<32 OR "
+            r"ASCII\(SUBSTRING\((?:COALESCE\(\(.*?\),''\)|\(.*?\)),(\d+),1\)\)>126",
             payload,
         )
         if range_match:
@@ -1350,7 +1350,7 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
             actual = ord(database[first - 1]) if first == second and first <= len(database) else 0
             return response(candidate, false_body if 32 <= actual <= 126 else baseline_body)
         char_match = re.search(
-            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)(<|>)(\d+)",
+            r"ASCII\(SUBSTRING\((?:COALESCE\(\(.*?\),''\)|\(.*?\)),(\d+),1\)\)(<|>)(\d+)",
             payload,
         )
         if char_match:
