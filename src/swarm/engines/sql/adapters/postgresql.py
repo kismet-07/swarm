@@ -150,7 +150,9 @@ def table_list_expression(schema_name: str, limit: int = 100) -> str:
     return (
         "COALESCE((SELECT string_agg(encode(convert_to(table_name, 'UTF8'), 'hex'), ',' "
         "ORDER BY table_name) FROM (SELECT table_name FROM information_schema.tables "
-        f"WHERE table_schema = {schema} AND table_type IN ('BASE TABLE', 'VIEW') "
+        f"WHERE table_schema = {schema} AND table_schema NOT IN ('information_schema', 'pg_catalog') "
+        "AND table_schema NOT LIKE 'pg_toast%' AND table_schema NOT LIKE 'pg_temp_%' "
+        f"AND table_type IN ('BASE TABLE', 'VIEW') "
         f"ORDER BY table_name LIMIT {limit}) AS swarm_rows), '')"
     )
 
@@ -168,6 +170,8 @@ def column_list_expression(schema_name: str, table_name: str, limit: int = 100) 
         "FROM (SELECT column_name, data_type, ordinal_position "
         "FROM information_schema.columns "
         f"WHERE table_schema = {schema} AND table_name = {table} "
+        "AND table_schema NOT IN ('information_schema', 'pg_catalog') "
+        "AND table_schema NOT LIKE 'pg_toast%' AND table_schema NOT LIKE 'pg_temp_%' "
         f"ORDER BY ordinal_position LIMIT {limit}) AS swarm_rows), '')"
     )
 

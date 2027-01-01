@@ -302,6 +302,7 @@ def test_sqli_explorer_enables_boolean_metadata_but_not_dump(window):
     window._update_sqli_explorer_controls()
 
     assert window.sqli_get_databases_button.isEnabled()
+    assert not window.sqli_get_schemas_button.isEnabled()
     assert window.sqli_get_tables_button.isEnabled()
     assert not window.sqli_dump_button.isEnabled()
 
@@ -331,8 +332,31 @@ def test_postgresql_boolean_channel_enables_current_database_only(window):
     window._update_sqli_explorer_controls()
 
     assert window.sqli_get_databases_button.isEnabled()
+    assert window.sqli_get_schemas_button.isEnabled()
     assert not window.sqli_get_tables_button.isEnabled()
     assert not window.sqli_get_columns_button.isEnabled()
+    assert not window.sqli_dump_button.isEnabled()
+
+    window._sqli_explorer_operation = "schemas"
+    window._display_sqli_metadata({
+        "database_name": "store", "schemas": ["public", "audit"],
+        "tables": [], "columns": [], "evidence": [],
+    })
+    schema = database.child(0)
+    assert schema.data(0, Qt.ItemDataRole.UserRole) == "schema"
+    window.sqli_metadata_tree.setCurrentItem(schema)
+    assert window.sqli_get_tables_button.isEnabled()
+    assert not window.sqli_get_columns_button.isEnabled()
+
+    window._sqli_explorer_operation = "tables"
+    window._display_sqli_metadata({
+        "database_name": "store", "schemas": [], "tables": ["articles"],
+        "columns": [], "evidence": [],
+    })
+    table = schema.child(0)
+    assert table.data(0, Qt.ItemDataRole.UserRole) == "table"
+    window.sqli_metadata_tree.setCurrentItem(table)
+    assert window.sqli_get_columns_button.isEnabled()
     assert not window.sqli_dump_button.isEnabled()
 
 
@@ -1228,7 +1252,7 @@ def test_sqli_workbench_exposes_click_driven_database_explorer(window):
     assert window.sqli_get_tables_button.text() == "Get Tables"
     assert window.sqli_get_columns_button.text() == "Get Columns"
     assert window.sqli_dump_button.text() == "Dump Data"
-    assert window.sqli_metadata_tree.headerItem().text(0) == "Database / Table / Column"
+    assert window.sqli_metadata_tree.headerItem().text(0) == "Database / Schema / Table / Column"
     assert window.sqli_metadata_tree.minimumHeight() >= 160
     assert window.findChild(QFrame, "sqliActionsPanel") is not None
     assert window.findChild(QSplitter, "sqliVerticalWorkspaceSplitter") is not None

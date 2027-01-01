@@ -1,5 +1,7 @@
 """Tests for the isolated SQLi assessment worker."""
 
+import pytest
+
 from swarm.config import Settings
 from swarm.engines.discovery import ParameterCandidate
 from swarm.engines.scanner.engine import ScannerObservation, ScannerResult
@@ -526,12 +528,12 @@ def test_sqli_metadata_worker_uses_generic_boolean_dbms_detection(monkeypatch):
     def fake_enumerate(url, parameter, request, **kwargs):
         captured.update(kwargs)
         return MySQLMetadataResult(
-            database_name="kingdom_gourmet", schemas=("kingdom_gourmet",),
+            database_name="", schemas=("postgres", "kingdom_gourmet"),
             tables=(), columns=(), evidence=({"dbms_profile": "postgresql"},),
             extraction_mode="boolean-postgresql",
         )
 
-    monkeypatch.setattr(sql_engine, "enumerate_boolean_current_database", fake_enumerate)
+    monkeypatch.setattr(sql_engine, "enumerate_postgresql_metadata", fake_enumerate)
     events = queue.Queue()
     scanner_worker.sqli_metadata_process_entry(
         events, Settings().model_dump(mode="python"),
@@ -547,10 +549,71 @@ def test_sqli_metadata_worker_uses_generic_boolean_dbms_detection(monkeypatch):
         except queue.Empty:
             break
     metadata = next(item for item in received if item.get("type") == "metadata_result")
-    assert metadata["database_name"] == "kingdom_gourmet"
+    assert metadata["database_name"] == ""
+    assert metadata["schemas"] == ["postgres", "kingdom_gourmet"]
     assert metadata["extraction_mode"] == "boolean-postgresql"
 
 
+
+
+@pytest.mark.parametrize(
+    ("operation", "database_name", "schema_name", "table_name", "result"),
+    [
+        ("schemas", "swarm_lab", "", "", ("public", "audit")),
+        ("tables", "swarm_lab", "public", "", ("articles", "audit_log")),
+        ("columns", "swarm_lab", "public", "articles", (("id", "bigint"),)),
+    ],
+)
+def test_postgresql_catalog_worker_routes_selected_scope(monkeypatch, operation,
+        database_name, schema_name, table_name, result):
+    import queue
+    from swarm.engines.scanner import engine as scanner_engine
+    from swarm.engines.sql import engine as sql_engine
+    from swarm.engines.sql.engine import SqlMetadataResult
+    from swarm.gui import scanner_worker
+
+    endpoint = "http://127.0.0.1/item.php?id=1"
+    baseline = _response(endpoint, b"<html>record</html>")
+    monkeypatch.setattr(
+        scanner_engine, "fetch_scanner_observation",
+        lambda target, url, settings, cookie=None: baseline,
+    )
+    captured = {}
+
+    def fake_enumerate(url, parameter, request, **kwargs):
+        captured.update(kwargs)
+        return SqlMetadataResult(
+            database_name=database_name,
+            schemas=result if operation == "schemas" else (),
+            tables=result if operation == "tables" else (),
+            columns=result if operation == "columns" else (),
+            evidence=(), extraction_mode="boolean-postgresql",
+        )
+
+    monkeypatch.setattr(sql_engine, "enumerate_postgresql_metadata", fake_enumerate)
+    events = queue.Queue()
+    scanner_worker.sqli_metadata_process_entry(
+        events, Settings().model_dump(mode="python"),
+        "http://127.0.0.1/", endpoint, "id", operation,
+        database_name=database_name, table_name=table_name,
+        boolean_true_suffix="' AND '1'='1",
+        boolean_false_suffix="' AND '1'='2",
+        boolean_dbms="postgresql", schema_name=schema_name,
+    )
+    received = []
+    while True:
+        try:
+            received.append(events.get_nowait())
+        except queue.Empty:
+            break
+    metadata = next(item for item in received if item.get("type") == "metadata_result")
+    assert captured["operation"] == operation
+    assert captured["database_name"] == database_name
+    assert captured["schema_name"] == schema_name
+    assert captured["table_name"] == table_name
+    assert metadata["extraction_mode"] == "boolean-postgresql"
+    completed = next(item for item in received if item.get("type") == "explorer_completed")
+    assert completed["result_count"] == len(result)
 
 def test_sqli_metadata_worker_rejects_non_mysql_union_from_mysql_catalog_path(monkeypatch):
     import queue
