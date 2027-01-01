@@ -117,15 +117,6 @@ def decode_bytea_token(token: str, *, max_bytes: int = _MAX_TEXT_BYTES) -> bytes
     return bytes.fromhex(payload)
 
 
-def _hex_list_expression(query: str, order_by: str, limit: int) -> str:
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _MAX_METADATA_ITEMS:
-        raise ValueError("PostgreSQL metadata limit is outside the supported range.")
-    return (
-        "COALESCE((SELECT string_agg(encode(convert_to(swarm_rows.item, 'UTF8'), 'hex'), ',' "
-        f"ORDER BY swarm_rows.sort_key) FROM ({query} LIMIT {limit}) AS swarm_rows(item, sort_key)), '')"
-    )
-
-
 def database_list_expression(limit: int = 50) -> str:
     """Return a bounded, hex-delimited expression for connectable databases."""
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
