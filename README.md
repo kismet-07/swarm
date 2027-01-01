@@ -721,21 +721,22 @@ The reproducible local PostgreSQL test target is maintained at `tests/integratio
 - [x] Seed known fixtures covering multiple tables, a second schema, NULL, empty strings, duplicate values, Unicode, large text, and binary values.
 - [ ] Build and start the lab on a developer Kali machine.
 - [ ] Verify vulnerable and safe endpoint reachability from SWARM.
-- [~] Add PostgreSQL adapter foundation: identifier/literal quoting, NULL-aware text/BYTEA hex codecs, bounded catalog-expression builders, and strict metadata decoders. The Boolean current-database path is wired into assessment/Explorer; catalog and row extraction remain pending.
+- [x] Add PostgreSQL adapter foundation: identifier/literal quoting, NULL-aware text/BYTEA hex codecs, bounded catalog-expression builders, and strict metadata decoders.
+- [~] Implement PostgreSQL Boolean-blind catalog enumeration for connectable databases, schemas in the application's current database, tables in a selected schema, and columns/types in a selected table. Catalog results use bounded hex expressions and strict UTF-8 decoders; extraction is repeatability-checked and capped by a request budget. Cross-database schema/table enumeration is deliberately rejected because PostgreSQL catalogs are database-local.
 - [~] Add direct SQLi assessment startup diagnostics, visible worker progress, and PostgreSQL quoted-numeric Boolean differential regression coverage. This is not end-to-end PostgreSQL acceptance; lab verification remains pending.
 - [~] Add an extensible Boolean metadata dialect registry and PostgreSQL `current_database()` identification through a repeatable Boolean oracle. Unit regression coverage is added; CI and Kali lab acceptance remain pending.
 - [ ] Implement and independently verify PostgreSQL UNION-based, Boolean-blind, error-based, and time-based assessment/extraction paths.
 - [ ] Integrate PostgreSQL metadata enumeration and bounded selected-row dumping into the SQLi Explorer without changing MySQL behavior.
 - [ ] Record PostgreSQL channel, metadata, and data-dump acceptance results after end-to-end implementation.
 
-See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and the [SQLi DBMS adapter contract](docs/postgresql-adapter-contract.md). The PostgreSQL path now supports verified Boolean-based current-database identification. PostgreSQL catalog enumeration and row dumping are not implemented yet.
+See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and the [SQLi DBMS adapter contract](docs/postgresql-adapter-contract.md). The PostgreSQL path supports verified Boolean-based current-database identification and bounded Boolean-blind catalog enumeration. PostgreSQL row dumping remains disabled until its independent row codec and end-to-end lab validation are complete.
 
 ## Current baseline
 
 - Next active development milestone: **Milestone D.1 — multi-DBMS SQLi adapters**. PostgreSQL is the current integration target, but the architecture must support additional DBMS without vendor-specific branches in shared transport/verification code.
 
 - Development branch: `feature/postgresql-adapter` (draft PR #14; not merged).
-- The Boolean detection-predicate registry covers MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2. Current-database scalar extraction is enabled for MySQL and PostgreSQL only. A separate capability registry gates catalog and dump executors per DBMS; unsupported PostgreSQL catalog/dump actions remain disabled. Additional metadata profiles and executors will be added only after dialect-specific tests and isolated lab verification.
+- The Boolean detection-predicate registry covers MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2. Current-database scalar extraction and bounded Boolean catalog enumeration are enabled for MySQL and PostgreSQL only. PostgreSQL catalog access is limited to the application's current database for schemas/tables/columns; PostgreSQL dump remains disabled. A separate capability registry gates each executor per DBMS.
 - Latest CI and operator acceptance status must be refreshed from the current PR head before claiming completion.
 - Operator-verified Kali/lab acceptance: Mutillidae UNION dump (10 columns, complete and non-duplicated); FVGFL `news` dump (8 columns); FVGFL `content` dump (2 columns).
 - PostgreSQL `store` was initially mistaken for MySQL by the operator. It must be tracked as PostgreSQL; only current-database identification is implemented in this slice, not PostgreSQL catalog enumeration or row dumping.
