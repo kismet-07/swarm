@@ -717,24 +717,26 @@ def sqli_metadata_process_entry(
             and boolean_true_suffix.isascii() and boolean_false_suffix.isascii()
             and not any(ord(ch) < 0x20 for ch in boolean_true_suffix + boolean_false_suffix)
         )
-        mysql_union_ready = union_ready and boolean_dbms == "mysql"
-        error_ready = error_dbms == "mysql"
-        if not mysql_union_ready and not boolean_ready and not error_ready:
+        from swarm.engines.sql.dbms import get_extraction_capabilities
+
+        capabilities = get_extraction_capabilities(boolean_dbms)
+        union_catalog_ready = union_ready and capabilities.union_catalog
+        boolean_current_ready = boolean_ready and capabilities.boolean_current_database
+        boolean_catalog_ready = boolean_ready and capabilities.boolean_catalog
+        error_ready = error_dbms is not None and capabilities.error_current_database
+        if not union_catalog_ready and not boolean_current_ready and not error_ready:
             raise ValueError(
                 "The explorer worker requires a verified channel supported by the selected DBMS adapter."
             )
-        if error_ready and not mysql_union_ready and not boolean_ready and operation != "databases":
+        catalog_ready = union_catalog_ready or boolean_catalog_ready
+        if operation in {"tables", "columns"} and not catalog_ready:
             raise ValueError(
-                "The verified MySQL error channel supports current-database identification only."
+                "The selected DBMS adapter does not provide table/column catalog extraction for this channel."
             )
-        if operation == "dump" and not mysql_union_ready and not (boolean_ready and boolean_dbms == "mysql"):
-            raise ValueError("Dump Data requires a verified MySQL UNION or Boolean dump adapter.")
-        if operation in {"tables", "columns"} and not mysql_union_ready and not (
-            boolean_ready and boolean_dbms == "mysql"
+        if operation == "dump" and not (
+            union_catalog_ready or (boolean_ready and capabilities.boolean_dump)
         ):
-            raise ValueError(
-                "The selected DBMS currently supports current-database identification only through this channel."
-            )
+            raise ValueError("Dump Data requires a verified DBMS adapter with a bounded dump implementation.")
 
         event_queue.put({
             "type": "sqli_stage",
@@ -786,17 +788,17 @@ def sqli_metadata_process_entry(
         else:
             if operation not in {"databases", "tables", "columns"}:
                 raise ValueError("Unsupported SQLi explorer operation.")
-            if error_ready and not mysql_union_ready and not boolean_ready:
+            if error_ready and not union_catalog_ready and not boolean_catalog_ready:
                 if operation != "databases":
-                    raise ValueError("The verified MySQL error channel supports current-database identification only.")
+                    raise ValueError("The verified DBMS error channel supports current-database identification only.")
                 from swarm.engines.sql.engine import enumerate_mysql_error_database
                 result = enumerate_mysql_error_database(
                     endpoint_url, parameter, request, baseline=baseline,
                     probe_callback=report_probe,
                 )
-            elif boolean_ready and boolean_dbms != "mysql":
+            elif boolean_current_ready and not boolean_catalog_ready and not union_catalog_ready:
                 if operation != "databases":
-                    raise ValueError("This DBMS currently supports current-database identification only through Boolean extraction.")
+                    raise ValueError("This DBMS adapter currently supports current-database identification only through Boolean extraction.")
                 from swarm.engines.sql.engine import enumerate_boolean_current_database
                 result = enumerate_boolean_current_database(
                     endpoint_url, parameter, request, baseline=baseline,
@@ -804,7 +806,7 @@ def sqli_metadata_process_entry(
                     boolean_false_suffix=boolean_false_suffix,
                     probe_callback=report_probe,
                 )
-            else:
+            elif union_catalog_ready or boolean_catalog_ready:
                 result = enumerate_mysql_metadata(
                     endpoint_url, parameter, request,
                     union_columns=union_columns, union_quote_style=union_quote_style,
