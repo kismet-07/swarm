@@ -475,6 +475,9 @@ def test_selected_finding_context_reads_union_shape_from_persisted_evidence(wind
             "parameter": "q",
             "database_name": "",
             "union_columns": 20,
+            "dbms": "PostgreSQL",
+            "boolean_true_suffix": "' AND '1'='1",
+            "boolean_false_suffix": "' AND '1'='2",
         },
     }
     with window.database.sessions.begin() as session:
@@ -486,6 +489,9 @@ def test_selected_finding_context_reads_union_shape_from_persisted_evidence(wind
     context = window._selected_finding_context(0)
     assert context is not None
     assert context["union_columns"] == "20"
+    assert context["dbms"] == "postgresql"
+    assert context["boolean_true_suffix"] == "' AND '1'='1"
+    assert context["boolean_false_suffix"] == "' AND '1'='2"
 
 
 def test_sqli_workbench_has_editable_get_post_request_context(window):
