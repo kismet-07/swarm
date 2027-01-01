@@ -252,13 +252,6 @@ def scanner_process_entry(
                                 target, candidate_url, detection_settings, cookie_header
                             )
 
-                        original_value = next(
-                            (item_value for item_name, item_value in parse_qsl(
-                                urlsplit(url).query, keep_blank_values=True
-                            ) if item_name == parameter),
-                            "",
-                        )
-
                         def report_get_probe(technique, payload, repetition, status):
                             event_queue.put({
                                 "type": "detection_probe", "technique": technique,
