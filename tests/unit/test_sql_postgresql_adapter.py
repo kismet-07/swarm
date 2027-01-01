@@ -156,7 +156,7 @@ def test_dump_cell_expression_rejects_invalid_offset_and_identifiers():
     with pytest.raises(ValueError):
         dump_cell_expression("public", "lab_accounts", "id", True)
     with pytest.raises(ValueError):
-        dump_cell_expression("public", "lab_accounts", "bad\\x00name", 0)
+        dump_cell_expression("public", "lab_accounts", "bad\x00name", 0)
 
 
 def test_column_metadata_decoding_is_strict_and_ordered():
