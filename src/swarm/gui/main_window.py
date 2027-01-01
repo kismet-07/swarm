@@ -1105,6 +1105,7 @@ class MainWindow(QMainWindow):
         selected_column_count = len(self._selected_sqli_columns(item)) if item is not None else 0
         has_valid_column_selection = 1 <= selected_column_count <= 100
         union_ready = ready and self._verified_union_column_count(context) is not None
+        mysql_union_ready = union_ready and context.get("dbms") == "mysql"
         boolean_ready = (
             ready and isinstance(context.get("boolean_true_suffix"), str)
             and bool(context.get("boolean_true_suffix"))
@@ -1112,9 +1113,9 @@ class MainWindow(QMainWindow):
             and bool(context.get("boolean_false_suffix"))
         )
         error_ready = ready and context.get("error_dbms") == "mysql"
-        metadata_ready = union_ready or boolean_ready or error_ready
+        metadata_ready = mysql_union_ready or boolean_ready or error_ready
         self.sqli_get_databases_button.setEnabled(metadata_ready)
-        mysql_metadata_ready = union_ready or (boolean_ready and context.get("dbms") == "mysql")
+        mysql_metadata_ready = mysql_union_ready or (boolean_ready and context.get("dbms") == "mysql")
         self.sqli_get_tables_button.setEnabled(mysql_metadata_ready and kind == "database")
         self.sqli_get_columns_button.setEnabled(mysql_metadata_ready and kind == "table")
         self.sqli_dump_button.setEnabled((union_ready or (boolean_ready and context.get("dbms") == "mysql")) and kind == "table" and has_valid_column_selection)
@@ -1179,15 +1180,20 @@ class MainWindow(QMainWindow):
             )
             error_dbms = context.get("error_dbms") if context.get("error_dbms") == "mysql" else ""
             error_ready = bool(error_dbms)
-            if union_columns is None and not boolean_ready and not error_ready:
+            mysql_union_ready = union_columns is not None and context.get("dbms") == "mysql"
+            if not mysql_union_ready and not boolean_ready and not error_ready:
                 raise ValueError(
-                    "This finding has neither a verified UNION, Boolean, nor MySQL error extraction channel. "
-                    "Database identification is unavailable."
+                    "This finding has no verified extraction channel supported by the selected DBMS adapter."
                 )
             if error_ready and union_columns is None and not boolean_ready and operation != "databases":
                 raise ValueError("The verified MySQL error channel supports current-database identification only.")
-            if operation == "dump" and union_columns is None and not (boolean_ready and context.get("dbms") == "mysql"):
-                raise ValueError("Dump Data requires a verified UNION or repeatable MySQL Boolean extraction channel.")
+            mysql_metadata_ready = mysql_union_ready or (
+                boolean_ready and context.get("dbms") == "mysql"
+            )
+            if operation in {"tables", "columns", "dump"} and not mysql_metadata_ready:
+                raise ValueError(
+                    "The selected DBMS/channel currently supports current-database identification only."
+                )
             if self.sqli_method.currentText() != "GET":
                 raise ValueError("The database explorer currently requires a discovered GET query parameter.")
             parts = urlsplit(endpoint)
