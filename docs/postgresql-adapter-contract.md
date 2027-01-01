@@ -64,9 +64,17 @@ values or truncate a result.
 
 ## Current implementation boundary
 
-The first PostgreSQL adapter slice provides safe identifier/literal quoting,
+The PostgreSQL adapter foundation provides safe identifier/literal quoting,
 NULL-aware text/BYTEA codecs, bounded catalog-expression builders, and strict
-metadata decoders. It is a tested foundation only. It does **not** yet provide
-end-to-end UNION, Boolean-blind, error-based or time-based extraction, Explorer
-worker integration, or PostgreSQL data dumping. Those capabilities remain
-unavailable until their channel-specific evidence and integration tests pass.
+metadata decoders. The shared Boolean scalar reader now has a dialect-profile
+registry and can identify a DBMS and recover its current database name when a
+repeatable Boolean oracle is verified. Registered profiles currently cover
+MySQL, PostgreSQL, Microsoft SQL Server, and Oracle.
+
+This does **not** mean PostgreSQL catalog enumeration or data dumping is
+complete. PostgreSQL database/schema/table/column catalog extraction through
+UNION, Boolean-blind catalog extraction, and PostgreSQL row dumping still
+require adapter-specific implementation and integration tests. New DBMS support
+must be added as a profile/adapter with its own syntax, codecs, bounds, and lab
+coverage; do not add vendor conditionals throughout the shared transport or
+verification engine.
