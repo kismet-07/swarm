@@ -2213,6 +2213,29 @@ def test_database_metadata_evidence_accepts_other_dbms_named_marker():
     assert _valid_dbms_database_metadata_evidence(evidence)
 
 
+def test_postgresql_boolean_database_metadata_evidence_accepts_decoded_identifier():
+    evidence = {
+        "detection": "dbms_database_metadata",
+        "technique": "boolean_blind_metadata",
+        "dbms": "postgresql",
+        "database_name": "swarm_test",
+        "payload_values_stored": False,
+    }
+    assert _valid_dbms_database_metadata_evidence(evidence)
+
+
+def test_postgresql_boolean_database_metadata_rejects_marker_or_invalid_identifier():
+    base = {
+        "detection": "dbms_database_metadata",
+        "technique": "boolean_blind_metadata",
+        "dbms": "postgresql",
+        "database_name": "swarm_test",
+        "payload_values_stored": False,
+    }
+    assert not _valid_dbms_database_metadata_evidence({**base, "metadata_marker": "named_result_marker"})
+    assert not _valid_dbms_database_metadata_evidence({**base, "database_name": "bad/name"})
+
+
 
 def test_sqli_explorer_enables_dump_after_boolean_mysql_columns_are_selected(window):
     from PySide6.QtCore import Qt
