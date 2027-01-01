@@ -549,15 +549,16 @@ class MainWindow(QMainWindow):
         self.sqli_assess_button.setObjectName("primaryButton")
         self.sqli_assess_button.clicked.connect(self._handle_sqli_assess_button)
         self.sqli_get_databases_button = QPushButton("Get Databases")
+        self.sqli_get_schemas_button = QPushButton("Get Schemas")
         self.sqli_get_tables_button = QPushButton("Get Tables")
         self.sqli_get_columns_button = QPushButton("Get Columns")
         self.sqli_dump_button = QPushButton("Dump Data")
         self.sqli_clear_button = QPushButton("Clear")
-        for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
+        for button in (self.sqli_get_databases_button, self.sqli_get_schemas_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setObjectName("secondaryButton")
             button.setMinimumWidth(82)
         self.sqli_clear_button.setObjectName("secondaryButton")
-        for button in (self.sqli_assess_button, self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
+        for button in (self.sqli_assess_button, self.sqli_get_databases_button, self.sqli_get_schemas_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             toolbar.addWidget(button, 1)
         toolbar.addWidget(self.sqli_clear_button)
         actions_layout.addLayout(toolbar)
@@ -618,13 +619,14 @@ class MainWindow(QMainWindow):
         workspace_splitter.setStretchFactor(1, 5)
         workspace_splitter.setSizes([360, 850])
         self.sqli_get_databases_button.clicked.connect(lambda: self._start_sqli_explorer("databases"))
+        self.sqli_get_schemas_button.clicked.connect(lambda: self._start_sqli_explorer("schemas"))
         self.sqli_get_tables_button.clicked.connect(lambda: self._start_sqli_explorer("tables"))
         self.sqli_get_columns_button.clicked.connect(lambda: self._start_sqli_explorer("columns"))
         self.sqli_dump_button.clicked.connect(lambda: self._start_sqli_explorer("dump"))
         self.sqli_clear_button.clicked.connect(self._clear_sqli_request)
         self.sqli_url.textChanged.connect(lambda _value: self._update_sqli_explorer_controls())
         self.sqli_parameter.textChanged.connect(lambda _value: self._update_sqli_explorer_controls())
-        for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
+        for button in (self.sqli_get_databases_button, self.sqli_get_schemas_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setEnabled(False)
         data_panel = QFrame()
         data_panel.setObjectName("contentCard")
@@ -1127,7 +1129,15 @@ class MainWindow(QMainWindow):
         catalog_ready = union_catalog_ready or boolean_catalog_ready
         metadata_ready = union_catalog_ready or boolean_current_ready or boolean_catalog_ready or error_ready
         self.sqli_get_databases_button.setEnabled(metadata_ready)
-        self.sqli_get_tables_button.setEnabled(catalog_ready and kind == "database")
+        self.sqli_get_schemas_button.setEnabled(
+            catalog_ready and capabilities.metadata_adapter == "postgresql" and kind == "database"
+        )
+        self.sqli_get_tables_button.setEnabled(
+            catalog_ready and (
+                (capabilities.metadata_adapter == "postgresql" and kind == "schema")
+                or (capabilities.metadata_adapter == "mysql" and kind == "database")
+            )
+        )
         self.sqli_get_columns_button.setEnabled(catalog_ready and kind == "table")
         dump_ready = capabilities.dump_adapter is not None and (
             union_catalog_ready or (boolean_ready and capabilities.boolean_dump)
@@ -1157,12 +1167,27 @@ class MainWindow(QMainWindow):
             node_kind = "table"
             node_value = str(item.data(0, Qt.ItemDataRole.UserRole + 1) or "") if item else ""
         database_name = node_value if node_kind == "database" else ""
+        schema_name = node_value if node_kind == "schema" else ""
         table_name = node_value if node_kind == "table" else ""
-        if operation in {"columns", "dump"} and item is not None and node_kind == "table":
+        if node_kind == "schema" and item is not None:
             parent = item.parent()
             database_name = str(parent.data(0, Qt.ItemDataRole.UserRole + 1) or "") if parent else ""
-        if operation == "tables" and node_kind != "database":
+        if node_kind == "table" and item is not None:
+            parent = item.parent()
+            if parent is not None and parent.data(0, Qt.ItemDataRole.UserRole) == "schema":
+                schema_name = str(parent.data(0, Qt.ItemDataRole.UserRole + 1) or "")
+                database_parent = parent.parent()
+                database_name = str(database_parent.data(0, Qt.ItemDataRole.UserRole + 1) or "") if database_parent else ""
+            else:
+                database_name = str(parent.data(0, Qt.ItemDataRole.UserRole + 1) or "") if parent else ""
+        if operation == "schemas" and node_kind != "database":
             self.sqli_result.setText("Select a database in the explorer tree first.")
+            return
+        if operation == "tables" and not (
+            (context.get("dbms") == "postgresql" and node_kind == "schema")
+            or (context.get("dbms") != "postgresql" and node_kind == "database")
+        ):
+            self.sqli_result.setText("Select a schema (PostgreSQL) or database (MySQL) in the explorer tree first.")
             return
         if operation in {"columns", "dump"} and node_kind != "table":
             self.sqli_result.setText("Select a table in the explorer tree first.")
@@ -1212,7 +1237,7 @@ class MainWindow(QMainWindow):
                     "This finding has no verified extraction channel supported by the selected DBMS adapter."
                 )
             catalog_ready = union_catalog_ready or boolean_catalog_ready
-            if operation in {"tables", "columns"} and not catalog_ready:
+            if operation in {"schemas", "tables", "columns"} and not catalog_ready:
                 raise ValueError(
                     "The selected DBMS adapter does not provide table/column catalog extraction for this channel."
                 )
@@ -1273,7 +1298,7 @@ class MainWindow(QMainWindow):
             args=(self._scan_queue, self.settings.model_dump(mode="python"), target_url, endpoint, parameter,
                   operation, database_name, table_name, selected_columns, credential_receiver,
                   self._verified_union_column_count(context), self._verified_union_quote_style(context),
-                  boolean_true_suffix, boolean_false_suffix, context.get("dbms"), error_dbms),
+                  boolean_true_suffix, boolean_false_suffix, context.get("dbms"), error_dbms, schema_name),
             name="swarm-sqli-database-explorer", daemon=True,
         )
         self.sqli_activity.append(f"EXPLORER · Starting {operation} enumeration for {scope}...")
@@ -1286,10 +1311,11 @@ class MainWindow(QMainWindow):
                 "EXPLORER · Channel: repeatably verified Boolean-blind extraction; any data dump is bounded to 10 rows."
             )
         self.sqli_metadata_tree.setEnabled(False)
-        for button in (self.sqli_get_databases_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
+        for button in (self.sqli_get_databases_button, self.sqli_get_schemas_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
             button.setEnabled(False)
         busy_button, busy_label = {
             "databases": (self.sqli_get_databases_button, "Get Databases"),
+            "schemas": (self.sqli_get_schemas_button, "Get Schemas"),
             "tables": (self.sqli_get_tables_button, "Get Tables"),
             "columns": (self.sqli_get_columns_button, "Get Columns"),
             "dump": (self.sqli_dump_button, "Get Data"),
@@ -1334,24 +1360,33 @@ class MainWindow(QMainWindow):
             for name in schemas:
                 if not isinstance(name, str) or not name or len(name) > 128:
                     raise ValueError("Invalid database name.")
-                node = QTreeWidgetItem([name, "DATABASE / SCHEMA"])
+                node = QTreeWidgetItem([name, "DATABASE"])
                 node.setData(0, Qt.ItemDataRole.UserRole, "database")
                 node.setData(0, Qt.ItemDataRole.UserRole + 1, name)
                 self.sqli_metadata_tree.addTopLevelItem(node)
             self.sqli_metadata_tree.expandAll()
-            self.sqli_result.setText(f"Database discovery complete: {len(schemas)} visible databases/schemas.")
+            self.sqli_result.setText(f"Database discovery complete: {len(schemas)} visible databases.")
+        elif operation == "schemas":
+            selected, kind, database_name = self._selected_sqli_tree_node()
+            if kind != "database" or selected is None:
+                raise ValueError("Selected database context changed during schema enumeration.")
+            for index in range(selected.childCount() - 1, -1, -1):
+                selected.removeChild(selected.child(index))
+            for name in schemas:
+                if not isinstance(name, str) or not name or len(name) > 128:
+                    raise ValueError("Invalid schema name.")
+                child = QTreeWidgetItem([name, "SCHEMA"])
+                child.setData(0, Qt.ItemDataRole.UserRole, "schema")
+                child.setData(0, Qt.ItemDataRole.UserRole + 1, name)
+                selected.addChild(child)
+            selected.setExpanded(True)
+            self.sqli_result.setText(f"Schema discovery complete: {len(schemas)} schemas in {database_name}.")
         elif operation == "tables":
             selected, kind, selected_name = self._selected_sqli_tree_node()
-            database_name = selected_name if kind == "database" else database
-            parent = selected if kind == "database" else None
-            if parent is None:
-                matches = self.sqli_metadata_tree.findItems(database_name, Qt.MatchFlag.MatchExactly, 0)
-                parent = next((node for node in matches if node.data(0, Qt.ItemDataRole.UserRole) == "database"), None)
-            if parent is None:
-                parent = QTreeWidgetItem([database_name, "DATABASE / SCHEMA"])
-                parent.setData(0, Qt.ItemDataRole.UserRole, "database")
-                parent.setData(0, Qt.ItemDataRole.UserRole + 1, database_name)
-                self.sqli_metadata_tree.addTopLevelItem(parent)
+            parent = selected
+            if parent is None or kind not in {"database", "schema"}:
+                raise ValueError("Selected database/schema context changed during table enumeration.")
+            parent_label = selected_name
             for index in range(parent.childCount() - 1, -1, -1):
                 parent.removeChild(parent.child(index))
             for name in tables:
@@ -1362,7 +1397,7 @@ class MainWindow(QMainWindow):
                 child.setData(0, Qt.ItemDataRole.UserRole + 1, name)
                 parent.addChild(child)
             parent.setExpanded(True)
-            self.sqli_result.setText(f"Table discovery complete: {len(tables)} tables in {database_name}.")
+            self.sqli_result.setText(f"Table discovery complete: {len(tables)} tables under {parent_label}.")
         elif operation == "columns":
             selected, kind, table_name = self._selected_sqli_tree_node()
             if kind != "table" or selected is None:
