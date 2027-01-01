@@ -735,7 +735,7 @@ See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and 
 - Next active development milestone: **Milestone D.1 — multi-DBMS SQLi adapters**. PostgreSQL is the current integration target, but the architecture must support additional DBMS without vendor-specific branches in shared transport/verification code.
 
 - Development branch: `feature/postgresql-adapter` (draft PR #14; not merged).
-- The Boolean metadata dialect registry currently enables MySQL and PostgreSQL current-database expressions. A separate capability registry gates catalog and dump executors per DBMS; unsupported PostgreSQL catalog/dump actions remain disabled. Additional DBMS profiles and executors will be added only after dialect-specific tests and isolated lab verification.
+- The Boolean detection-predicate registry covers MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2. Current-database scalar extraction is enabled for MySQL and PostgreSQL only. A separate capability registry gates catalog and dump executors per DBMS; unsupported PostgreSQL catalog/dump actions remain disabled. Additional metadata profiles and executors will be added only after dialect-specific tests and isolated lab verification.
 - Latest CI and operator acceptance status must be refreshed from the current PR head before claiming completion.
 - Operator-verified Kali/lab acceptance: Mutillidae UNION dump (10 columns, complete and non-duplicated); FVGFL `news` dump (8 columns); FVGFL `content` dump (2 columns).
 - PostgreSQL `store` was initially mistaken for MySQL by the operator. It must be tracked as PostgreSQL; only current-database identification is implemented in this slice, not PostgreSQL catalog enumeration or row dumping.
