@@ -756,7 +756,9 @@ def sqli_metadata_process_entry(
             explorer_requests += 1
             observation = fetch_scanner_observation(target, candidate_url, settings, cookie_header)
             if observation.status_code in blocked_statuses:
-                raise ValueError(
+                # Do not let the dialect-probing loop interpret a transport or
+                # security-control block as an unsupported SQL expression.
+                raise RuntimeError(
                     f"Explorer stopped immediately after HTTP {observation.status_code}; "
                     "the endpoint or an upstream security control blocked an enumeration request."
                 )
