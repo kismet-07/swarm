@@ -725,9 +725,9 @@ The reproducible local PostgreSQL test target is maintained at `tests/integratio
 - [~] Implement PostgreSQL Boolean-blind catalog enumeration for connectable databases, schemas in the application's current database, tables in a selected schema, and columns/types in a selected table. Catalog results use bounded hex expressions and strict UTF-8 decoders; extraction is repeatability-checked and capped by a request budget. Cross-database schema/table enumeration is deliberately rejected because PostgreSQL catalogs are database-local.
 - [~] Add direct SQLi assessment startup diagnostics, visible worker progress, and PostgreSQL quoted-numeric Boolean differential regression coverage. This is not end-to-end PostgreSQL acceptance; lab verification remains pending.
 - [~] Add an extensible Boolean metadata dialect registry and PostgreSQL `current_database()` identification through a repeatable Boolean oracle. Unit regression coverage is added; CI and Kali lab acceptance remain pending.
-- [ ] Implement and independently verify PostgreSQL UNION-based, Boolean-blind, error-based, and time-based assessment/extraction paths.
-- [ ] Integrate PostgreSQL metadata enumeration and bounded selected-row dumping into the SQLi Explorer without changing MySQL behavior.
-- [ ] Record PostgreSQL channel, metadata, and data-dump acceptance results after end-to-end implementation.
+- [ ] Implement and independently verify PostgreSQL UNION-based, error-based, and time-based extraction paths.
+- [ ] Implement bounded PostgreSQL selected-row dumping with NULL/empty/Unicode/BYTEA preservation; keep the Dump Data control disabled until this path passes independent lab validation.
+- [ ] Record PostgreSQL catalog and data-dump acceptance results after end-to-end lab verification.
 
 See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and the [SQLi DBMS adapter contract](docs/postgresql-adapter-contract.md). The PostgreSQL path supports verified Boolean-based current-database identification and bounded Boolean-blind catalog enumeration. PostgreSQL row dumping remains disabled until its independent row codec and end-to-end lab validation are complete.
 
@@ -735,7 +735,7 @@ See [PostgreSQL lab instructions](tests/integration/postgres_lab/README.md) and 
 
 - Next active development milestone: **Milestone D.1 — multi-DBMS SQLi adapters**. PostgreSQL is the current integration target, but the architecture must support additional DBMS without vendor-specific branches in shared transport/verification code.
 
-- Development branch: `feature/postgresql-adapter` (draft PR #14; not merged).
+- PostgreSQL foundation: `feature/postgresql-adapter` (draft PR #14; not merged). Parameter-discovery and telemetry baseline: `feature/unlinked-parameter-discovery` (draft PR #15; not merged). PostgreSQL catalog implementation: `feature/postgresql-catalog-enumeration` (draft PR #16, based on PR #15; not merged).
 - The Boolean detection-predicate registry covers MySQL, PostgreSQL, Microsoft SQL Server, Oracle, SQLite, and IBM Db2. Current-database scalar extraction and bounded Boolean catalog enumeration are enabled for MySQL and PostgreSQL only. PostgreSQL catalog access is limited to the application's current database for schemas/tables/columns; PostgreSQL dump remains disabled. A separate capability registry gates each executor per DBMS.
 - Latest CI and operator acceptance status must be refreshed from the current PR head before claiming completion.
 - Operator-verified Kali/lab acceptance: Mutillidae UNION dump (10 columns, complete and non-duplicated); FVGFL `news` dump (8 columns); FVGFL `content` dump (2 columns).
