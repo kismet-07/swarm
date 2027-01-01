@@ -1379,6 +1379,7 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
 
 
 def test_assessment_does_not_create_metadata_finding_when_boolean_extraction_is_nonrepeatable():
+    import json
     from collections import defaultdict
     from urllib.parse import parse_qs, unquote_plus, urlsplit
 
