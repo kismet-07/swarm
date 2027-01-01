@@ -79,6 +79,38 @@ def get_boolean_metadata_profiles() -> tuple[BooleanMetadataProfile, ...]:
     """Return registered dialect profiles in deterministic detection order."""
     return _BOOLEAN_METADATA_PROFILES
 
+
+@dataclass(frozen=True, slots=True)
+class DbmsExtractionCapabilities:
+    """Explicitly verified extraction capabilities for one DBMS adapter."""
+
+    union_catalog: bool = False
+    boolean_current_database: bool = False
+    boolean_catalog: bool = False
+    boolean_dump: bool = False
+    error_current_database: bool = False
+
+
+_EXTRACTION_CAPABILITIES = {
+    "mysql": DbmsExtractionCapabilities(
+        union_catalog=True,
+        boolean_current_database=True,
+        boolean_catalog=True,
+        boolean_dump=True,
+        error_current_database=True,
+    ),
+    "postgresql": DbmsExtractionCapabilities(
+        boolean_current_database=True,
+    ),
+}
+
+
+def get_extraction_capabilities(dbms: str | None) -> DbmsExtractionCapabilities:
+    """Return only capabilities explicitly implemented for the requested DBMS."""
+    if not isinstance(dbms, str):
+        return DbmsExtractionCapabilities()
+    return _EXTRACTION_CAPABILITIES.get(dbms, DbmsExtractionCapabilities())
+
 @dataclass(frozen=True, slots=True)
 class DbmsFingerprint:
     key: str | None
