@@ -165,7 +165,7 @@ def column_list_expression(schema_name: str, table_name: str, limit: int = 100) 
     # Compact catalog expression: attnum > 0 excludes system columns; the
     # explicit dropped-column check preserves correct visible ordinal order.
     return (
-        "(SELECT string_agg(encode(attname::bytea,'hex')||':'||"
+        "(SELECT string_agg(encode(convert_to(attname,'UTF8'),'hex')||':'||"
         "atttypid::regtype,',' ORDER BY attnum) FROM pg_attribute "
         f"WHERE attrelid={relation}::regclass AND attnum>0 AND NOT attisdropped)"
     )
