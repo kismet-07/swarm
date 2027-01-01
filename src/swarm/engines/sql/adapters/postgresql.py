@@ -124,7 +124,7 @@ def database_list_expression(limit: int = 50) -> str:
     return (
         "COALESCE((SELECT string_agg(encode(convert_to(datname, 'UTF8'), 'hex'), ',' "
         "ORDER BY datname) FROM (SELECT datname FROM pg_catalog.pg_database "
-        "WHERE datistemplate IS FALSE AND datallowconn IS TRUE "
+        "WHERE datistemplate IS FALSE AND datallowconn IS TRUE AND has_database_privilege(datname, 'CONNECT') "
         f"ORDER BY datname LIMIT {limit}) AS swarm_rows), '')"
     )
 
