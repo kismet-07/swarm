@@ -870,15 +870,15 @@ def run_website_scan(
                 queued.add(candidate.url)
                 queue.append((candidate.url, depth + 1))
 
-        # Probe a small, bounded set of common query names on each reachable
-        # HTML route. This finds unlinked-but-reachable parameterized endpoints
-        # without assuming that any particular parameter (such as id) exists.
+        # Probe a small, bounded set of common query names on the entry URL only.
+        # This finds unlinked parameters on the supplied target without creating
+        # speculative query variants for every route discovered during the crawl.
         # These are baseline discovery requests only; Worker 2 performs SQLi
         # assessment after Worker 1 has completed its crawl.
         has_linked_query_endpoint = any(
             bool(urlsplit(candidate.url).query) for candidate in document.links
         )
-        if (parameter_guesses < _MAX_PARAMETER_GUESSES
+        if (url == initial_url and parameter_guesses < _MAX_PARAMETER_GUESSES
                 and not urlsplit(url).query and not has_linked_query_endpoint):
             parts = urlsplit(url)
             existing_pairs = parse_qsl(
