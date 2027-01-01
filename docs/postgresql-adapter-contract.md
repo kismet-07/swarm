@@ -77,11 +77,13 @@ even if a generic detection technique succeeds. Additional metadata profiles
 and executors must remain disabled until their dialect expressions pass
 dedicated tests and an isolated integration lab.
 
-The current Boolean scalar reader is limited to printable ASCII database
-identifiers. PostgreSQL identifiers containing non-ASCII characters require a
-byte/hex scalar codec before that edge case can be considered supported. The
-shared reader also applies one total request budget across all attempted DBMS
-profiles, rather than granting each profile a fresh budget.
+The assessment-time current-database scalar reader is limited to printable
+ASCII database identifiers. PostgreSQL catalog enumeration avoids that
+limitation for catalog names by extracting adapter-generated hexadecimal ASCII
+tokens and decoding the original UTF-8 names strictly. The shared assessment
+reader applies one total request budget across attempted DBMS profiles. Each
+Explorer catalog operation separately applies its own bounded Boolean request
+budget and encoded-result ceiling.
 
 ## PostgreSQL catalog implementation boundary
 
