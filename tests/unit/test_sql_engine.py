@@ -1434,7 +1434,8 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
     )
 
     assert result.extraction_mode == "boolean-postgresql"
-    assert expressions
+    assert len(expressions) == 2
+    assert expressions[0] == expressions[1]
     if expected_field == "columns":
         assert result.columns == (("id", "bigint"), ("title", "text"))
     else:
