@@ -1412,7 +1412,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
 
         def scalar(expression, max_length, length_function, substring_function):
             expressions.append(expression)
-            if "pg_catalog.pg_database" in expression:
+            if "FROM pg_database" in expression:
                 return values["databases"]
             if "information_schema.schemata" in expression:
                 return values["schemas"]
