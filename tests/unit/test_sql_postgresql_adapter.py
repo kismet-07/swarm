@@ -19,7 +19,7 @@ from swarm.engines.sql.adapters.postgresql import (
 def test_text_token_preserves_null_empty_and_unicode():
     assert decode_text_token("N") is None
     assert decode_text_token("V") == ""
-    assert decode_text_token("V" + "43656275c2b920e697a5e69cace8aa9e") == "Cebu · 日本語"
+    assert decode_text_token("V" + "4365627520c2b720e697a5e69cace8aa9e") == "Cebu · 日本語"
 
 
 def test_bytea_token_preserves_null_empty_and_arbitrary_bytes():
