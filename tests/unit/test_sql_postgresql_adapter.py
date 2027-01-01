@@ -67,8 +67,10 @@ def test_identifier_and_literal_quoting():
 
 
 def test_metadata_expressions_are_bounded_and_escape_selected_schema():
-    assert "pg_catalog.pg_database" in database_list_expression()
-    assert "has_database_privilege(datname, 'CONNECT')" in database_list_expression()
+    database_expression = database_list_expression()
+    assert "FROM pg_database" in database_expression
+    assert "has_database_privilege(datname,'CONNECT')" in database_expression
+    assert "LIMIT 10" in database_expression
     assert "information_schema.schemata" in schema_list_expression()
     expression = table_list_expression("owner's schema")
     assert "owner''s schema" in expression
@@ -82,6 +84,17 @@ def test_metadata_expressions_are_bounded_and_escape_selected_schema():
         database_list_expression(51)
     with pytest.raises(ValueError):
         table_list_expression("public", 101)
+
+
+def test_postgresql_database_catalog_predicate_fits_legacy_lab_input_bound():
+    expression = database_list_expression(10)
+    predicate = (
+        "1' AND (ASCII(SUBSTRING(COALESCE((" + expression
+        + "),''),1,1))>109)-- "
+    )
+    # Older local lab images rejected id values longer than 256 bytes.
+    # Keep the first Boolean scalar predicate within that compatibility bound.
+    assert len(predicate.encode("ascii")) <= 256
 
 
 def test_hex_metadata_decoding_preserves_duplicates_and_unicode():
