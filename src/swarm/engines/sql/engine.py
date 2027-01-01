@@ -2065,7 +2065,7 @@ def _generic_boolean_scalar_extractor(
             raise ValueError("Boolean metadata scalar exceeded its length bound.")
         output = []
         for position in range(1, low + 1):
-            char_expr = f"ASCII({substring_function}(COALESCE(({expression}),''),{position},1))"
+            char_expr = f"ASCII({substring_function}(({expression}),{position},1))"
             lo, hi = 32, 126
             while lo < hi:
                 middle = (lo + hi) // 2
