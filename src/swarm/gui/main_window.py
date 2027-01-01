@@ -84,12 +84,17 @@ def _valid_dbms_database_metadata_evidence(evidence: dict) -> bool:
             return "metadata_marker" not in evidence
         return False
     if dbms in {"postgresql", "microsoft_sql_server", "oracle", "ibm_db2"}:
-        return (
-            technique == "current_database"
-            and evidence.get("metadata_marker") == "named_result_marker"
-            and len(name) <= 128
+        valid_name = (
+            len(name) <= 128
             and re.fullmatch(r"[A-Za-z0-9_$.-]+", name) is not None
         )
+        if technique == "current_database":
+            return valid_name and evidence.get("metadata_marker") == "named_result_marker"
+        if technique == "boolean_blind_metadata":
+            # Boolean extraction returns a decoded identifier from repeatable
+            # dialect predicates; it does not use a rendered named marker.
+            return valid_name and "metadata_marker" not in evidence
+        return False
     return False
 
 
@@ -2627,8 +2632,8 @@ class MainWindow(QMainWindow):
                         and 0 < len(parameter) <= 128 and isinstance(payload, str)
                         and 0 < len(payload) <= 256 and isinstance(condition, str)
                         and re.fullmatch(r"[a-z0-9_]{1,48}", condition)):
-                    # SQL fragments are visible; the original application input is
-                    # represented by <input> so user-entered values are not logged.
+                    # Show the exact submitted parameter value and SQL fragment.
+                    # This is activity-only data and is never copied into persisted finding evidence.
                     line = f"WORKER 2 · PAYLOAD · {method} {parameter}={payload!r} [{condition.upper()}]"
                     if self._sqli_assessment_parameter:
                         self._append_sqli_activity(line)
@@ -3101,7 +3106,7 @@ class MainWindow(QMainWindow):
                 self._validate_scanner_url(target, endpoint)
                 if (urlsplit(endpoint).query or not isinstance(parameter, str) or not parameter
                         or len(parameter) > 256 or any(ord(c) < 0x20 or ord(c) == 0x7f for c in parameter)
-                        or not isinstance(source, str) or source not in {"visited_url", "link", "get_form", "javascript"}):
+                        or not isinstance(source, str) or source not in {"visited_url", "link", "get_form", "javascript", "parameter_wordlist"}):
                     raise ValueError("Invalid or unredacted GET parameter candidate.")
                 key = (endpoint, parameter)
                 if key not in seen_get_parameters:
