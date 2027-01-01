@@ -144,8 +144,10 @@ def test_dump_cell_expression_is_bounded_and_quotes_selected_identifiers():
     assert "pg_typeof" in expression
     assert "encode(" in expression
     assert "THEN 'N'" in expression
-    assert "THEN 'B'||encode(" in expression
+    assert "THEN 'B'||encode(decode(substr(" in expression
+    assert "::text,3),'hex'),'hex')" in expression
     assert "convert_to(" in expression
+    assert "encode(" not in expression.replace("encode(decode(substr(", "", 1)
 
 
 def test_dump_cell_expression_rejects_invalid_offset_and_identifiers():
