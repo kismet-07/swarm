@@ -1358,10 +1358,17 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
             return response(candidate, baseline_body if matched else false_body)
         return response(candidate, baseline_body)
 
+    probe_events = []
     result = assess_get_parameter(
-        url, "id", response(url, baseline_body), request, dbms=None
+        url, "id", response(url, baseline_body), request, dbms=None,
+        probe_callback=probe_events.append,
     )
 
+    oracle_classes = {
+        event.get("oracle_class") for event in probe_events
+        if event.get("technique") == "enumeration"
+    }
+    assert {"TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS"} <= oracle_classes
     assert result.fingerprint == "postgresql"
     assert result.fingerprint_confidence == "identified"
     assert result.report["enumeration"]["attempted"] is True
