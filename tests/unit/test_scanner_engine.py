@@ -876,3 +876,31 @@ def test_run_website_scan_publishes_observed_baselines_to_detection_worker(monke
     assert published[0][0] == observation.url
     assert published[0][1] is observation
     assert published[0][2] == (("id", "7"),)
+
+
+def test_scanner_discovers_unlinked_common_get_parameter_on_reachable_root(monkeypatch):
+    from swarm.engines.scanner import engine
+
+    calls = []
+    candidates = []
+
+    def fake_fetch(target, url, settings, cookie_header=""):
+        calls.append(url)
+        return _response(
+            url, b"<html><body>reachable</body></html>",
+            headers=(("content-type", "text/html"),),
+        )
+
+    monkeypatch.setattr(engine, "_fetch", fake_fetch)
+    target = ScannerTarget.from_url("http://127.0.0.1/")
+    result = run_website_scan(
+        Settings(), target, max_pages=20,
+        candidate_callback=lambda method, url, names: candidates.append((method, url, names)),
+    )
+
+    guessed_url = "http://127.0.0.1/?id=1"
+    assert guessed_url in calls
+    assert ("GET", guessed_url, ("id",)) in candidates
+    assert (
+        "http://127.0.0.1/", "id", "parameter_wordlist"
+    ) in {(item.endpoint, item.parameter, item.source) for item in result.get_parameters}
