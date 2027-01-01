@@ -258,7 +258,7 @@ def scanner_process_entry(
                         "failure_reason": probe.get("failure_reason", ""),
                         "request_id": last_request_id[0],
                     }
-                    if probe.get("oracle_class") in {
+                    if isinstance(probe.get("oracle_class"), str) and probe["oracle_class"] in {
                         "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS",
                     }:
                         event["oracle_class"] = probe["oracle_class"]
@@ -289,15 +289,10 @@ def scanner_process_entry(
 
                         def report_get_probe(technique, payload, repetition, status):
                             event_queue.put({
-                                "type": "detection_probe", "technique": technique,
-                                "repetition": repetition, "status": status,
-                            })
-                            display_payload = payload
-                            event_queue.put({
                                 "type": "sqli_payload_evidence", "method": "GET",
-                                "parameter": parameter, "payload": display_payload[:256],
+                                "parameter": parameter, "payload": payload[:256],
                                 "condition": technique, "repetition": repetition,
-                                "status": status,
+                                "status": status, "request_id": last_request_id[0],
                             })
 
                         assessment = assess_get_parameter(
