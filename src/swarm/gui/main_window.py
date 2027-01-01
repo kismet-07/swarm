@@ -1123,11 +1123,12 @@ class MainWindow(QMainWindow):
             item = item.parent()
             kind = "table"
         selected_column_count = len(self._selected_sqli_columns(item)) if item is not None else 0
-        has_valid_column_selection = 1 <= selected_column_count <= 100
         from swarm.engines.sql.dbms import get_extraction_capabilities
 
-        union_ready = ready and self._verified_union_column_count(context) is not None
         capabilities = get_extraction_capabilities(context.get("dbms"))
+        dump_column_limit = 8 if capabilities.dump_adapter == "postgresql" else 100
+        has_valid_column_selection = 1 <= selected_column_count <= dump_column_limit
+        union_ready = ready and self._verified_union_column_count(context) is not None
         error_capabilities = get_extraction_capabilities(context.get("error_dbms"))
         boolean_ready = (
             ready and isinstance(context.get("boolean_true_suffix"), str)
