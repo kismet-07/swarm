@@ -1035,7 +1035,7 @@ def assess_get_parameter(url: str, parameter: str, baseline: ScannerObservation,
                 if budget_exhausted[0] else
                 "Boolean oracle was confirmed, but repeatable scalar metadata predicates did not produce a complete database identifier."
             )
-    elif union_column_count is None and boolean_confirmed_pair and boolean_true_suffix and boolean_false_suffix:
+    elif vendor != "mysql" and boolean_confirmed_pair and boolean_true_suffix and boolean_false_suffix:
         # Reuse the shared Boolean oracle with registered DBMS scalar expressions.
         # The first profile passing repeatable predicate checks identifies the
         # dialect without relying on an exposed DBMS error message.
