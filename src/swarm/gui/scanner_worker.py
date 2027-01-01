@@ -562,8 +562,12 @@ def sqli_assessment_process_entry(
         fingerprint = fingerprint_from_signals(
             analyze_sql_error_signals(baseline.body.decode("utf-8", errors="replace")).signals
         )
-        event_queue.put({"type": "sqli_dbms", "name": fingerprint.display_name,
-                         "confidence": fingerprint.confidence})
+        # Baseline error signatures are only preliminary evidence. Do not
+        # display an "unknown" result here; the completed assessment may
+        # identify the DBMS through a verified Boolean dialect expression.
+        if fingerprint.key is not None:
+            event_queue.put({"type": "sqli_dbms", "name": fingerprint.display_name,
+                             "confidence": fingerprint.confidence})
 
         def report(probe_method: str, name: str, payload: str, condition: str,
                    repetition: int, status: int) -> None:
