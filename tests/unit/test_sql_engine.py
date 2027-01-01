@@ -1225,7 +1225,7 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
             return response(candidate, b"SQL syntax error", status=500)
 
         length_match = re.search(
-            r"LENGTH\\(COALESCE\\(\\(.*?\\),''\\)\\)(>=|<|>)(\\d+)", payload
+            r"LENGTH\(COALESCE\(\(.*?\),''\)\)(>=|<|>)(\d+)", payload
         )
         if length_match:
             operator, threshold_text = length_match.groups()
@@ -1239,7 +1239,7 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
             return response(candidate, baseline_body if matched else false_body)
 
         char_match = re.search(
-            r"ASCII\\(SUBSTRING\\(COALESCE\\(\\(.*?\\),''\\),(\\d+),1\\)\\)(<|>)(\\d+)",
+            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)(<|>)(\d+)",
             payload,
         )
         if char_match:
