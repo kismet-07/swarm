@@ -722,6 +722,7 @@ The reproducible local PostgreSQL test target is maintained at `tests/integratio
 - [ ] Build and start the lab on a developer Kali machine.
 - [ ] Verify vulnerable and safe endpoint reachability from SWARM.
 - [~] Add PostgreSQL adapter foundation: identifier/literal quoting, NULL-aware text/BYTEA hex codecs, bounded catalog-expression builders, and strict metadata decoders. Unit tests are added; CI is pending. These primitives are not yet wired into SQLi assessment or the Explorer.
+- [~] Add direct SQLi assessment startup diagnostics, visible worker progress, and PostgreSQL quoted-numeric Boolean differential regression coverage. This is not end-to-end PostgreSQL acceptance; lab verification remains pending.
 - [ ] Implement and independently verify PostgreSQL UNION-based, Boolean-blind, error-based, and time-based assessment/extraction paths.
 - [ ] Integrate PostgreSQL metadata enumeration and bounded selected-row dumping into the SQLi Explorer without changing MySQL behavior.
 - [ ] Record PostgreSQL channel, metadata, and data-dump acceptance results after end-to-end implementation.
