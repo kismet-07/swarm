@@ -1735,7 +1735,7 @@ def enumerate_mysql_metadata(
             raise ValueError("Boolean metadata result exceeded the configured length bound.")
         chars = []
         for position in range(1, length + 1):
-            char_expr = f"ASCII(SUBSTRING(COALESCE(({expression}),''),{position},1))"
+            char_expr = f"ASCII(SUBSTRING(({expression}),{position},1))"
             low, high = 32, 126
             while low < high:
                 middle = (low + high) // 2
