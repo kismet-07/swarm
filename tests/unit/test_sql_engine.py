@@ -18,6 +18,16 @@ def test_parameter_contexts(value, context):
     assert classify_parameter_context("q", value).context == context
 
 
+def test_boolean_metadata_profile_registry_is_extensible_and_only_enables_verified_dialects():
+    from swarm.engines.sql.dbms import BOOLEAN_METADATA_PROFILES, get_boolean_metadata_profiles
+
+    profiles = get_boolean_metadata_profiles()
+    assert tuple(profile.key for profile in profiles) == ("mysql", "postgresql")
+    assert set(BOOLEAN_METADATA_PROFILES) == {"mysql", "postgresql"}
+    assert BOOLEAN_METADATA_PROFILES["postgresql"].database_expression == "current_database()"
+    assert all(1 <= profile.max_database_name_bytes <= 128 for profile in profiles)
+
+
 def test_sensitive_parameters_rejected():
     with pytest.raises(ValueError):
         classify_parameter_context("session_token", "abc")
