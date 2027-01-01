@@ -1142,9 +1142,9 @@ def test_mysql_boolean_dump_extracts_selected_row_with_bounded_oracle():
     def request(candidate):
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
         calls.append(payload)
-        if payload.endswith(" AND 1=2"):
+        if payload.endswith(" AND CAST(1 AS INTEGER)=2"):
             return response(candidate, false_body)
-        if payload.endswith(" AND 1=1"):
+        if payload.endswith(" AND CAST(1 AS INTEGER)=1"):
             return response(candidate, baseline_body)
         encoded = "1V416c696365" if "LIMIT 0,1" in payload else "0"
         length_match = re.search(r"LENGTH\(COALESCE\(\(.*?\),''\)\)>(\d+)", payload)
@@ -1218,7 +1218,8 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
 
     result = enumerate_boolean_current_database(
         url, "id", request, baseline=response(url, baseline_body),
-        boolean_true_suffix=" AND 1=1", boolean_false_suffix=" AND 1=2",
+        boolean_true_suffix=" AND CAST(1 AS INTEGER)=1",
+        boolean_false_suffix=" AND CAST(1 AS INTEGER)=2",
     )
     assert result.database_name == database
     assert result.schemas == (database,)
