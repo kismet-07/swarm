@@ -528,7 +528,7 @@ def test_sqli_metadata_worker_uses_generic_boolean_dbms_detection(monkeypatch):
         "http://127.0.0.1/kingdom/", endpoint, "id", "databases",
         boolean_true_suffix=" AND 1=1",
         boolean_false_suffix=" AND 1=2",
-        boolean_dbms="",
+        boolean_dbms="postgresql",
     )
     received = []
     while True:
