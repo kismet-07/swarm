@@ -21,6 +21,7 @@ def test_parameter_contexts(value, context):
 def test_boolean_metadata_profile_registry_is_extensible_and_only_enables_verified_dialects():
     from swarm.engines.sql.dbms import (
         BOOLEAN_METADATA_PROFILES, get_boolean_metadata_profiles,
+        BOOLEAN_PREDICATE_PROFILES, get_boolean_predicate_profiles,
         get_extraction_capabilities,
     )
 
@@ -29,6 +30,12 @@ def test_boolean_metadata_profile_registry_is_extensible_and_only_enables_verifi
     assert set(BOOLEAN_METADATA_PROFILES) == {"mysql", "postgresql"}
     assert BOOLEAN_METADATA_PROFILES["postgresql"].database_expression == "current_database()"
     assert all(1 <= profile.max_database_name_bytes <= 128 for profile in profiles)
+    predicate_profiles = get_boolean_predicate_profiles()
+    assert set(BOOLEAN_PREDICATE_PROFILES) == {
+        "mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2"
+    }
+    assert all(profile.true_suffix.endswith("=1") and profile.false_suffix.endswith("=2")
+               for profile in predicate_profiles)
 
     mysql = get_extraction_capabilities("mysql")
     postgresql = get_extraction_capabilities("postgresql")
