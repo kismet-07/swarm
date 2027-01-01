@@ -1115,16 +1115,18 @@ class MainWindow(QMainWindow):
             and isinstance(context.get("boolean_false_suffix"), str)
             and bool(context.get("boolean_false_suffix"))
         )
-        union_catalog_ready = union_ready and capabilities.union_catalog
+        union_catalog_ready = union_ready and capabilities.union_catalog and capabilities.metadata_adapter is not None
         boolean_current_ready = boolean_ready and capabilities.boolean_current_database
-        boolean_catalog_ready = boolean_ready and capabilities.boolean_catalog
+        boolean_catalog_ready = boolean_ready and capabilities.boolean_catalog and capabilities.metadata_adapter is not None
         error_ready = ready and bool(context.get("error_dbms")) and error_capabilities.error_current_database
         catalog_ready = union_catalog_ready or boolean_catalog_ready
         metadata_ready = union_catalog_ready or boolean_current_ready or error_ready
         self.sqli_get_databases_button.setEnabled(metadata_ready)
         self.sqli_get_tables_button.setEnabled(catalog_ready and kind == "database")
         self.sqli_get_columns_button.setEnabled(catalog_ready and kind == "table")
-        dump_ready = union_catalog_ready or (boolean_ready and capabilities.boolean_dump)
+        dump_ready = capabilities.dump_adapter is not None and (
+            union_catalog_ready or (boolean_ready and capabilities.boolean_dump)
+        )
         self.sqli_dump_button.setEnabled(dump_ready and kind == "table" and has_valid_column_selection)
 
     def _selected_sqli_tree_node(self):
@@ -1190,9 +1192,15 @@ class MainWindow(QMainWindow):
             error_dbms = context.get("error_dbms") or ""
             capabilities = get_extraction_capabilities(context.get("dbms"))
             error_capabilities = get_extraction_capabilities(error_dbms)
-            union_catalog_ready = union_columns is not None and capabilities.union_catalog
+            union_catalog_ready = (
+                union_columns is not None and capabilities.union_catalog
+                and capabilities.metadata_adapter is not None
+            )
             boolean_current_ready = boolean_ready and capabilities.boolean_current_database
-            boolean_catalog_ready = boolean_ready and capabilities.boolean_catalog
+            boolean_catalog_ready = (
+                boolean_ready and capabilities.boolean_catalog
+                and capabilities.metadata_adapter is not None
+            )
             error_ready = bool(error_dbms) and error_capabilities.error_current_database
             if not union_catalog_ready and not boolean_current_ready and not error_ready:
                 raise ValueError(
@@ -1204,7 +1212,8 @@ class MainWindow(QMainWindow):
                     "The selected DBMS adapter does not provide table/column catalog extraction for this channel."
                 )
             if operation == "dump" and not (
-                union_catalog_ready or (boolean_ready and capabilities.boolean_dump)
+                capabilities.dump_adapter is not None
+                and (union_catalog_ready or (boolean_ready and capabilities.boolean_dump))
             ):
                 raise ValueError(
                     "Dump Data requires a verified DBMS adapter with a bounded dump implementation."
