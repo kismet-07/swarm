@@ -237,8 +237,6 @@ def scanner_process_entry(
                         "repetition": repetition, "status": status,
                     })
                     display_payload = payload
-                    if isinstance(value, str) and display_payload.startswith(value):
-                        display_payload = "<input>" + display_payload[len(value):]
                     event_queue.put({
                         "type": "sqli_payload_evidence", "method": probe_method,
                         "parameter": name, "payload": display_payload[:256],
@@ -267,8 +265,6 @@ def scanner_process_entry(
                                 "repetition": repetition, "status": status,
                             })
                             display_payload = payload
-                            if original_value and display_payload.startswith(original_value):
-                                display_payload = "<input>" + display_payload[len(original_value):]
                             event_queue.put({
                                 "type": "sqli_payload_evidence", "method": "GET",
                                 "parameter": parameter, "payload": display_payload[:256],
