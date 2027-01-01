@@ -83,10 +83,29 @@ byte/hex scalar codec before that edge case can be considered supported. The
 shared reader also applies one total request budget across all attempted DBMS
 profiles, rather than granting each profile a fresh budget.
 
-This does **not** mean PostgreSQL catalog enumeration or data dumping is
-complete. PostgreSQL database/schema/table/column catalog extraction through
-UNION, Boolean-blind catalog extraction, and PostgreSQL row dumping still
-require adapter-specific implementation and integration tests. New DBMS support
+## PostgreSQL catalog implementation boundary
+
+PostgreSQL Boolean-blind catalog enumeration is implemented for:
+- Connectable database names from `pg_catalog.pg_database`.
+- Schemas in the application's current database.
+- Tables/views in an explicitly selected schema.
+- Column names and data types in an explicitly selected table.
+
+Catalog values are hex-encoded by adapter expressions and strictly decoded as
+UTF-8. The shared Boolean scalar reader revalidates the persisted true/false
+controls and repeats each predicate before accepting its result. Each operation
+has a bounded request budget and a 200-character encoded-result ceiling. The
+Explorer models PostgreSQL navigation as database → schema → table → columns.
+
+PostgreSQL catalogs are database-local. Listing database names does not grant
+access to another database's schemas or tables. SWARM verifies the selected
+database against `current_database()` and rejects cross-database catalog
+requests rather than implying that the current connection can inspect them.
+
+PostgreSQL row dumping remains disabled. It requires a separate row codec,
+bounded pagination, NULL/empty/binary preservation, repeatability and
+end-to-end lab validation. PostgreSQL UNION, error-based and time-based
+extraction are not enabled by this catalog implementation. New DBMS support
 must be added as a profile/adapter with its own syntax, codecs, bounds, and lab
 coverage; do not add vendor conditionals throughout the shared transport or
 verification engine.
