@@ -549,7 +549,16 @@ def sqli_assessment_process_entry(
         from swarm.engines.sql.signals import analyze_sql_error_signals
         from swarm.engines.sql.dbms import fingerprint_from_signals
 
+        event_queue.put({
+            "type": "sqli_stage",
+            "message": f"SQLI · Starting baseline request for GET parameter '{parameter}'.",
+        })
+        event_queue.put({"type": "request_started", "url": start_url[:2048]})
         baseline = fetch_scanner_observation(target, start_url, settings, cookie_header)
+        event_queue.put({
+            "type": "sqli_stage",
+            "message": f"SQLI · Baseline received · HTTP {baseline.status_code} · {baseline.response_bytes} bytes.",
+        })
         fingerprint = fingerprint_from_signals(
             analyze_sql_error_signals(baseline.body.decode("utf-8", errors="replace")).signals
         )
@@ -582,6 +591,7 @@ def sqli_assessment_process_entry(
             from swarm.engines.sql.engine import assess_get_parameter
 
             def request(url: str):
+                event_queue.put({"type": "request_started", "url": url[:2048]})
                 return fetch_scanner_observation(target, url, settings, cookie_header)
 
             result = assess_get_parameter(
@@ -662,7 +672,8 @@ def sqli_assessment_process_entry(
         reason = re.sub(r"([?&][^=&\s]+)=([^&\s]*)", r"\1=[redacted]", reason)
         event_queue.put({
             "type": "error", "error_type": type(exc).__name__,
-            "stage": "sqli_assessment", "reason": reason[:240],
+            "stage": "sqli_assessment",
+            "reason": reason[:240] or "Assessment worker failed before producing a result.",
         })
     finally:
         cookie_header = ""
