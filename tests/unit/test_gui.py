@@ -847,6 +847,9 @@ def test_scanner_result_is_validated_and_persisted(window):
             {"endpoint": "https://example.com/search", "parameter": "q", "source": "visited_url"},
             {"endpoint": "https://example.com/search", "parameter": "page", "source": "visited_url"},
             {"endpoint": "https://example.com/search", "parameter": "sort", "source": "link"},
+            # Synthetic parameter-wordlist candidates have no link/form/JS
+            # provenance row, but their discovered parameter must be persisted.
+            {"endpoint": "https://example.com/", "parameter": "id", "source": "parameter_wordlist"},
         ],
     }
     window._persist_scanner_result(payload)
@@ -867,6 +870,16 @@ def test_scanner_result_is_validated_and_persisted(window):
         sources = session.query(DiscoveryEndpointSource).filter_by(endpoint_id=endpoint.id).all()
         assert {item.name for item in parameters} == {"q", "page", "sort"}
         assert {item.source for item in sources} == {"link"}
+        guessed_endpoint = session.query(DiscoveredEndpoint).filter_by(
+            target_id=target_id, url="https://example.com/"
+        ).one()
+        guessed_parameter = session.query(DiscoveredParameter).filter_by(
+            endpoint_id=guessed_endpoint.id, location="query", name="id"
+        ).one()
+        assert guessed_parameter.name == "id"
+        assert session.query(DiscoveryEndpointSource).filter_by(
+            endpoint_id=guessed_endpoint.id
+        ).count() == 0
     assert window.findings_table.rowCount() == 1
     candidate_rows = [
         window.findings_table.item(row, 1).text()
