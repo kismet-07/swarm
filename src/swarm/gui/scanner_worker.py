@@ -76,16 +76,13 @@ def scanner_process_entry(
 
         def report_payload(method: str, parameter: str, payload: str, condition: str,
                            repetition: int, status_code: int) -> None:
-            # Show the generated SQL fragment; keep the original input value abstracted.
-            suffixes = (
-                " OR 1=1", " OR 1=2", "' OR '1'='1", "' OR '1'='2", "'", '"',
-            )
-            suffix = next((item for item in suffixes if payload.endswith(item)), "")
+            # Preserve the exact submitted payload in activity events. These
+            # events are transient UI telemetry and are not persisted as finding evidence.
             if condition in {"true", "false"}:
                 event_queue.put({
                     "type": "sqli_payload_evidence",
                     "method": method, "parameter": parameter,
-                    "payload": "<input>" + suffix, "condition": condition,
+                    "payload": payload[:256], "condition": condition,
                     "repetition": repetition, "status": status_code,
                 })
 
@@ -561,17 +558,9 @@ def sqli_assessment_process_entry(
         def report(probe_method: str, name: str, payload: str, condition: str,
                    repetition: int, status: int) -> None:
             technique = condition.removesuffix("_probe")
-            base_value = original if method == "POST" else next(
-                (item_value for item_name, item_value in parse_qsl(
-                    urlsplit(start_url).query, keep_blank_values=True
-                ) if item_name == parameter), ""
-            )
-            display_payload = payload
-            if base_value and display_payload.startswith(base_value):
-                display_payload = "<input>" + display_payload[len(base_value):]
             event_queue.put({
                 "type": "sqli_payload_evidence", "method": method,
-                "parameter": name, "payload": display_payload[:256],
+                "parameter": name, "payload": payload[:256],
                 "condition": technique, "repetition": repetition, "status": status,
             })
 
