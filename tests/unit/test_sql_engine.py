@@ -1416,7 +1416,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
                 return values["databases"]
             if "FROM pg_namespace" in expression:
                 return values["schemas"]
-            if "FROM pg_class c" in expression:
+            if "FROM pg_tables" in expression:
                 return values["tables"]
             if "information_schema.columns" in expression:
                 return values["columns"]
