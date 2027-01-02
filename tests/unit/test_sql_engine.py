@@ -1814,11 +1814,11 @@ def test_postgresql_dump_predicates_fit_current_lab_limit_with_compact_range():
         "' AND '1'='1", "' AND '1'='2",
     )
     assert scalar(expression, 1024, "LENGTH", "SUBSTRING") == "V"
-    # Four controls establish the oracle, followed by ten length-search,
+    # Four controls establish the oracle, followed by eleven length-search,
     # seven character-search, and one range-validation request. Each search
     # predicate is now sent once; the enclosing catalog operation still
     # performs repeated exact-value verification before accepting the scalar.
-    assert len(payloads) == 22
+    assert len(payloads) == 23
     assert any("NOT BETWEEN 32 AND 126" in value for value in payloads)
     assert not any("<32 OR" in value for value in payloads)
 
