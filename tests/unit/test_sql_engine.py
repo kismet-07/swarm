@@ -1945,18 +1945,21 @@ def test_generic_boolean_oracle_revalidation_aborts_before_scalar_extraction():
     baseline = response(url, baseline_body)
     calls = []
     reports = []
+    false_control_calls = 0
 
     def request(candidate):
+        nonlocal false_control_calls
         payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
         calls.append(payload)
         if payload.endswith(" AND 1=1"):
             return response(candidate, baseline_body)
         if payload.endswith(" AND 1=2"):
+            false_control_calls += 1
             # First FALSE control differs from TRUE, but the repeated FALSE
             # control changes back to TRUE. This oracle is not stable.
             return response(
                 candidate,
-                false_body if payload.count(" AND 1=2") == 1 else baseline_body,
+                false_body if false_control_calls == 1 else baseline_body,
             )
         pytest.fail("Scalar extraction must not start after failed revalidation.")
 
