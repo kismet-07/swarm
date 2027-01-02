@@ -71,8 +71,8 @@ class ExtractionSession:
             raise ValueError("Unsupported verified error extraction DBMS.")
         if self.error_dbms and self.dbms != "mysql":
             raise ValueError("Error extraction DBMS does not match the selected adapter.")
-        endpoint_identity(self.target_url)
-        endpoint_identity(self.endpoint)
+        object.__setattr__(self, "target_url", endpoint_identity(self.target_url))
+        object.__setattr__(self, "endpoint", endpoint_identity(self.endpoint))
 
     def to_dict(self) -> dict:
         return {
