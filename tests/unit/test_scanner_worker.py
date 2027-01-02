@@ -378,6 +378,8 @@ def test_sqli_metadata_worker_emits_rich_probes_and_timed_completion(monkeypatch
                        include_tables=True, baseline=None, boolean_true_suffix=None,
                        boolean_false_suffix=None):
         assert callable(probe_callback)
+        # Model the enumerator's one real HTTP request before reporting its probe.
+        request(url)
         probe_callback({
             "phase": "probe", "technique": "enumeration", "repetition": 1,
             "status": 200, "duration_ms": 42, "response_bytes": 1234,
@@ -413,7 +415,10 @@ def test_sqli_metadata_worker_emits_rich_probes_and_timed_completion(monkeypatch
     assert completed["result_count"] == 2
     assert completed["requests"] >= 1
     assert completed["duration_ms"] >= 0
-    assert "requests" in completed["message"] and "ms" in completed["message"]
+    assert completed["request_breakdown"]["baseline"] == 1
+    assert completed["request_breakdown"]["other_enumeration"] == 1
+    assert sum(completed["request_breakdown"].values()) == completed["requests"]
+    assert "baseline=1" in completed["message"] and "ms" in completed["message"]
 
 
 def test_sqli_metadata_worker_stops_on_http_400_before_oracle_classification(monkeypatch):

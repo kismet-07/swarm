@@ -745,6 +745,8 @@ class MainWindow(QMainWindow):
         self.sqli_result.setWordWrap(True)
         self._sqli_context: dict[str, str] | None = None
         self._sqli_explorer_operation = None
+        self._sqli_metadata_cache: dict[tuple, dict] = {}
+        self._sqli_explorer_cache_key: tuple | None = None
         self._update_sqli_method_fields(self.sqli_method.currentText())
         return page
 
@@ -804,6 +806,9 @@ class MainWindow(QMainWindow):
         # button and gives the operator a precise last-known stage.
         self.sqli_result.setText("Check SQLi clicked · validating the selected request...")
         self.sqli_activity.append("DIRECT SQLI · Check SQLi action received.")
+        # A fresh assessment may observe a changed database state or a changed
+        # injection context. Never reuse metadata cached by an earlier run.
+        self._sqli_metadata_cache.clear()
         self._run_sqli_from_workspace()
 
     def _cancel_sqli_assessment(self) -> None:
@@ -827,6 +832,7 @@ class MainWindow(QMainWindow):
         previous_finding_id = str((self._sqli_context or {}).get("id", ""))
         incoming_finding_id = str(finding.get("id", ""))
         if previous_finding_id != incoming_finding_id:
+            self._sqli_metadata_cache.clear()
             self.sqli_metadata_tree.clear()
             self.sqli_metadata_table.clearContents()
             self.sqli_metadata_table.setRowCount(0)
@@ -1304,6 +1310,60 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         from swarm.gui.scanner_worker import sqli_metadata_process_entry
+        from swarm.engines.sql.extraction_context import ExtractionSession
+        try:
+            extraction_session = ExtractionSession.from_dict(context.get("extraction_session"))
+            if not extraction_session.matches(
+                target_id=str(target_id), finding_id=context_finding_id,
+                target_url=target_url, endpoint=endpoint, parameter=parameter,
+            ):
+                raise ValueError("Stored SQLi extraction context does not match the selected request.")
+            extraction_session_data = extraction_session.to_dict()
+            cache_key = (
+                str(target_id), context_finding_id,
+                extraction_session.endpoint, parameter, extraction_session.dbms,
+                operation, database_name, schema_name, table_name,
+                tuple(selected_columns),
+            )
+            cached_metadata = self._sqli_metadata_cache.get(cache_key)
+            if cached_metadata is not None:
+                self._sqli_explorer_operation = operation
+                self._display_sqli_metadata(dict(cached_metadata))
+                self.sqli_activity.append(
+                    f"EXPLORER · Reused validated in-session metadata cache for {operation}; "
+                    "no HTTP requests were sent."
+                )
+                self.sqli_result.setText(
+                    f"SQLi {operation} metadata loaded from the validated in-session cache."
+                )
+                return
+            self._sqli_explorer_cache_key = cache_key
+            # The validated profile is authoritative for previously confirmed
+            # channel details. Never infer a channel from a DBMS label alone.
+            union_columns = extraction_session.union_columns
+            boolean_true_suffix = extraction_session.boolean_true_suffix or ""
+            boolean_false_suffix = extraction_session.boolean_false_suffix or ""
+            error_dbms = extraction_session.error_dbms or ""
+            if union_columns is not None:
+                reused_channel = f"UNION-based ({union_columns} columns)"
+            elif boolean_true_suffix and boolean_false_suffix:
+                reused_channel = "Boolean-blind (stored true/false predicates)"
+            elif error_dbms:
+                reused_channel = "error-based"
+            else:
+                reused_channel = "none"
+            self.sqli_activity.append(
+                "EXPLORER · Persisted extraction context accepted; "
+                f"DBMS={extraction_session.dbms}; channel={reused_channel}; "
+                "target/finding/endpoint/parameter identity=MATCHED."
+            )
+            self.sqli_activity.append(
+                "EXPLORER · Technique rediscovery is skipped; the worker will "
+                "revalidate the saved oracle against a fresh baseline."
+            )
+        except ValueError as exc:
+            self.sqli_result.setText(f"Database explorer unavailable: {exc}")
+            return
         worker_context = multiprocessing.get_context("spawn")
         self._scan_queue = worker_context.Queue(maxsize=32)
         credential_receiver, credential_sender = worker_context.Pipe(duplex=False)
@@ -1316,7 +1376,8 @@ class MainWindow(QMainWindow):
             args=(self._scan_queue, self.settings.model_dump(mode="python"), target_url, endpoint, parameter,
                   operation, database_name, table_name, selected_columns, credential_receiver,
                   self._verified_union_column_count(context), self._verified_union_quote_style(context),
-                  boolean_true_suffix, boolean_false_suffix, context.get("dbms"), error_dbms, schema_name),
+                  boolean_true_suffix, boolean_false_suffix, context.get("dbms"), error_dbms, schema_name,
+                  extraction_session_data, str(target_id), context_finding_id),
             name="swarm-sqli-database-explorer", daemon=True,
         )
         self.sqli_activity.append(f"EXPLORER · Starting {operation} enumeration for {scope}...")
@@ -2116,6 +2177,7 @@ class MainWindow(QMainWindow):
         assessment_dbms = ""
         assessment_error_dbms = ""
         assessment_verified = False
+        extraction_session_data = None
         with self.database.sessions() as session:
             record = session.get(SecurityFinding, finding_id)
             if record is not None:
@@ -2166,6 +2228,22 @@ class MainWindow(QMainWindow):
                             assessment_dbms = _normalize_sqli_dbms_key(candidate_dbms)
                             boolean_true_suffix = candidate_true_suffix
                             boolean_false_suffix = candidate_false_suffix
+                        stored_session_data = assessment.get("extraction_session")
+                        target_record = session.get(Target, record.target_id)
+                        if isinstance(stored_session_data, dict) and target_record is not None:
+                            try:
+                                from swarm.engines.sql.extraction_context import ExtractionSession
+                                stored_session = ExtractionSession.from_dict(stored_session_data)
+                                if stored_session.matches(
+                                    target_id=str(record.target_id),
+                                    finding_id=str(record.id),
+                                    target_url=target_record.base_url,
+                                    endpoint=record.endpoint,
+                                    parameter=record.parameter,
+                                ):
+                                    extraction_session_data = stored_session.to_dict()
+                            except ValueError:
+                                extraction_session_data = None
         return {
             "id": str(finding_id),
             "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
@@ -2182,6 +2260,7 @@ class MainWindow(QMainWindow):
             "boolean_false_suffix": boolean_false_suffix,
             "error_dbms": assessment_error_dbms,
             "dbms": assessment_dbms,
+            "extraction_session": extraction_session_data,
             "assessment_verified": "true" if assessment_verified else "false",
         }
 
@@ -2914,6 +2993,11 @@ class MainWindow(QMainWindow):
             elif event.get("type") == "metadata_result":
                 try:
                     self._display_sqli_metadata(event)
+                    cache_key = getattr(self, "_sqli_explorer_cache_key", None)
+                    if isinstance(cache_key, tuple):
+                        # Cache only results that passed the UI's strict metadata
+                        # shape and size validation.
+                        self._sqli_metadata_cache[cache_key] = dict(event)
                     if getattr(self, "_sqli_explorer_operation", None) == "databases":
                         self.sqli_activity.append(
                             f"EXPLORER · Received {len(event.get('schemas', []))} database/schema names."
@@ -3504,7 +3588,8 @@ class MainWindow(QMainWindow):
                 checked_findings.append(item)
 
             with self.database.sessions.begin() as session:
-                if session.get(Target, self._scan_target_id) is None:
+                persisted_target = session.get(Target, self._scan_target_id)
+                if persisted_target is None:
                     raise ValueError("Target record no longer exists.")
                 if session.get(AuthorizationGrant, self._scan_authorization_id) is None:
                     raise ValueError("Authorization record no longer exists.")
@@ -3713,6 +3798,27 @@ class MainWindow(QMainWindow):
                             "error_dbms": assessed_error_dbms,
                             "dbms": assessed_dbms,
                         }
+                        persisted_extraction_session = None
+                        if confirmed_active_signal and assessed_dbms in {"mysql", "postgresql"}:
+                            from swarm.engines.sql.extraction_context import ExtractionSession
+                            try:
+                                persisted_extraction_session = ExtractionSession(
+                                    target_id=str(selected_record.target_id),
+                                    finding_id=str(selected_record.id),
+                                    target_url=persisted_target.base_url,
+                                    endpoint=self.sqli_url.text().strip(),
+                                    parameter=self._sqli_assessment_parameter,
+                                    dbms=assessed_dbms,
+                                    union_columns=assessed_union_columns or None,
+                                    union_quote_style=assessed_union_quote_style or None,
+                                    boolean_true_suffix=assessed_boolean_true_suffix or None,
+                                    boolean_false_suffix=assessed_boolean_false_suffix or None,
+                                    error_dbms=assessed_error_dbms or None,
+                                ).to_dict()
+                            except ValueError:
+                                persisted_extraction_session = None
+                        if persisted_extraction_session is not None:
+                            selected_evidence["sqli_assessment"]["extraction_session"] = persisted_extraction_session
                         selected_record.evidence_json = json.dumps(
                             selected_evidence, separators=(",", ":"), ensure_ascii=True
                         )
@@ -3745,6 +3851,10 @@ class MainWindow(QMainWindow):
                                 "error_dbms": assessed_error_dbms,
                                 "dbms": assessed_dbms,
                             })
+                            if persisted_extraction_session is not None:
+                                active_context["extraction_session"] = persisted_extraction_session
+                            else:
+                                active_context.pop("extraction_session", None)
                         if confirmed_active_signal and selected_record.status != "false_positive":
                             selected_record.status = "confirmed"
 

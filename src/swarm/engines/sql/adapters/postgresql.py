@@ -118,7 +118,7 @@ def decode_bytea_token(token: str, *, max_bytes: int = _MAX_TEXT_BYTES) -> bytes
 
 
 def database_list_expression(limit: int = 50) -> str:
-    """Return a bounded, hex-delimited expression for connectable databases."""
+    """Return a bounded, comma-delimited hex list of connectable databases."""
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL database limit must be between 1 and 50.")
     return (
@@ -135,7 +135,7 @@ def schema_list_expression(limit: int = 50) -> str:
         raise ValueError("PostgreSQL schema limit must be between 1 and 50.")
     return (
         "array_to_string(ARRAY(SELECT encode(convert_to(nspname,'UTF8'),'hex') "
-        "FROM pg_namespace WHERE nspname <> 'information_schema' "
+        "FROM pg_namespace WHERE nspname<>'information_schema' "
         "AND left(nspname,3)<>'pg_' ORDER BY 1 "
         f"LIMIT {limit}),',')"
     )
@@ -146,14 +146,12 @@ def table_list_expression(schema_name: str, limit: int = 100) -> str:
     schema = quote_literal(schema_name)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("PostgreSQL table limit must be between 1 and 100.")
-    # pg_tables is substantially shorter than a joined pg_class query. Keep
-    # generated Boolean predicates below the 256-byte limit used by older
-    # versions of the isolated PostgreSQL lab as well as the current 512 limit.
     return (
         "array_to_string(ARRAY(SELECT encode(convert_to(tablename,'UTF8'),'hex') "
         f"FROM pg_tables WHERE schemaname={schema} "
-        f"ORDER BY tablename LIMIT {limit}),',')"
+        f"ORDER BY 1 LIMIT {limit}),',')"
     )
+
 
 def column_list_expression(schema_name: str, table_name: str, limit: int = 100) -> str:
     """Return ordered hex-encoded column names and PostgreSQL type names."""

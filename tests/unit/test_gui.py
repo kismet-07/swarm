@@ -2383,3 +2383,96 @@ def test_mysql_error_channel_enables_database_identification_only(window):
     assert not window.sqli_get_tables_button.isEnabled()
     assert not window.sqli_get_columns_button.isEnabled()
     assert not window.sqli_dump_button.isEnabled()
+
+
+def test_sqli_explorer_reuses_validated_in_session_metadata_cache(window, monkeypatch):
+    from swarm.engines.sql.extraction_context import ExtractionSession
+
+    endpoint = "http://127.0.0.1:8080/?id=1"
+    with window.database.sessions.begin() as session:
+        project = Project(name="Cache reuse project")
+        session.add(project)
+        session.flush()
+        target = Target(project_id=project.id, base_url="http://127.0.0.1:8080/")
+        session.add(target)
+        session.flush()
+        authorization = AuthorizationGrant(
+            target_id=target.id,
+            authorization_note="Authorized test fixture",
+            confirmed=True,
+        )
+        session.add(authorization)
+        session.flush()
+        finding = SecurityFinding(
+            target_id=target.id,
+            authorization_id=authorization.id,
+            vulnerability_type="sql_injection",
+            title="Boolean SQL injection",
+            severity="high",
+            confidence=90,
+            endpoint=endpoint,
+            parameter="id",
+            summary="Cache reuse finding",
+            evidence_json=json.dumps({"method": "GET"}),
+            status="confirmed",
+        )
+        session.add(finding)
+        session.flush()
+        target_id, finding_id = str(target.id), str(finding.id)
+
+    extraction_session = ExtractionSession(
+        target_id=target_id,
+        finding_id=finding_id,
+        target_url="http://127.0.0.1:8080/",
+        endpoint=endpoint,
+        parameter="id",
+        dbms="postgresql",
+        boolean_true_suffix="' AND '1'='1",
+        boolean_false_suffix="' AND '1'='2",
+    )
+    window._sqli_context = {
+        "id": finding_id,
+        "target_id": target_id,
+        "type": "sql_injection",
+        "status": "confirmed",
+        "url": endpoint,
+        "parameter": "id",
+        "method": "GET",
+        "dbms": "postgresql",
+        "assessment_verified": "true",
+        "assessment_session_verified": "true",
+        "boolean_true_suffix": "' AND '1'='1",
+        "boolean_false_suffix": "' AND '1'='2",
+        "extraction_session": extraction_session.to_dict(),
+    }
+    window._sqli_assessment_verified_findings.add(finding_id)
+    window.sqli_method.setCurrentText("GET")
+    window.sqli_url.setText(endpoint)
+    window.sqli_parameter.setText("id")
+    window._sqli_metadata_cache[(
+        target_id, finding_id, "http://127.0.0.1:8080/", "id", "postgresql",
+        "databases", "", "", "", (),
+    )] = {
+        "type": "metadata_result",
+        "operation": "databases",
+        "database_name": "",
+        "schemas": ["swarm_lab"],
+        "tables": [],
+        "columns": [],
+        "evidence": [],
+    }
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+
+    def fail_worker_start(*args, **kwargs):
+        raise AssertionError("Cached SQLi metadata must not start another worker.")
+
+    monkeypatch.setattr(
+        "swarm.gui.main_window.multiprocessing.get_context", fail_worker_start
+    )
+
+    window._start_sqli_explorer("databases")
+
+    assert window._scan_process is None
+    assert window.sqli_metadata_tree.topLevelItemCount() == 1
+    assert window.sqli_metadata_tree.topLevelItem(0).text(0) == "swarm_lab"
+    assert "Reused validated in-session metadata cache for databases" in window.sqli_activity.toPlainText()

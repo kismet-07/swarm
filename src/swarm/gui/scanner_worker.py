@@ -516,9 +516,14 @@ def _safe_probe_event(event: Any) -> dict[str, Any] | None:
     outcome = event.get("outcome")
     failure_reason = event.get("failure_reason", "")
     oracle_class = event.get("oracle_class")
-    if oracle_class is not None and oracle_class not in {
-        "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS",
-    }:
+    phase = event.get("phase", "probe")
+    if (
+        oracle_class is not None and oracle_class not in {
+            "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS",
+        }
+    ) or not isinstance(phase, str) or not re.fullmatch(
+        r"(?:probe|oracle_revalidation|scalar_extraction|result_verification)", phase
+    ):
         return None
     if (
         not isinstance(technique, str) or not re.fullmatch(r"[a-z0-9_]{1,32}", technique)
@@ -541,6 +546,7 @@ def _safe_probe_event(event: Any) -> dict[str, Any] | None:
         "response_bytes": response_bytes,
         "outcome": outcome,
         "failure_reason": failure_reason,
+        "phase": phase,
         **({"oracle_class": oracle_class} if oracle_class is not None else {}),
     }
 
@@ -736,6 +742,9 @@ def sqli_metadata_process_entry(
     boolean_dbms: str | None = None,
     error_dbms: str | None = None,
     schema_name: str = "",
+    extraction_session: dict[str, Any] | None = None,
+    expected_target_id: str | None = None,
+    expected_finding_id: str | None = None,
 ) -> None:
     """Run explicitly requested, bounded DBMS metadata enumeration."""
     cookie_header = ""
@@ -749,6 +758,30 @@ def sqli_metadata_process_entry(
         target = ScannerTarget.from_url(target_url)
         from swarm.engines.scanner.engine import fetch_scanner_observation
         from swarm.engines.sql.engine import MAX_UNION_COLUMNS, enumerate_mysql_metadata
+
+        if extraction_session is not None:
+            from swarm.engines.sql.extraction_context import ExtractionSession, endpoint_identity
+            stored_session = ExtractionSession.from_dict(extraction_session)
+            if (
+                not isinstance(expected_target_id, str) or not expected_target_id
+                or not isinstance(expected_finding_id, str) or not expected_finding_id
+                or stored_session.target_id != expected_target_id
+                or stored_session.finding_id != expected_finding_id
+                or endpoint_identity(stored_session.target_url) != endpoint_identity(target_url)
+                or endpoint_identity(stored_session.endpoint) != endpoint_identity(endpoint_url)
+                or stored_session.parameter != parameter
+                or stored_session.dbms != boolean_dbms
+            ):
+                raise ValueError(
+                    "Stored SQLi extraction context does not match the worker target, "
+                    "finding, endpoint, parameter, or DBMS identity."
+                )
+            # Use only values from the validated, identity-bound session.
+            union_columns = stored_session.union_columns
+            union_quote_style = stored_session.union_quote_style
+            boolean_true_suffix = stored_session.boolean_true_suffix
+            boolean_false_suffix = stored_session.boolean_false_suffix
+            error_dbms = stored_session.error_dbms
 
         union_ready = (
             isinstance(union_columns, int) and not isinstance(union_columns, bool)
@@ -785,14 +818,37 @@ def sqli_metadata_process_entry(
         ):
             raise ValueError("Dump Data requires a registered DBMS adapter with a bounded dump implementation.")
 
+        channel_name = (
+            f"UNION ({union_columns} columns)" if union_ready else
+            "Boolean-blind" if boolean_ready else
+            "MySQL error-based" if error_ready else "unknown"
+        )
         event_queue.put({
             "type": "sqli_stage",
-            "message": "EXPLORER · Checking the selected endpoint and preparing DBMS metadata enumeration...",
+            "message": (
+                f"EXPLORER · Reusing persisted {boolean_dbms} {channel_name} profile; "
+                "initial SQLi technique discovery is skipped."
+            ),
+        })
+        event_queue.put({
+            "type": "sqli_stage",
+            "message": (
+                "EXPLORER · Phase 1/3: fresh baseline and stored-oracle "
+                "revalidation. Enumeration probes are reported separately."
+            ),
         })
         explorer_started = time.monotonic()
         explorer_requests = 0
+        request_breakdown = {
+            "baseline": 0,
+            "oracle_revalidation": 0,
+            "scalar_extraction": 0,
+            "result_verification": 0,
+            "other_enumeration": 0,
+        }
         baseline = fetch_scanner_observation(target, endpoint_url, settings, cookie_header)
         explorer_requests += 1
+        request_breakdown["baseline"] += 1
         blocked_statuses = {400, 403, 406, 429, 503}
         if baseline.status_code in blocked_statuses:
             raise ValueError(
@@ -803,6 +859,9 @@ def sqli_metadata_process_entry(
         def request(candidate_url: str):
             nonlocal explorer_requests
             explorer_requests += 1
+            # Every actual HTTP request is counted immediately. Probe telemetry
+            # reclassifies this request after the engine reports its phase.
+            request_breakdown["other_enumeration"] += 1
             observation = fetch_scanner_observation(target, candidate_url, settings, cookie_header)
             if observation.status_code in blocked_statuses:
                 # Do not let the dialect-probing loop interpret a transport or
@@ -816,8 +875,25 @@ def sqli_metadata_process_entry(
         def report_probe(event: dict) -> None:
             safe = _safe_probe_event(event)
             if safe is not None:
+                phase = safe["phase"]
+                bucket = (
+                    phase if phase in {
+                        "oracle_revalidation", "scalar_extraction", "result_verification",
+                    } else "other_enumeration"
+                )
+                if bucket != "other_enumeration" and request_breakdown["other_enumeration"]:
+                    request_breakdown["other_enumeration"] -= 1
+                    request_breakdown[bucket] += 1
                 event_queue.put(safe)
 
+        event_queue.put({
+            "type": "sqli_stage",
+            "message": (
+                "EXPLORER · Phase 2/3: extracting requested metadata with the "
+                "persisted channel; repeated TRUE/FALSE probes are data predicates, "
+                "not technique discovery."
+            ),
+        })
         if operation == "dump":
             if capabilities.dump_adapter == "mysql":
                 from swarm.engines.sql.engine import dump_mysql_table_data
@@ -910,15 +986,34 @@ def sqli_metadata_process_entry(
         )
         explorer_duration = max(0, int(round((time.monotonic() - explorer_started) * 1000)))
         event_queue.put({
+            "type": "sqli_stage",
+            "message": (
+                f"EXPLORER · Phase 3/3: metadata result validated; "
+                f"{explorer_requests} HTTP requests were used: "
+                f"baseline={request_breakdown['baseline']}, "
+                f"oracle revalidation={request_breakdown['oracle_revalidation']}, "
+                f"scalar extraction={request_breakdown['scalar_extraction']}, "
+                f"result verification={request_breakdown['result_verification']}, "
+                f"other enumeration={request_breakdown['other_enumeration']}."
+            ),
+        })
+        event_queue.put({
             "type": "explorer_completed",
             "operation": operation,
             "result_count": result_count,
             "requests": explorer_requests,
+            "request_breakdown": dict(request_breakdown),
             "duration_ms": explorer_duration,
             "message": (
                 f"SQLi {operation} enumeration completed · {result_count} "
                 f"{'databases' if operation == 'databases' else 'schemas' if operation == 'schemas' else 'tables' if operation == 'tables' else 'columns' if operation == 'columns' else 'rows'} returned"
-                f" · {explorer_requests} requests · {explorer_duration} ms."
+                f" · {explorer_requests} requests "
+                f"(baseline={request_breakdown['baseline']}, "
+                f"oracle revalidation={request_breakdown['oracle_revalidation']}, "
+                f"scalar extraction={request_breakdown['scalar_extraction']}, "
+                f"result verification={request_breakdown['result_verification']}, "
+                f"other={request_breakdown['other_enumeration']}) "
+                f"· {explorer_duration} ms."
             ),
         })
     except Exception as exc:

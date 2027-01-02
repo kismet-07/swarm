@@ -95,11 +95,11 @@ def test_metadata_expressions_are_bounded_and_escape_selected_schema():
 def test_postgresql_table_catalog_predicates_fit_legacy_lab_input_bound():
     expression = table_list_expression("reporting", 25)
     length_predicate = (
-        "1' AND (LENGTH(COALESCE((" + expression + "),''))>=0)-- "
+        "1' AND (LENGTH((" + expression + "))>=0)-- "
     )
     character_predicate = (
-        "1' AND (ASCII(SUBSTRING(COALESCE((" + expression
-        + "),''),1,1))>109)-- "
+        "1' AND (ASCII(SUBSTRING((" + expression
+        + "),1,1))>109)-- "
     )
     assert len(length_predicate.encode("ascii")) <= 256
     assert len(character_predicate.encode("ascii")) <= 256
@@ -107,8 +107,8 @@ def test_postgresql_table_catalog_predicates_fit_legacy_lab_input_bound():
 def test_postgresql_schema_catalog_predicate_fits_legacy_lab_input_bound():
     expression = schema_list_expression(20)
     predicate = (
-        "1' AND (ASCII(SUBSTRING(COALESCE((" + expression
-        + "),''),1,1))>109)-- "
+        "1' AND (ASCII(SUBSTRING((" + expression
+        + "),1,1))>109)-- "
     )
     assert len(predicate.encode("ascii")) <= 256
 
@@ -116,12 +116,32 @@ def test_postgresql_schema_catalog_predicate_fits_legacy_lab_input_bound():
 def test_postgresql_database_catalog_predicate_fits_legacy_lab_input_bound():
     expression = database_list_expression(10)
     predicate = (
-        "1' AND (ASCII(SUBSTRING(COALESCE((" + expression
-        + "),''),1,1))>109)-- "
+        "1' AND (ASCII(SUBSTRING((" + expression
+        + "),1,1))>109)-- "
     )
     # Older local lab images rejected id values longer than 256 bytes.
     # Keep the first Boolean scalar predicate within that compatibility bound.
     assert len(predicate.encode("ascii")) <= 256
+
+
+
+def test_catalog_lists_use_delimiters_and_fit_legacy_payload_bounds():
+    database = database_list_expression(10)
+    schema = schema_list_expression(20)
+    table = table_list_expression("x" * 63, 25)
+
+    assert "encode(convert_to(datname,'UTF8'),'hex')" in database
+    assert "encode(convert_to(nspname,'UTF8'),'hex')" in schema
+    assert "encode(convert_to(tablename,'UTF8'),'hex')" in table
+    assert "ORDER BY 1" in database
+    assert "ORDER BY 1" in schema
+    assert "ORDER BY 1" in table
+
+    for expression in (database, schema, table):
+        predicate = (
+            "1' AND (ASCII(SUBSTRING((" + expression + "),1,1))>109)-- "
+        )
+        assert len(predicate.encode("ascii")) <= 256
 
 
 def test_hex_metadata_decoding_preserves_duplicates_and_unicode():
