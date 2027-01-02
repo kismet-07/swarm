@@ -2305,10 +2305,11 @@ def enumerate_postgresql_metadata(
     )
 
     def extract_repeatable(expression: str) -> str:
-        # PostgreSQL database/schema/table list expressions return only
-        # lowercase hex tokens separated by commas. Restricting the scalar
-        # search to that declared alphabet avoids seven printable-ASCII
-        # predicates per character while preserving full-value verification.
+        # PostgreSQL database/schema/table list expressions return a
+        # concatenation of two-digit byte lengths and lowercase hex names.
+        # The length prefixes make the stream unambiguous without delimiters,
+        # reducing the extraction alphabet to 16 symbols (four predicates
+        # per character) while preserving full-value verification.
         # Column metadata includes type names, so it keeps the general
         # printable-ASCII extractor. Both paths verify the complete recovered
         # scalar below, making a per-character printable-range probe redundant.
