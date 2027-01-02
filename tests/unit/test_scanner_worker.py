@@ -378,6 +378,8 @@ def test_sqli_metadata_worker_emits_rich_probes_and_timed_completion(monkeypatch
                        include_tables=True, baseline=None, boolean_true_suffix=None,
                        boolean_false_suffix=None):
         assert callable(probe_callback)
+        # Model the enumerator's one real HTTP request before reporting its probe.
+        request(url)
         probe_callback({
             "phase": "probe", "technique": "enumeration", "repetition": 1,
             "status": 200, "duration_ms": 42, "response_bytes": 1234,
