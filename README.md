@@ -710,6 +710,60 @@ This section records observed behavior separately from automated test status. Do
 - Keep current-session assessment gating and exact finding/endpoint/parameter binding intact.
 - Record CI results and Kali/lab acceptance separately. Mutillidae and both FVGFL table dumps are operator-verified; PostgreSQL adapter unit/isolated-lab verification is tracked separately from GUI operator acceptance and MySQL Boolean-blind validation.
 
+## PostgreSQL SQLi technique coverage and isolated labs
+
+README is the source of truth for implementation progress and operator acceptance. Keep the technique matrix and endpoint matrix below in sync with code, tests, CI, and lab results. A technique is not implemented merely because a lab endpoint exists; mark it implemented only after its executor, capability gate, regression tests, and applicable lab acceptance are complete.
+
+### PostgreSQL technique status
+
+| Technique | PostgreSQL status |
+|---|---|
+| Boolean | Implemented |
+| Enumeration | Implemented |
+| Boolean data dump | Implemented |
+| UNION | Pending |
+| Error-based | Pending |
+| Time-based | Pending |
+| Stacked | Pending |
+| Inline | Pending |
+
+**Status rule:** Boolean, enumeration, and Boolean data dumping are implemented and have passed the existing PostgreSQL lab verification. UNION, error-based, time-based, stacked, and inline remain pending. Do not enable an Explorer operation or advertise a technique as supported until its independent capability gate and verification are in place.
+
+### Required isolated PostgreSQL lab endpoints
+
+Extend the existing `tests/integration/postgres_lab/` Docker Compose environment with separate, deterministic endpoints. Keep the existing Boolean endpoint and its fixtures working. Each technique endpoint must have a corresponding safe negative-control endpoint or equivalent prepared-statement control.
+
+| Endpoint | Purpose | Required validation |
+|---|---|---|
+| `boolean.php?id=1` | Boolean-based | TRUE/FALSE oracle repeatability |
+| `union.php?id=1` | UNION-based | Column count, result position and extraction |
+| `error.php?id=1` | Error-based | Reproducible DBMS error and validated result decoding |
+| `time.php?id=1` | Time-based | Calibrated delay, controls and jitter resistance |
+| `stacked.php?id=1` | Stacked queries | Controlled second-statement execution proof |
+| `inline.php?id=1` | Inline injection | Context-specific expression evaluation |
+
+### Lab implementation and acceptance checklist
+
+- [ ] Add the six technique endpoints above to the isolated PostgreSQL lab; do not replace or regress the existing Boolean endpoint.
+- [ ] Add safe negative-control counterparts and verify that they do not produce SQLi signals.
+- [ ] Use deterministic seeded fixtures with known expected results; include multiple schemas/tables, differing column counts, integers, numerics, text, Unicode, NULL, empty strings, duplicates, long text, and BYTEA values.
+- [ ] Keep each endpoint's SQL context independent so one technique cannot be accidentally credited for another technique's detection or extraction.
+- [ ] Add positive, negative, malformed-input, wrong-parameter, permission-denied, timeout, cancellation, non-repeatability, and request-budget tests as applicable to each technique.
+- [ ] Capture request/response evidence and verify decoded values against fixture ground truth; HTTP status or response-size differences alone are insufficient.
+- [ ] Record implementation, unit-test, CI, and operator lab acceptance separately in this README.
+- [ ] Keep the lab loopback-bound and database service private to the Compose network; do not expose the vulnerable lab to public interfaces.
+
+### Per-technique acceptance gates
+
+- **Boolean:** repeatable true/false response classes and stable extraction under bounded requests.
+- **Enumeration:** correct accessible database/schema/table/column metadata with strict decoding and scope enforcement.
+- **Boolean data dump:** explicit selected-column scope, bounded rows/requests, repeatability, and NULL/empty/Unicode/BYTEA preservation.
+- **UNION:** independently verified column count and rendered result position before enabling extraction.
+- **Error-based:** reproducible DBMS-specific error channel and validated result decoding; generic errors do not count.
+- **Time-based:** calibrated delay oracle with fresh controls, jitter handling, repeatability, and strict time/request budgets.
+- **Stacked:** controlled proof of second-statement execution, with read-only lab fixture behavior and no unsupported claims.
+- **Inline:** context-specific expression evaluation and independently verified true/false or rendered-result behavior.
+
 ## PostgreSQL integration lab
 
 The reproducible local PostgreSQL test target is maintained at `tests/integration/postgres_lab/`. It uses Docker Compose with PostgreSQL 16 and an intentionally vulnerable PHP endpoint. The web service is bound to `127.0.0.1:8080`; PostgreSQL is reachable only on the private internal Compose network and does not publish port 5432 to the host.
