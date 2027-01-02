@@ -3732,6 +3732,27 @@ class MainWindow(QMainWindow):
                             "error_dbms": assessed_error_dbms,
                             "dbms": assessed_dbms,
                         }
+                        persisted_extraction_session = None
+                        if confirmed_active_signal and assessed_dbms in {"mysql", "postgresql"}:
+                            from swarm.engines.sql.extraction_context import ExtractionSession
+                            try:
+                                persisted_extraction_session = ExtractionSession(
+                                    target_id=str(selected_record.target_id),
+                                    finding_id=str(selected_record.id),
+                                    target_url=target_record.base_url,
+                                    endpoint=self.sqli_url.text().strip(),
+                                    parameter=self._sqli_assessment_parameter,
+                                    dbms=assessed_dbms,
+                                    union_columns=assessed_union_columns or None,
+                                    union_quote_style=assessed_union_quote_style or None,
+                                    boolean_true_suffix=assessed_boolean_true_suffix or None,
+                                    boolean_false_suffix=assessed_boolean_false_suffix or None,
+                                    error_dbms=assessed_error_dbms or None,
+                                ).to_dict()
+                            except ValueError:
+                                persisted_extraction_session = None
+                        if persisted_extraction_session is not None:
+                            selected_evidence["sqli_assessment"]["extraction_session"] = persisted_extraction_session
                         selected_record.evidence_json = json.dumps(
                             selected_evidence, separators=(",", ":"), ensure_ascii=True
                         )
@@ -3764,27 +3785,8 @@ class MainWindow(QMainWindow):
                                 "error_dbms": assessed_error_dbms,
                                 "dbms": assessed_dbms,
                             })
-                            if confirmed_active_signal and assessed_dbms in {"mysql", "postgresql"}:
-                                from swarm.engines.sql.extraction_context import ExtractionSession
-                                try:
-                                    extraction_session = ExtractionSession(
-                                        target_id=str(selected_record.target_id),
-                                        finding_id=str(selected_record.id),
-                                        target_url=target_record.base_url,
-                                        endpoint=self.sqli_url.text().strip(),
-                                        parameter=self._sqli_assessment_parameter,
-                                        dbms=assessed_dbms,
-                                        union_columns=assessed_union_columns or None,
-                                        union_quote_style=assessed_union_quote_style or None,
-                                        boolean_true_suffix=assessed_boolean_true_suffix or None,
-                                        boolean_false_suffix=assessed_boolean_false_suffix or None,
-                                        error_dbms=assessed_error_dbms or None,
-                                    )
-                                    active_context["extraction_session"] = extraction_session.to_dict()
-                                except ValueError:
-                                    # A partially populated or unsupported profile
-                                    # must not become reusable extraction state.
-                                    active_context.pop("extraction_session", None)
+                            if persisted_extraction_session is not None:
+                                active_context["extraction_session"] = persisted_extraction_session
                             else:
                                 active_context.pop("extraction_session", None)
                         if confirmed_active_signal and selected_record.status != "false_positive":
