@@ -2132,7 +2132,7 @@ def _generic_boolean_scalar_extractor(
                     ):
                         raise ValueError("Boolean metadata contained unsupported non-printable characters.")
             else:
-                # Catalog list expressions use a three-digit hexadecimal character
+                # Catalog list expressions use a two-digit hexadecimal character
                 # length followed by a UTF-8 hex name. The alphabet contains
                 # only 16 symbols, requiring four binary-search predicates. The caller verifies the complete scalar
                 # against the database, so a separate membership request per
@@ -2307,7 +2307,7 @@ def enumerate_postgresql_metadata(
 
     def extract_repeatable(expression: str) -> str:
         # PostgreSQL database/schema/table list expressions return a
-        # concatenation of three-digit character lengths and lowercase hex names.
+        # concatenation of two-digit character lengths and lowercase hex names.
         # The length prefixes make the stream unambiguous without delimiters,
         # reducing the extraction alphabet to 16 symbols (four predicates
         # per character) while preserving full-value verification.
