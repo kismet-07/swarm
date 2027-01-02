@@ -122,7 +122,7 @@ def database_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL database limit must be between 1 and 50.")
     return (
-        "array_to_string(ARRAY(SELECT to_hex(256+octet_length(datname)) || "
+        "array_to_string(ARRAY(SELECT to_hex(256+length(datname))|| "
         "encode(convert_to(datname,'UTF8'),'hex') FROM pg_database "
         "WHERE datallowconn AND NOT datistemplate "
         "AND has_database_privilege(datname,'CONNECT') "
@@ -135,7 +135,7 @@ def schema_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL schema limit must be between 1 and 50.")
     return (
-        "array_to_string(ARRAY(SELECT to_hex(256+octet_length(nspname)) || "
+        "array_to_string(ARRAY(SELECT to_hex(256+length(nspname))|| "
         "encode(convert_to(nspname,'UTF8'),'hex') FROM pg_namespace "
         "WHERE nspname<>'information_schema' AND left(nspname,3)<>'pg_' "
         f"LIMIT {limit}),'')"
@@ -151,7 +151,7 @@ def table_list_expression(schema_name: str, limit: int = 100) -> str:
     # generated Boolean predicates below the 256-byte limit used by older
     # versions of the isolated PostgreSQL lab as well as the current 512 limit.
     return (
-        "array_to_string(ARRAY(SELECT to_hex(256+octet_length(tablename)) || "
+        "array_to_string(ARRAY(SELECT to_hex(256+length(tablename))|| "
         "encode(convert_to(tablename,'UTF8'),'hex') FROM pg_tables "
         f"WHERE schemaname={schema} LIMIT {limit}),'')"
     )
@@ -219,17 +219,34 @@ def decode_length_prefixed_hex_list(raw: str, limit: int) -> tuple[str, ...]:
         offset += 3
         if not 1 <= byte_length <= _MAX_IDENTIFIER_BYTES:
             raise ValueError("PostgreSQL metadata item has an invalid encoded byte length.")
-        token_length = byte_length * 2
-        if offset + token_length > len(raw):
-            raise ValueError("PostgreSQL metadata result contained a truncated item.")
+        # PostgreSQL length(text) counts Unicode characters, while the
+        # following payload is UTF-8 hex. Consume complete UTF-8 code points
+        # until the declared character count has been reached.
+        token_start = offset
+        decoded = bytearray()
         try:
-            value = bytes.fromhex(raw[offset:offset + token_length]).decode("utf-8")
+            while len(decoded.decode("utf-8")) < byte_length:
+                if offset + 2 > len(raw):
+                    raise ValueError("PostgreSQL metadata result contained a truncated item.")
+                first_byte = int(raw[offset:offset + 2], 16)
+                byte_count = (
+                    1 if first_byte < 0x80 else
+                    2 if 0xC2 <= first_byte <= 0xDF else
+                    3 if 0xE0 <= first_byte <= 0xEF else
+                    4 if 0xF0 <= first_byte <= 0xF4 else 0
+                )
+                if not byte_count or offset + byte_count * 2 > len(raw):
+                    raise ValueError("PostgreSQL metadata item is not valid UTF-8.")
+                decoded.extend(bytes.fromhex(raw[offset:offset + byte_count * 2]))
+                offset += byte_count * 2
         except UnicodeDecodeError as exc:
             raise ValueError("PostgreSQL metadata item is not valid UTF-8.") from exc
-        if not value:
-            raise ValueError("PostgreSQL metadata item cannot be empty.")
+        value = decoded.decode("utf-8")
+        if len(value) != byte_length or not value:
+            raise ValueError("PostgreSQL metadata item has an invalid encoded character length.")
+        if offset <= token_start:
+            raise ValueError("PostgreSQL metadata result contained a truncated item.")
         values.append(value)
-        offset += token_length
     return tuple(values)
 
 
