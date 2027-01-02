@@ -1377,7 +1377,7 @@ class MainWindow(QMainWindow):
                   operation, database_name, table_name, selected_columns, credential_receiver,
                   self._verified_union_column_count(context), self._verified_union_quote_style(context),
                   boolean_true_suffix, boolean_false_suffix, context.get("dbms"), error_dbms, schema_name,
-                  extraction_session_data),
+                  extraction_session_data, str(target_id), context_finding_id),
             name="swarm-sqli-database-explorer", daemon=True,
         )
         self.sqli_activity.append(f"EXPLORER · Starting {operation} enumeration for {scope}...")
