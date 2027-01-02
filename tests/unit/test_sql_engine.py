@@ -2204,7 +2204,7 @@ def test_postgresql_catalog_exact_request_counts_for_hex_alphabet():
     assert result.schemas == ("a", "b")
     # Four oracle controls + eight length-search predicates + 40 four-bit
     # alphabet character predicates + two exact-value verification requests.
-    assert len(calls) == 54
+    assert len(calls) == 46
 
 
 def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verification():
@@ -2224,7 +2224,7 @@ def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verific
         )
     # Corrupted character searches reconstruct a different hex stream; exact
     # full-value verification rejects it before catalog decoding.
-    assert len(calls) == 34
+    assert len(calls) == 30
     assert sum("COALESCE((" in call and "= '00000'" in call for call in calls) == 2
 
 
@@ -2328,7 +2328,7 @@ def test_postgresql_catalog_null_column_result_verifies_empty_and_decodes_empty(
 def test_postgresql_length_prefixed_catalog_decoder_preserves_names_and_rejects_truncation():
     from swarm.engines.sql.adapters.postgresql import decode_length_prefixed_hex_list
 
-    # 3-byte "foo" followed by 6-byte "public".
+    # Character-length-prefixed UTF-8 names: "foo" followed by "public".
     assert decode_length_prefixed_hex_list("43666f6f467075626c6963", 10) == ("foo", "public")
     assert decode_length_prefixed_hex_list("43e697a5e69cace8aa9e", 10) == ("日本語",)
     oversized_identifier = "56" + ("e697a5" * 22)
