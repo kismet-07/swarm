@@ -1304,6 +1304,24 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         from swarm.gui.scanner_worker import sqli_metadata_process_entry
+        from swarm.engines.sql.extraction_context import ExtractionSession
+        try:
+            extraction_session = ExtractionSession.from_dict(context.get("extraction_session"))
+            if not extraction_session.matches(
+                target_id=str(target_id), finding_id=context_finding_id,
+                target_url=target_url, endpoint=endpoint, parameter=parameter,
+            ):
+                raise ValueError("Stored SQLi extraction context does not match the selected request.")
+            extraction_session_data = extraction_session.to_dict()
+            # The validated profile is authoritative for previously confirmed
+            # channel details. Never infer a channel from a DBMS label alone.
+            union_columns = extraction_session.union_columns
+            boolean_true_suffix = extraction_session.boolean_true_suffix or ""
+            boolean_false_suffix = extraction_session.boolean_false_suffix or ""
+            error_dbms = extraction_session.error_dbms or ""
+        except ValueError as exc:
+            self.sqli_result.setText(f"Database explorer unavailable: {exc}")
+            return
         worker_context = multiprocessing.get_context("spawn")
         self._scan_queue = worker_context.Queue(maxsize=32)
         credential_receiver, credential_sender = worker_context.Pipe(duplex=False)
@@ -1316,7 +1334,8 @@ class MainWindow(QMainWindow):
             args=(self._scan_queue, self.settings.model_dump(mode="python"), target_url, endpoint, parameter,
                   operation, database_name, table_name, selected_columns, credential_receiver,
                   self._verified_union_column_count(context), self._verified_union_quote_style(context),
-                  boolean_true_suffix, boolean_false_suffix, context.get("dbms"), error_dbms, schema_name),
+                  boolean_true_suffix, boolean_false_suffix, context.get("dbms"), error_dbms, schema_name,
+                  extraction_session_data),
             name="swarm-sqli-database-explorer", daemon=True,
         )
         self.sqli_activity.append(f"EXPLORER · Starting {operation} enumeration for {scope}...")
@@ -3745,6 +3764,29 @@ class MainWindow(QMainWindow):
                                 "error_dbms": assessed_error_dbms,
                                 "dbms": assessed_dbms,
                             })
+                            if confirmed_active_signal and assessed_dbms in {"mysql", "postgresql"}:
+                                from swarm.engines.sql.extraction_context import ExtractionSession
+                                try:
+                                    extraction_session = ExtractionSession(
+                                        target_id=str(selected_record.target_id),
+                                        finding_id=str(selected_record.id),
+                                        target_url=target_record.base_url,
+                                        endpoint=self.sqli_url.text().strip(),
+                                        parameter=self._sqli_assessment_parameter,
+                                        dbms=assessed_dbms,
+                                        union_columns=assessed_union_columns or None,
+                                        union_quote_style=assessed_union_quote_style or None,
+                                        boolean_true_suffix=assessed_boolean_true_suffix or None,
+                                        boolean_false_suffix=assessed_boolean_false_suffix or None,
+                                        error_dbms=assessed_error_dbms or None,
+                                    )
+                                    active_context["extraction_session"] = extraction_session.to_dict()
+                                except ValueError:
+                                    # A partially populated or unsupported profile
+                                    # must not become reusable extraction state.
+                                    active_context.pop("extraction_session", None)
+                            else:
+                                active_context.pop("extraction_session", None)
                         if confirmed_active_signal and selected_record.status != "false_positive":
                             selected_record.status = "confirmed"
 
