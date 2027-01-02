@@ -1975,7 +1975,7 @@ def _generic_boolean_scalar_extractor(
     report: Callable[..., None],
     baseline: ScannerObservation, true_suffix: str, false_suffix: str,
     *, request_budget: int = 1200,
-) -> tuple[Callable[[str], bool], Callable[[str, int, str, str], str]]:
+) -> tuple[Callable[[str], bool], Callable[..., str]]:
     """Create a dialect-agnostic Boolean oracle and bounded scalar reader."""
     from swarm.engines.sql.dbms import get_boolean_predicate_profiles
 
