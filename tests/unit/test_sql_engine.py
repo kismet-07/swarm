@@ -2013,19 +2013,11 @@ def test_boolean_scalar_hex_alphabet_reduces_character_predicates():
         char_match = __import__("re").fullmatch(
             r"ASCII\(SUBSTRING\(\('0,0'\),(\d+),1\)\)>(\d+)", predicate
         )
-        membership_match = __import__("re").fullmatch(
-            r"ASCII\(SUBSTRING\(\('0,0'\),(\d+),1\)\) NOT IN \(([\d,]+)\)",
-            predicate,
-        )
         if length_match:
             result = len(value) > int(length_match.group(1))
         elif char_match:
             position, threshold = map(int, char_match.groups())
             result = ord(value[position - 1]) > threshold
-        elif membership_match:
-            position = int(membership_match.group(1))
-            allowed = {int(item) for item in membership_match.group(2).split(",")}
-            result = ord(value[position - 1]) not in allowed
         else:
             raise AssertionError(f"Unexpected scalar predicate: {predicate}")
         return response(candidate, b"TRUE" if result else b"FALSE")
@@ -2044,6 +2036,6 @@ def test_boolean_scalar_hex_alphabet_reduces_character_predicates():
     )
 
     assert recovered == value
-    # Four controls, four length-search requests, and six requests per
-    # character (five alphabet-search predicates plus one membership check).
-    assert len(requests) == 4 + 4 + (len(value) * 6)
+    # Four controls, four length-search requests, and five binary-search
+    # predicates per character. Full-scalar equality is checked by the caller.
+    assert len(requests) == 4 + 4 + (len(value) * 5)
