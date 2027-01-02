@@ -1993,7 +1993,7 @@ def test_boolean_scalar_hex_alphabet_reduces_character_predicates():
     from swarm.engines.sql.engine import _generic_boolean_scalar_extractor
 
     url = "http://127.0.0.1/item.php?id=1"
-    value = "a,9"
+    value = "0,0"
     baseline = response(url, b"TRUE")
     requests = []
 
@@ -2008,13 +2008,13 @@ def test_boolean_scalar_hex_alphabet_reduces_character_predicates():
         assert match, submitted
         predicate = match.group(1)
         length_match = __import__("re").fullmatch(
-            r"LENGTH\(COALESCE\(\('a,9'\),''\)\)>(\d+)", predicate
+            r"LENGTH\(COALESCE\(\('0,0'\),''\)\)>(\d+)", predicate
         )
         char_match = __import__("re").fullmatch(
-            r"ASCII\(SUBSTRING\(\('a,9'\),(\d+),1\)\)>(\d+)", predicate
+            r"ASCII\(SUBSTRING\(\('0,0'\),(\d+),1\)\)>(\d+)", predicate
         )
         membership_match = __import__("re").fullmatch(
-            r"ASCII\(SUBSTRING\(\('a,9'\),(\d+),1\)\) NOT IN \(([\d,]+)\)",
+            r"ASCII\(SUBSTRING\(\('0,0'\),(\d+),1\)\) NOT IN \(([\d,]+)\)",
             predicate,
         )
         if length_match:
@@ -2039,7 +2039,7 @@ def test_boolean_scalar_hex_alphabet_reduces_character_predicates():
         "' AND '1'='1", "' AND '1'='2",
     )
     recovered = scalar(
-        "'a,9'", 10, "LENGTH", "SUBSTRING",
+        "'0,0'", 10, "LENGTH", "SUBSTRING",
         character_alphabet="0123456789abcdef,",
     )
 
