@@ -214,11 +214,11 @@ def decode_length_prefixed_hex_list(raw: str, limit: int) -> tuple[str, ...]:
             raise ValueError("PostgreSQL metadata result exceeded its item limit or was truncated.")
         length_token = raw[offset:offset + 3]
         if not length_token.startswith("1"):
-            raise ValueError("PostgreSQL metadata item has an invalid encoded byte length.")
+            raise ValueError("PostgreSQL metadata item has an invalid encoded character length.")
         character_length = int(length_token, 16) - 256
         offset += 3
         if not 1 <= character_length <= _MAX_IDENTIFIER_BYTES:
-            raise ValueError("PostgreSQL metadata item has an invalid encoded byte length.")
+            raise ValueError("PostgreSQL metadata item has an invalid encoded character length.")
         # PostgreSQL length(text) counts Unicode characters, while the
         # following payload is UTF-8 hex. Consume complete UTF-8 code points
         # until the declared character count has been reached.
