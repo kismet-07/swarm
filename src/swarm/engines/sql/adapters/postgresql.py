@@ -247,6 +247,8 @@ def decode_length_prefixed_hex_list(raw: str, limit: int) -> tuple[str, ...]:
         value = decoded.decode("utf-8")
         if not value:
             raise ValueError("PostgreSQL metadata item cannot be empty.")
+        if len(value.encode("utf-8")) > _MAX_IDENTIFIER_BYTES:
+            raise ValueError("PostgreSQL metadata item exceeds the PostgreSQL identifier byte limit.")
         values.append(value)
     return tuple(values)
 
