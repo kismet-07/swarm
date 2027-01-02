@@ -2202,7 +2202,7 @@ def test_postgresql_catalog_exact_request_counts_for_hex_alphabet():
         boolean_false_suffix="' AND '1'='2",
     )
     assert result.schemas == ("a", "b")
-    # Four oracle controls + eight length-search predicates + 40 four-bit
+    # Four oracle controls + eight length-search predicates + 32 four-bit
     # alphabet character predicates + two exact-value verification requests.
     assert len(calls) == 46
 
