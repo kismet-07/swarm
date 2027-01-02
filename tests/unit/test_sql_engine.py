@@ -1407,10 +1407,12 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
         ),
     }
     expressions = []
+    verification_predicates = []
 
     def fake_generic(url, parameter, selected, context, request, report, baseline,
                      true_suffix, false_suffix, *, request_budget=1200):
-        def predicate(_predicate):
+        def predicate(predicate_expression):
+            verification_predicates.append(predicate_expression)
             return True
 
         def scalar(expression, max_length, length_function, substring_function):
@@ -1438,8 +1440,12 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
     )
 
     assert result.extraction_mode == "boolean-postgresql"
-    assert len(expressions) == 2
-    assert expressions[0] == expressions[1]
+    # The optimized path extracts the scalar once, then verifies the exact
+    # recovered value through the Boolean oracle rather than repeating all
+    # length and per-character binary-search requests.
+    assert len(expressions) == 1
+    assert len(verification_predicates) == 1
+    assert expressions[0] in verification_predicates[0]
     if expected_field == "columns":
         assert result.columns == (("id", "bigint"), ("title", "text"))
     else:
