@@ -2318,3 +2318,17 @@ def test_postgresql_catalog_null_column_result_verifies_empty_and_decodes_empty(
     assert result.columns == ()
     assert sum("COALESCE((" in call and "= ''" in call for call in calls) == 2
     assert len(calls) == 16
+
+
+
+def test_postgresql_length_prefixed_catalog_decoder_preserves_names_and_rejects_truncation():
+    from swarm.engines.sql.adapters.postgresql import decode_length_prefixed_hex_list
+
+    # 3-byte "foo" followed by 6-byte "public".
+    assert decode_length_prefixed_hex_list("03666f6f067075626c6963", 10) == ("foo", "public")
+    assert decode_length_prefixed_hex_list("", 10) == ()
+    for malformed in ("0", "00", "016", "4000", "zz"):
+        with pytest.raises(ValueError):
+            decode_length_prefixed_hex_list(malformed, 10)
+    with pytest.raises(ValueError, match="item limit"):
+        decode_length_prefixed_hex_list("01610162", 1)
