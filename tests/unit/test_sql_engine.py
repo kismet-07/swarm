@@ -1253,6 +1253,13 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
     )
     oracle_classes = {event.get("oracle_class") for event in probe_events}
     assert {"TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS"} <= oracle_classes
+    revalidation_classes = [
+        event["oracle_class"] for event in probe_events
+        if event.get("phase") == "oracle_revalidation"
+    ]
+    assert revalidation_classes == [
+        "TRUE_CLASS", "TRUE_CLASS", "FALSE_CLASS", "FALSE_CLASS",
+    ]
     assert all(event["technique"] == "enumeration" for event in probe_events)
     assert all(event["status"] == 200 for event in probe_events)
     assert result.database_name == database
@@ -1924,3 +1931,45 @@ def test_mysql_dump_rejects_field_over_65536_byte_safety_limit():
     raw = b"x" * 65537
     with pytest.raises(ValueError, match="65536-byte safety limit"):
         _decode_mysql_dump_fields("V" + raw.hex(), 1)
+
+
+def test_generic_boolean_oracle_revalidation_aborts_before_scalar_extraction():
+    from urllib.parse import parse_qs, unquote_plus, urlsplit
+    from swarm.engines.sql.engine import (
+        _generic_boolean_scalar_extractor, classify_parameter_context,
+    )
+
+    url = "https://example.test/item?id=7"
+    baseline_body = b"<html>record found</html>"
+    false_body = b"<html>no record</html>"
+    baseline = response(url, baseline_body)
+    calls = []
+    reports = []
+
+    def request(candidate):
+        payload = unquote_plus(parse_qs(urlsplit(candidate).query)["id"][0])
+        calls.append(payload)
+        if payload.endswith(" AND 1=1"):
+            return response(candidate, baseline_body)
+        if payload.endswith(" AND 1=2"):
+            # First FALSE control differs from TRUE, but the repeated FALSE
+            # control changes back to TRUE. This oracle is not stable.
+            return response(
+                candidate,
+                false_body if payload.count(" AND 1=2") == 1 else baseline_body,
+            )
+        pytest.fail("Scalar extraction must not start after failed revalidation.")
+
+    with pytest.raises(ValueError, match="Stored Boolean oracle revalidation failed"):
+        _generic_boolean_scalar_extractor(
+            url, "id", "7", classify_parameter_context("id", "7"),
+            request, lambda *args, **kwargs: reports.append((args, kwargs)),
+            baseline, " AND 1=1", " AND 1=2",
+        )
+
+    assert len(calls) == 4
+    assert len(reports) == 4
+    assert [item[1]["phase"] for item in reports] == ["oracle_revalidation"] * 4
+    assert [item[0][3] for item in reports] == [
+        "TRUE_CLASS", "TRUE_CLASS", "UNKNOWN_CLASS", "TRUE_CLASS",
+    ]
