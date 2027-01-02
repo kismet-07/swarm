@@ -745,6 +745,8 @@ class MainWindow(QMainWindow):
         self.sqli_result.setWordWrap(True)
         self._sqli_context: dict[str, str] | None = None
         self._sqli_explorer_operation = None
+        self._sqli_metadata_cache: dict[tuple, dict] = {}
+        self._sqli_explorer_cache_key: tuple | None = None
         self._update_sqli_method_fields(self.sqli_method.currentText())
         return page
 
@@ -804,6 +806,9 @@ class MainWindow(QMainWindow):
         # button and gives the operator a precise last-known stage.
         self.sqli_result.setText("Check SQLi clicked · validating the selected request...")
         self.sqli_activity.append("DIRECT SQLI · Check SQLi action received.")
+        # A fresh assessment may observe a changed database state or a changed
+        # injection context. Never reuse metadata cached by an earlier run.
+        self._sqli_metadata_cache.clear()
         self._run_sqli_from_workspace()
 
     def _cancel_sqli_assessment(self) -> None:
@@ -827,6 +832,7 @@ class MainWindow(QMainWindow):
         previous_finding_id = str((self._sqli_context or {}).get("id", ""))
         incoming_finding_id = str(finding.get("id", ""))
         if previous_finding_id != incoming_finding_id:
+            self._sqli_metadata_cache.clear()
             self.sqli_metadata_tree.clear()
             self.sqli_metadata_table.clearContents()
             self.sqli_metadata_table.setRowCount(0)
@@ -1313,6 +1319,25 @@ class MainWindow(QMainWindow):
             ):
                 raise ValueError("Stored SQLi extraction context does not match the selected request.")
             extraction_session_data = extraction_session.to_dict()
+            cache_key = (
+                str(target_id), context_finding_id,
+                extraction_session.endpoint, parameter, extraction_session.dbms,
+                operation, database_name, schema_name, table_name,
+                tuple(selected_columns),
+            )
+            cached_metadata = self._sqli_metadata_cache.get(cache_key)
+            if cached_metadata is not None:
+                self._sqli_explorer_operation = operation
+                self._display_sqli_metadata(dict(cached_metadata))
+                self.sqli_activity.append(
+                    f"EXPLORER · Reused validated in-session metadata cache for {operation}; "
+                    "no HTTP requests were sent."
+                )
+                self.sqli_result.setText(
+                    f"SQLi {operation} metadata loaded from the validated in-session cache."
+                )
+                return
+            self._sqli_explorer_cache_key = cache_key
             # The validated profile is authoritative for previously confirmed
             # channel details. Never infer a channel from a DBMS label alone.
             union_columns = extraction_session.union_columns
@@ -2968,6 +2993,11 @@ class MainWindow(QMainWindow):
             elif event.get("type") == "metadata_result":
                 try:
                     self._display_sqli_metadata(event)
+                    cache_key = getattr(self, "_sqli_explorer_cache_key", None)
+                    if isinstance(cache_key, tuple):
+                        # Cache only results that passed the UI's strict metadata
+                        # shape and size validation.
+                        self._sqli_metadata_cache[cache_key] = dict(event)
                     if getattr(self, "_sqli_explorer_operation", None) == "databases":
                         self.sqli_activity.append(
                             f"EXPLORER · Received {len(event.get('schemas', []))} database/schema names."
