@@ -2076,9 +2076,21 @@ def _generic_boolean_scalar_extractor(
             raise ValueError("Boolean scalar predicate was not repeatable.")
         return first
 
-    def extract(expression: str, max_length: int, length_function: str, substring_function: str) -> str:
+    def extract(
+        expression: str, max_length: int, length_function: str,
+        substring_function: str, *, character_alphabet: str | None = None,
+    ) -> str:
         if length_function not in {"LENGTH", "LEN"} or substring_function not in {"SUBSTRING", "SUBSTR"}:
             raise ValueError("Unsupported Boolean metadata dialect functions.")
+        if character_alphabet is not None:
+            if (not isinstance(character_alphabet, str) or not 2 <= len(character_alphabet) <= 64
+                    or len(set(character_alphabet)) != len(character_alphabet)
+                    or not character_alphabet.isascii()
+                    or any(ord(char) < 32 or ord(char) > 126 for char in character_alphabet)):
+                raise ValueError("Boolean scalar character alphabet is invalid.")
+            alphabet = "".join(sorted(character_alphabet))
+        else:
+            alphabet = None
         length_expr = f"{length_function}(COALESCE(({expression}),''))"
         low, high = 0, max_length
         while low < high:
@@ -2094,28 +2106,40 @@ def _generic_boolean_scalar_extractor(
         output = []
         for position in range(1, low + 1):
             char_expr = f"ASCII({substring_function}(({expression}),{position},1))"
-            lo, hi = 32, 126
-            while lo < hi:
-                middle = (lo + hi) // 2
-                if predicate_once(f"{char_expr}>{middle}", "scalar_extraction"):
-                    lo = middle + 1
-                else:
-                    hi = middle
-            # The final exact-scalar verification below repeats the recovered
-            # value predicate. Per-bit binary-search predicates need one request:
-            # a transient classification error is caught by that final check.
-            legacy_range = f"({char_expr}<32 OR {char_expr}>126)"
-            compact_range = f"({char_expr} NOT BETWEEN 32 AND 126)"
-            try:
-                legacy_candidate = (
-                    selected + build_predicate_suffix(legacy_range) + "-- "
-                )
-                use_legacy_range = len(legacy_candidate.encode("utf-8")) <= 512
-            except ValueError:
-                use_legacy_range = False
-            range_predicate = legacy_range if use_legacy_range else compact_range
-            if predicate_once(range_predicate, "scalar_extraction"):
-                raise ValueError("Boolean metadata contained unsupported non-printable characters.")
+            if alphabet is None:
+                lo, hi = 32, 126
+                while lo < hi:
+                    middle = (lo + hi) // 2
+                    if predicate_once(f"{char_expr}>{middle}", "scalar_extraction"):
+                        lo = middle + 1
+                    else:
+                        hi = middle
+                invalid_predicate = f"({char_expr}<32 OR {char_expr}>126)"
+                compact_invalid = f"({char_expr} NOT BETWEEN 32 AND 126)"
+                try:
+                    candidate = selected + build_predicate_suffix(invalid_predicate) + "-- "
+                    use_legacy = len(candidate.encode("utf-8")) <= 512
+                except ValueError:
+                    use_legacy = False
+                if predicate_once(invalid_predicate if use_legacy else compact_invalid, "scalar_extraction"):
+                    raise ValueError("Boolean metadata contained unsupported non-printable characters.")
+            else:
+                # Catalog list expressions are explicitly hex-encoded and
+                # comma-delimited. Binary-search the 17-symbol alphabet rather
+                # than all printable ASCII, reducing character predicates from
+                # seven to five while retaining an explicit membership check.
+                lo, hi = 0, len(alphabet) - 1
+                while lo < hi:
+                    middle = (lo + hi) // 2
+                    if predicate_once(f"{char_expr}>{ord(alphabet[middle])}", "scalar_extraction"):
+                        lo = middle + 1
+                    else:
+                        hi = middle
+                allowed_codes = ",".join(str(ord(char)) for char in alphabet)
+                if predicate_once(f"{char_expr} NOT IN ({allowed_codes})", "scalar_extraction"):
+                    raise ValueError("Boolean metadata contained a character outside its declared alphabet.")
+                output.append(alphabet[lo])
+                continue
             output.append(chr(lo))
         return "".join(output)
 
@@ -2276,11 +2300,20 @@ def enumerate_postgresql_metadata(
     )
 
     def extract_repeatable(expression: str) -> str:
-        # Recover the scalar once, then verify the exact recovered value with
-        # two independent Boolean predicates. Re-running the full length and
-        # per-character binary searches doubled the most expensive part of
-        # catalog extraction without adding a stronger integrity guarantee.
-        first = scalar(expression, 200, "LENGTH", "SUBSTRING")
+        # PostgreSQL database/schema/table list expressions return only
+        # lowercase hex tokens separated by commas. Restricting the scalar
+        # search to that declared alphabet avoids seven printable-ASCII
+        # predicates per character while preserving membership and full-value
+        # verification. Column metadata has type names, so it keeps the
+        # general printable-ASCII extractor.
+        character_alphabet = (
+            "0123456789abcdef," if operation in {"databases", "schemas", "tables"}
+            else None
+        )
+        first = scalar(
+            expression, 200, "LENGTH", "SUBSTRING",
+            **({"character_alphabet": character_alphabet} if character_alphabet else {}),
+        )
         escaped = first.replace("'", "''")
         if not predicate(f"COALESCE(({expression}),'') = '{escaped}'"):
             raise ValueError("PostgreSQL catalog result failed repeatable value verification.")
