@@ -222,30 +222,31 @@ def decode_length_prefixed_hex_list(raw: str, limit: int) -> tuple[str, ...]:
         # PostgreSQL length(text) counts Unicode characters, while the
         # following payload is UTF-8 hex. Consume complete UTF-8 code points
         # until the declared character count has been reached.
-        token_start = offset
         decoded = bytearray()
-        try:
-            while len(decoded.decode("utf-8")) < byte_length:
-                if offset + 2 > len(raw):
-                    raise ValueError("PostgreSQL metadata result contained a truncated item.")
-                first_byte = int(raw[offset:offset + 2], 16)
-                byte_count = (
-                    1 if first_byte < 0x80 else
-                    2 if 0xC2 <= first_byte <= 0xDF else
-                    3 if 0xE0 <= first_byte <= 0xEF else
-                    4 if 0xF0 <= first_byte <= 0xF4 else 0
-                )
-                if not byte_count or offset + byte_count * 2 > len(raw):
-                    raise ValueError("PostgreSQL metadata item is not valid UTF-8.")
-                decoded.extend(bytes.fromhex(raw[offset:offset + byte_count * 2]))
-                offset += byte_count * 2
-        except UnicodeDecodeError as exc:
-            raise ValueError("PostgreSQL metadata item is not valid UTF-8.") from exc
+        characters_read = 0
+        while characters_read < byte_length:
+            if offset + 2 > len(raw):
+                raise ValueError("PostgreSQL metadata result contained a truncated item.")
+            first_byte = int(raw[offset:offset + 2], 16)
+            byte_count = (
+                1 if first_byte < 0x80 else
+                2 if 0xC2 <= first_byte <= 0xDF else
+                3 if 0xE0 <= first_byte <= 0xEF else
+                4 if 0xF0 <= first_byte <= 0xF4 else 0
+            )
+            if not byte_count or offset + byte_count * 2 > len(raw):
+                raise ValueError("PostgreSQL metadata item is not valid UTF-8.")
+            chunk = bytes.fromhex(raw[offset:offset + byte_count * 2])
+            try:
+                chunk.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ValueError("PostgreSQL metadata item is not valid UTF-8.") from exc
+            decoded.extend(chunk)
+            offset += byte_count * 2
+            characters_read += 1
         value = decoded.decode("utf-8")
-        if len(value) != byte_length or not value:
-            raise ValueError("PostgreSQL metadata item has an invalid encoded character length.")
-        if offset <= token_start:
-            raise ValueError("PostgreSQL metadata result contained a truncated item.")
+        if not value:
+            raise ValueError("PostgreSQL metadata item cannot be empty.")
         values.append(value)
     return tuple(values)
 
