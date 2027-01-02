@@ -2079,9 +2079,12 @@ def _generic_boolean_scalar_extractor(
     def extract(
         expression: str, max_length: int, length_function: str,
         substring_function: str, *, character_alphabet: str | None = None,
+        verify_printable_range: bool = True,
     ) -> str:
         if length_function not in {"LENGTH", "LEN"} or substring_function not in {"SUBSTRING", "SUBSTR"}:
             raise ValueError("Unsupported Boolean metadata dialect functions.")
+        if not isinstance(verify_printable_range, bool):
+            raise ValueError("Boolean scalar range-verification option is invalid.")
         if character_alphabet is not None:
             if (not isinstance(character_alphabet, str) or not 2 <= len(character_alphabet) <= 64
                     or len(set(character_alphabet)) != len(character_alphabet)
@@ -2114,15 +2117,19 @@ def _generic_boolean_scalar_extractor(
                         lo = middle + 1
                     else:
                         hi = middle
-                invalid_predicate = f"({char_expr}<32 OR {char_expr}>126)"
-                compact_invalid = f"({char_expr} NOT BETWEEN 32 AND 126)"
-                try:
-                    candidate = selected + build_predicate_suffix(invalid_predicate) + "-- "
-                    use_legacy = len(candidate.encode("utf-8")) <= 512
-                except ValueError:
-                    use_legacy = False
-                if predicate_once(invalid_predicate if use_legacy else compact_invalid, "scalar_extraction"):
-                    raise ValueError("Boolean metadata contained unsupported non-printable characters.")
+                if verify_printable_range:
+                    invalid_predicate = f"({char_expr}<32 OR {char_expr}>126)"
+                    compact_invalid = f"({char_expr} NOT BETWEEN 32 AND 126)"
+                    try:
+                        candidate = selected + build_predicate_suffix(invalid_predicate) + "-- "
+                        use_legacy = len(candidate.encode("utf-8")) <= 512
+                    except ValueError:
+                        use_legacy = False
+                    if predicate_once(
+                        invalid_predicate if use_legacy else compact_invalid,
+                        "scalar_extraction",
+                    ):
+                        raise ValueError("Boolean metadata contained unsupported non-printable characters.")
             else:
                 # Catalog list expressions are explicitly hex-encoded and
                 # comma-delimited. Five binary-search predicates identify one
@@ -2203,6 +2210,10 @@ def enumerate_boolean_current_database(
             database_name = extract(
                 expression, profile.max_database_name_bytes,
                 length_function, substring_function,
+                # The exact recovered value is verified below with two
+                # independent Boolean predicates. A separate per-character
+                # printable-range predicate is therefore redundant here.
+                verify_printable_range=False,
             )
             escaped_database = database_name.replace("'", "''")
             if not predicate(f"COALESCE(({expression}),'') = '{escaped_database}'"):
@@ -2301,16 +2312,18 @@ def enumerate_postgresql_metadata(
         # PostgreSQL database/schema/table list expressions return only
         # lowercase hex tokens separated by commas. Restricting the scalar
         # search to that declared alphabet avoids seven printable-ASCII
-        # predicates per character while preserving membership and full-value
-        # verification. Column metadata has type names, so it keeps the
-        # general printable-ASCII extractor.
+        # predicates per character while preserving full-value verification.
+        # Column metadata includes type names, so it keeps the general
+        # printable-ASCII extractor. Both paths verify the complete recovered
+        # scalar below, making a per-character printable-range probe redundant.
         character_alphabet = (
             "0123456789abcdef," if operation in {"databases", "schemas", "tables"}
             else None
         )
         first = scalar(
             expression, 200, "LENGTH", "SUBSTRING",
-            **({"character_alphabet": character_alphabet} if character_alphabet else {}),
+            character_alphabet=character_alphabet,
+            verify_printable_range=False,
         )
         escaped = first.replace("'", "''")
         if not predicate(f"COALESCE(({expression}),'') = '{escaped}'"):
