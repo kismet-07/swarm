@@ -122,12 +122,11 @@ def database_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL database limit must be between 1 and 50.")
     return (
-        "COALESCE((SELECT string_agg("
-        "lpad(to_hex(octet_length(datname)),2,'0') || "
-        "encode(convert_to(datname,'UTF8'),'hex'),'' ORDER BY datname) "
-        "FROM (SELECT datname FROM pg_database WHERE datallowconn "
-        "AND NOT datistemplate AND has_database_privilege(datname,'CONNECT') "
-        f"ORDER BY 1 LIMIT {limit}) AS swarm_items),'')"
+        "array_to_string(ARRAY(SELECT "
+        "lpad(to_hex(octet_length(datname)),2,'0') || encode(convert_to(datname,'UTF8'),'hex') "
+        "FROM pg_database WHERE datallowconn AND NOT datistemplate "
+        "AND has_database_privilege(datname,'CONNECT') ORDER BY 1 "
+        f"LIMIT {limit}),'')"
     )
 
 
@@ -136,12 +135,11 @@ def schema_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL schema limit must be between 1 and 50.")
     return (
-        "COALESCE((SELECT string_agg("
-        "lpad(to_hex(octet_length(nspname)),2,'0') || "
-        "encode(convert_to(nspname,'UTF8'),'hex'),'' ORDER BY nspname) "
-        "FROM (SELECT nspname FROM pg_namespace WHERE nspname <> 'information_schema' "
+        "array_to_string(ARRAY(SELECT "
+        "lpad(to_hex(octet_length(nspname)),2,'0') || encode(convert_to(nspname,'UTF8'),'hex') "
+        "FROM pg_namespace WHERE nspname <> 'information_schema' "
         "AND left(nspname,3)<>'pg_' ORDER BY 1 "
-        f"LIMIT {limit}) AS swarm_items),'')"
+        f"LIMIT {limit}),'')"
     )
 
 
@@ -154,11 +152,10 @@ def table_list_expression(schema_name: str, limit: int = 100) -> str:
     # generated Boolean predicates below the 256-byte limit used by older
     # versions of the isolated PostgreSQL lab as well as the current 512 limit.
     return (
-        "COALESCE((SELECT string_agg("
-        "lpad(to_hex(octet_length(tablename)),2,'0') || "
-        "encode(convert_to(tablename,'UTF8'),'hex'),'' ORDER BY tablename) "
-        f"FROM (SELECT tablename FROM pg_tables WHERE schemaname={schema} "
-        f"ORDER BY tablename LIMIT {limit}) AS swarm_items),'')"
+        "array_to_string(ARRAY(SELECT "
+        "lpad(to_hex(octet_length(tablename)),2,'0') || encode(convert_to(tablename,'UTF8'),'hex') "
+        f"FROM pg_tables WHERE schemaname={schema} "
+        f"ORDER BY tablename LIMIT {limit}),'')"
     )
 
 def column_list_expression(schema_name: str, table_name: str, limit: int = 100) -> str:
