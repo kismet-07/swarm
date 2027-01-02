@@ -2136,9 +2136,9 @@ def _postgresql_catalog_request(raw_value, *, corrupt_character_search=False):
 @pytest.mark.parametrize(
     ("operation", "kwargs", "raw_value", "expected_column"),
     [
-        ("databases", {}, "61,62", None),
-        ("schemas", {"database_name": "swarm_lab"}, "7075626c6963", None),
-        ("tables", {"database_name": "swarm_lab", "schema_name": "public"}, "61", None),
+        ("databases", {}, "01610162", None),
+        ("schemas", {"database_name": "swarm_lab"}, "067075626c6963", None),
+        ("tables", {"database_name": "swarm_lab", "schema_name": "public"}, "0161", None),
         (
             "columns",
             {"database_name": "swarm_lab", "schema_name": "public", "table_name": "articles"},
@@ -2165,9 +2165,9 @@ def test_postgresql_catalog_real_extractor_uses_restricted_or_verified_requests(
     else:
         field = {"databases": "schemas", "schemas": "schemas", "tables": "tables"}[operation]
         expected = {
-            "61,62": ("a", "b"),
-            "7075626c6963": ("public",),
-            "61": ("a",),
+            "01610162": ("a", "b"),
+            "067075626c6963": ("public",),
+            "0161": ("a",),
         }[raw_value]
         assert getattr(result, field) == expected
     # Every scalar predicate is sent once; exact full-scalar equality is sent
@@ -2189,7 +2189,7 @@ def test_postgresql_catalog_exact_request_counts_for_hex_alphabet():
     from swarm.engines.sql.engine import enumerate_postgresql_metadata
 
     url = "http://127.0.0.1/item.php?id=1"
-    raw_value = "61,62"
+    raw_value = "01610162"
     request, calls, true_body = _postgresql_catalog_request(raw_value)
     result = enumerate_postgresql_metadata(
         url, "id", request, operation="databases",
@@ -2198,16 +2198,16 @@ def test_postgresql_catalog_exact_request_counts_for_hex_alphabet():
         boolean_false_suffix="' AND '1'='2",
     )
     assert result.schemas == ("a", "b")
-    # Four oracle controls + eight length-search predicates + 21 restricted
+    # Four oracle controls + eight length-search predicates + 32 four-bit
     # alphabet character predicates + two exact-value verification requests.
-    assert len(calls) == 35
+    assert len(calls) == 46
 
 
 def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verification():
     from swarm.engines.sql.engine import enumerate_postgresql_metadata
 
     url = "http://127.0.0.1/item.php?id=1"
-    raw_value = "61"
+    raw_value = "0161"
     request, calls, true_body = _postgresql_catalog_request(
         raw_value, corrupt_character_search=True,
     )
@@ -2218,10 +2218,10 @@ def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verific
             boolean_true_suffix="' AND '1'='1",
             boolean_false_suffix="' AND '1'='2",
         )
-    # Corrupted per-character searches reconstruct ',,'; exact full-value
-    # verification runs twice against the real '61' value and rejects it.
-    assert len(calls) == 24
-    assert sum("COALESCE((" in call and "= ',,'" in call for call in calls) == 2
+    # Corrupted character searches reconstruct a different hex stream; exact
+    # full-value verification rejects it before catalog decoding.
+    assert len(calls) == 30
+    assert sum("COALESCE((" in call and "= '0000'" in call for call in calls) == 2
 
 
 @pytest.mark.parametrize(
