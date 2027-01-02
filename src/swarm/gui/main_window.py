@@ -1319,6 +1319,23 @@ class MainWindow(QMainWindow):
             boolean_true_suffix = extraction_session.boolean_true_suffix or ""
             boolean_false_suffix = extraction_session.boolean_false_suffix or ""
             error_dbms = extraction_session.error_dbms or ""
+            if union_columns is not None:
+                reused_channel = f"UNION-based ({union_columns} columns)"
+            elif boolean_true_suffix and boolean_false_suffix:
+                reused_channel = "Boolean-blind (stored true/false predicates)"
+            elif error_dbms:
+                reused_channel = "error-based"
+            else:
+                reused_channel = "none"
+            self.sqli_activity.append(
+                "EXPLORER · Persisted extraction context accepted; "
+                f"DBMS={extraction_session.dbms}; channel={reused_channel}; "
+                "target/finding/endpoint/parameter identity=MATCHED."
+            )
+            self.sqli_activity.append(
+                "EXPLORER · Technique rediscovery is skipped; the worker will "
+                "revalidate the saved oracle against a fresh baseline."
+            )
         except ValueError as exc:
             self.sqli_result.setText(f"Database explorer unavailable: {exc}")
             return
