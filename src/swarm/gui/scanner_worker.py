@@ -516,9 +516,14 @@ def _safe_probe_event(event: Any) -> dict[str, Any] | None:
     outcome = event.get("outcome")
     failure_reason = event.get("failure_reason", "")
     oracle_class = event.get("oracle_class")
-    if oracle_class is not None and oracle_class not in {
-        "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS",
-    }:
+    phase = event.get("phase", "probe")
+    if (
+        oracle_class is not None and oracle_class not in {
+            "TRUE_CLASS", "FALSE_CLASS", "UNKNOWN_CLASS",
+        }
+    ) or not isinstance(phase, str) or not re.fullmatch(
+        r"(?:probe|oracle_revalidation|scalar_extraction|result_verification)", phase
+    ):
         return None
     if (
         not isinstance(technique, str) or not re.fullmatch(r"[a-z0-9_]{1,32}", technique)
@@ -541,6 +546,7 @@ def _safe_probe_event(event: Any) -> dict[str, Any] | None:
         "response_bytes": response_bytes,
         "outcome": outcome,
         "failure_reason": failure_reason,
+        "phase": phase,
         **({"oracle_class": oracle_class} if oracle_class is not None else {}),
     }
 
@@ -824,8 +830,16 @@ def sqli_metadata_process_entry(
         })
         explorer_started = time.monotonic()
         explorer_requests = 0
+        request_breakdown = {
+            "baseline": 0,
+            "oracle_revalidation": 0,
+            "scalar_extraction": 0,
+            "result_verification": 0,
+            "other_enumeration": 0,
+        }
         baseline = fetch_scanner_observation(target, endpoint_url, settings, cookie_header)
         explorer_requests += 1
+        request_breakdown["baseline"] += 1
         blocked_statuses = {400, 403, 406, 429, 503}
         if baseline.status_code in blocked_statuses:
             raise ValueError(
@@ -849,6 +863,13 @@ def sqli_metadata_process_entry(
         def report_probe(event: dict) -> None:
             safe = _safe_probe_event(event)
             if safe is not None:
+                phase = safe["phase"]
+                bucket = (
+                    phase if phase in {
+                        "oracle_revalidation", "scalar_extraction", "result_verification",
+                    } else "other_enumeration"
+                )
+                request_breakdown[bucket] += 1
                 event_queue.put(safe)
 
         event_queue.put({
@@ -954,8 +975,12 @@ def sqli_metadata_process_entry(
             "type": "sqli_stage",
             "message": (
                 f"EXPLORER · Phase 3/3: metadata result validated; "
-                f"{explorer_requests} HTTP requests were used across baseline, "
-                "oracle revalidation, and extraction."
+                f"{explorer_requests} HTTP requests were used: "
+                f"baseline={request_breakdown['baseline']}, "
+                f"oracle revalidation={request_breakdown['oracle_revalidation']}, "
+                f"scalar extraction={request_breakdown['scalar_extraction']}, "
+                f"result verification={request_breakdown['result_verification']}, "
+                f"other enumeration={request_breakdown['other_enumeration']}."
             ),
         })
         event_queue.put({
@@ -963,6 +988,7 @@ def sqli_metadata_process_entry(
             "operation": operation,
             "result_count": result_count,
             "requests": explorer_requests,
+            "request_breakdown": dict(request_breakdown),
             "duration_ms": explorer_duration,
             "message": (
                 f"SQLi {operation} enumeration completed · {result_count} "
