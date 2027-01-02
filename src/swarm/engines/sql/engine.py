@@ -2313,7 +2313,7 @@ def enumerate_postgresql_metadata(
         # printable-ASCII extractor. Both paths verify the complete recovered
         # scalar below, making a per-character printable-range probe redundant.
         character_alphabet = (
-            "0123456789abcdef," if operation in {"databases", "schemas", "tables"}
+            "0123456789abcdef" if operation in {"databases", "schemas", "tables"}
             else None
         )
         first = scalar(
@@ -2340,7 +2340,7 @@ def enumerate_postgresql_metadata(
 
     if operation == "databases":
         raw = extract_repeatable(POSTGRESQL_ADAPTER.database_list_expression(10))
-        databases = POSTGRESQL_ADAPTER.decode_hex_list(raw, 10)
+        databases = POSTGRESQL_ADAPTER.decode_length_prefixed_hex_list(raw, 10)
         return SqlMetadataResult(
             database_name="", schemas=databases, tables=(), columns=(),
             extraction_mode="boolean-postgresql",
@@ -2349,7 +2349,7 @@ def enumerate_postgresql_metadata(
         )
     if operation == "schemas":
         raw = extract_repeatable(POSTGRESQL_ADAPTER.schema_list_expression(20))
-        schemas = POSTGRESQL_ADAPTER.decode_hex_list(raw, 20)
+        schemas = POSTGRESQL_ADAPTER.decode_length_prefixed_hex_list(raw, 20)
         return SqlMetadataResult(
             database_name=current_database, schemas=schemas, tables=(), columns=(),
             extraction_mode="boolean-postgresql",
@@ -2358,7 +2358,7 @@ def enumerate_postgresql_metadata(
         )
     if operation == "tables":
         raw = extract_repeatable(POSTGRESQL_ADAPTER.table_list_expression(schema_name, 25))
-        tables = POSTGRESQL_ADAPTER.decode_hex_list(raw, 25)
+        tables = POSTGRESQL_ADAPTER.decode_length_prefixed_hex_list(raw, 25)
         return SqlMetadataResult(
             database_name=current_database, schemas=(), tables=tables, columns=(),
             extraction_mode="boolean-postgresql",
