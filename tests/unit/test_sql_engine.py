@@ -1405,9 +1405,9 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
     from swarm.engines.sql import engine as sql_engine
 
     values = {
-        "databases": ",".join(name.encode("utf-8").hex() for name in ("postgres", "swarm_lab")),
-        "schemas": ",".join(name.encode("utf-8").hex() for name in ("public", "audit")),
-        "tables": ",".join(name.encode("utf-8").hex() for name in ("articles", "audit_log")),
+        "databases": "".join(f"{256+len(name.encode('utf-8')):03x}{name.encode('utf-8').hex()}" for name in ("postgres", "swarm_lab")),
+        "schemas": "".join(f"{256+len(name.encode('utf-8')):03x}{name.encode('utf-8').hex()}" for name in ("public", "audit")),
+        "tables": "".join(f"{256+len(name.encode('utf-8')):03x}{name.encode('utf-8').hex()}" for name in ("articles", "audit_log")),
         "columns": ",".join(
             f"{name.encode('utf-8').hex()}:{kind}"
             for name, kind in (("id", "bigint"), ("title", "text"))
@@ -1459,7 +1459,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
     # length and per-character binary-search requests.
     assert len(expressions) == 1
     expected_alphabet = (
-        "0123456789abcdef," if operation in {"databases", "schemas", "tables"}
+        "0123456789abcdef" if operation in {"databases", "schemas", "tables"}
         else None
     )
     assert scalar_alphabets == [expected_alphabet]
@@ -2136,9 +2136,9 @@ def _postgresql_catalog_request(raw_value, *, corrupt_character_search=False):
 @pytest.mark.parametrize(
     ("operation", "kwargs", "raw_value", "expected_column"),
     [
-        ("databases", {}, "01610162", None),
-        ("schemas", {"database_name": "swarm_lab"}, "067075626c6963", None),
-        ("tables", {"database_name": "swarm_lab", "schema_name": "public"}, "0161", None),
+        ("databases", {}, "1016110162", None),
+        ("schemas", {"database_name": "swarm_lab"}, "1067075626c6963", None),
+        ("tables", {"database_name": "swarm_lab", "schema_name": "public"}, "10161", None),
         (
             "columns",
             {"database_name": "swarm_lab", "schema_name": "public", "table_name": "articles"},
@@ -2198,9 +2198,9 @@ def test_postgresql_catalog_exact_request_counts_for_hex_alphabet():
         boolean_false_suffix="' AND '1'='2",
     )
     assert result.schemas == ("a", "b")
-    # Four oracle controls + eight length-search predicates + 32 four-bit
+    # Four oracle controls + eight length-search predicates + 40 four-bit
     # alphabet character predicates + two exact-value verification requests.
-    assert len(calls) == 46
+    assert len(calls) == 54
 
 
 def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verification():
@@ -2325,10 +2325,10 @@ def test_postgresql_length_prefixed_catalog_decoder_preserves_names_and_rejects_
     from swarm.engines.sql.adapters.postgresql import decode_length_prefixed_hex_list
 
     # 3-byte "foo" followed by 6-byte "public".
-    assert decode_length_prefixed_hex_list("03666f6f067075626c6963", 10) == ("foo", "public")
+    assert decode_length_prefixed_hex_list("1036666f6f1067075626c6963", 10) == ("foo", "public")
     assert decode_length_prefixed_hex_list("", 10) == ()
-    for malformed in ("0", "00", "016", "4000", "zz"):
+    for malformed in ("0", "00", "016", "2000", "zz"):
         with pytest.raises(ValueError):
             decode_length_prefixed_hex_list(malformed, 10)
     with pytest.raises(ValueError, match="item limit"):
-        decode_length_prefixed_hex_list("01610162", 1)
+        decode_length_prefixed_hex_list("1016110162", 1)
