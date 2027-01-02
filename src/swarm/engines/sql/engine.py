@@ -2074,8 +2074,21 @@ def _generic_boolean_scalar_extractor(
                 else:
                     hi = middle
             # One repeatable range predicate replaces two separate boundary
-            # checks without weakening the printable-ASCII validation.
-            if predicate_twice(f"({char_expr}<32 OR {char_expr}>126)"):
+            # checks without weakening the printable-ASCII validation. The
+            # original form repeats char_expr twice, which can push a dump cell
+            # expression over bounded request-input limits; use the equivalent
+            # single-reference NOT BETWEEN form when that would happen.
+            legacy_range = f"({char_expr}<32 OR {char_expr}>126)"
+            compact_range = f"({char_expr} NOT BETWEEN 32 AND 126)"
+            try:
+                legacy_candidate = (
+                    selected + build_predicate_suffix(legacy_range) + "-- "
+                )
+                use_legacy_range = len(legacy_candidate.encode("utf-8")) <= 512
+            except ValueError:
+                use_legacy_range = False
+            range_predicate = legacy_range if use_legacy_range else compact_range
+            if predicate_twice(range_predicate):
                 raise ValueError("Boolean metadata contained unsupported non-printable characters.")
             output.append(chr(lo))
         return "".join(output)

@@ -1325,8 +1325,10 @@ class MainWindow(QMainWindow):
                 "EXPLORER · Channel: MySQL error-based extraction; current database identification only."
             )
         elif union_columns is None and boolean_ready:
+            dump_row_limit = 5 if capabilities.dump_adapter == "postgresql" else 10
             self.sqli_activity.append(
-                "EXPLORER · Channel: repeatably verified Boolean-blind extraction; any data dump is bounded to 10 rows."
+                "EXPLORER · Channel: repeatably verified Boolean-blind extraction; "
+                f"any data dump is bounded to {dump_row_limit} rows."
             )
         self.sqli_metadata_tree.setEnabled(False)
         for button in (self.sqli_get_databases_button, self.sqli_get_schemas_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):

@@ -142,6 +142,11 @@ def test_dump_cell_expression_is_bounded_and_quotes_selected_identifiers():
     assert '"display_name"' in expression
     assert "ORDER BY ctid LIMIT 1 OFFSET 2" in expression
     assert "pg_typeof" in expression
+    # pg_typeof() returns regtype. Comparing it directly with an untyped
+    # 'bytea' literal makes PostgreSQL resolve the comparison against oid and
+    # fail with: invalid input syntax for type oid: "bytea".
+    assert "pg_typeof(\"display_name\")::text='bytea'" in expression
+    assert "pg_typeof(\"display_name\")='bytea'" not in expression
     assert "THEN 'N'" in expression
     assert "THEN 'B'||substr(" in expression
     assert "::text,3)" in expression
