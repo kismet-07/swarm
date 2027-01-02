@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
-import re
 
 
 SCHEMA_VERSION = 1
@@ -81,7 +80,7 @@ class ExtractionSession:
             "target_id": self.target_id,
             "finding_id": self.finding_id,
             "target_url": self.target_url,
-            "endpoint": self.endpoint,
+            "endpoint": endpoint_identity(self.endpoint),
             "endpoint_identity": endpoint_identity(self.endpoint),
             "parameter": self.parameter,
             "dbms": self.dbms,
