@@ -2079,12 +2079,12 @@ def _generic_boolean_scalar_extractor(
     def extract(
         expression: str, max_length: int, length_function: str,
         substring_function: str, *, character_alphabet: str | None = None,
-        verify_printable_range: bool = True,
+        verify_printable_range: bool = True, coalesce_expression: bool = True,
     ) -> str:
         if length_function not in {"LENGTH", "LEN"} or substring_function not in {"SUBSTRING", "SUBSTR"}:
             raise ValueError("Unsupported Boolean metadata dialect functions.")
-        if not isinstance(verify_printable_range, bool):
-            raise ValueError("Boolean scalar range-verification option is invalid.")
+        if not isinstance(verify_printable_range, bool) or not isinstance(coalesce_expression, bool):
+            raise ValueError("Boolean scalar verification options are invalid.")
         if character_alphabet is not None:
             if (not isinstance(character_alphabet, str) or not 2 <= len(character_alphabet) <= 64
                     or len(set(character_alphabet)) != len(character_alphabet)
@@ -2094,7 +2094,8 @@ def _generic_boolean_scalar_extractor(
             alphabet = "".join(sorted(character_alphabet))
         else:
             alphabet = None
-        length_expr = f"{length_function}(COALESCE(({expression}),''))"
+        length_value = f"COALESCE(({expression}),'')" if coalesce_expression else f"({expression})"
+        length_expr = f"{length_function}({length_value})"
         low, high = 0, max_length
         while low < high:
             middle = (low + high) // 2
@@ -2321,6 +2322,7 @@ def enumerate_postgresql_metadata(
             expression, 200, "LENGTH", "SUBSTRING",
             character_alphabet=character_alphabet,
             verify_printable_range=False,
+            coalesce_expression=(operation == "columns"),
         )
         escaped = first.replace("'", "''")
         if not predicate(f"COALESCE(({expression}),'') = '{escaped}'"):
