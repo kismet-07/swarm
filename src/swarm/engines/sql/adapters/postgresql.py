@@ -122,10 +122,12 @@ def database_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL database limit must be between 1 and 50.")
     return (
-        "array_to_string(ARRAY(SELECT encode(convert_to(datname,'UTF8'),'hex') "
-        "FROM pg_database WHERE datallowconn AND NOT datistemplate "
-        "AND has_database_privilege(datname,'CONNECT') ORDER BY 1 "
-        f"LIMIT {limit}),',')"
+        "COALESCE((SELECT string_agg("
+        "lpad(to_hex(octet_length(datname)),2,'0') || "
+        "encode(convert_to(datname,'UTF8'),'hex'),'' ORDER BY datname) "
+        "FROM (SELECT datname FROM pg_database WHERE datallowconn "
+        "AND NOT datistemplate AND has_database_privilege(datname,'CONNECT') "
+        f"ORDER BY 1 LIMIT {limit}) AS swarm_items),'')"
     )
 
 
@@ -134,10 +136,12 @@ def schema_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL schema limit must be between 1 and 50.")
     return (
-        "array_to_string(ARRAY(SELECT encode(convert_to(nspname,'UTF8'),'hex') "
-        "FROM pg_namespace WHERE nspname <> 'information_schema' "
+        "COALESCE((SELECT string_agg("
+        "lpad(to_hex(octet_length(nspname)),2,'0') || "
+        "encode(convert_to(nspname,'UTF8'),'hex'),'' ORDER BY nspname) "
+        "FROM (SELECT nspname FROM pg_namespace WHERE nspname <> 'information_schema' "
         "AND left(nspname,3)<>'pg_' ORDER BY 1 "
-        f"LIMIT {limit}),',')"
+        f"LIMIT {limit}) AS swarm_items),'')"
     )
 
 
@@ -150,9 +154,11 @@ def table_list_expression(schema_name: str, limit: int = 100) -> str:
     # generated Boolean predicates below the 256-byte limit used by older
     # versions of the isolated PostgreSQL lab as well as the current 512 limit.
     return (
-        "array_to_string(ARRAY(SELECT encode(convert_to(tablename,'UTF8'),'hex') "
-        f"FROM pg_tables WHERE schemaname={schema} "
-        f"ORDER BY tablename LIMIT {limit}),',')"
+        "COALESCE((SELECT string_agg("
+        "lpad(to_hex(octet_length(tablename)),2,'0') || "
+        "encode(convert_to(tablename,'UTF8'),'hex'),'' ORDER BY tablename) "
+        f"FROM (SELECT tablename FROM pg_tables WHERE schemaname={schema} "
+        f"ORDER BY tablename LIMIT {limit}) AS swarm_items),'')"
     )
 
 def column_list_expression(schema_name: str, table_name: str, limit: int = 100) -> str:
@@ -193,6 +199,39 @@ def decode_hex_list(raw: str, limit: int) -> tuple[str, ...]:
         if not value:
             raise ValueError("PostgreSQL metadata item cannot be empty.")
         values.append(value)
+    return tuple(values)
+
+
+def decode_length_prefixed_hex_list(raw: str, limit: int) -> tuple[str, ...]:
+    """Decode concatenated two-hex-digit byte-length-prefixed UTF-8 hex names."""
+    if not isinstance(raw, str):
+        raise TypeError("PostgreSQL metadata result must be a string.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _MAX_METADATA_ITEMS:
+        raise ValueError("PostgreSQL metadata result limit is invalid.")
+    if raw == "":
+        return ()
+    if not _HEX.fullmatch(raw) or len(raw) % 2:
+        raise ValueError("PostgreSQL metadata result contained malformed length-prefixed hex.")
+    values: list[str] = []
+    offset = 0
+    while offset < len(raw):
+        if len(values) >= limit or offset + 2 > len(raw):
+            raise ValueError("PostgreSQL metadata result exceeded its item limit or was truncated.")
+        byte_length = int(raw[offset:offset + 2], 16)
+        offset += 2
+        if not 1 <= byte_length <= _MAX_IDENTIFIER_BYTES:
+            raise ValueError("PostgreSQL metadata item has an invalid encoded byte length.")
+        token_length = byte_length * 2
+        if offset + token_length > len(raw):
+            raise ValueError("PostgreSQL metadata result contained a truncated item.")
+        try:
+            value = bytes.fromhex(raw[offset:offset + token_length]).decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("PostgreSQL metadata item is not valid UTF-8.") from exc
+        if not value:
+            raise ValueError("PostgreSQL metadata item cannot be empty.")
+        values.append(value)
+        offset += token_length
     return tuple(values)
 
 
@@ -261,6 +300,7 @@ class PostgreSQLAdapter:
     table_list_expression = staticmethod(table_list_expression)
     column_list_expression = staticmethod(column_list_expression)
     decode_hex_list = staticmethod(decode_hex_list)
+    decode_length_prefixed_hex_list = staticmethod(decode_length_prefixed_hex_list)
     decode_column_list = staticmethod(decode_column_list)
     dump_cell_expression = staticmethod(dump_cell_expression)
     quote_identifier = staticmethod(quote_identifier)
