@@ -63,7 +63,7 @@ def encode_text_expression(expression: str) -> str:
     expr = _expression(expression)
     return (
         f"CASE WHEN ({expr}) IS NULL THEN 'N' "
-        f"ELSE 'V' ||encode(convert_to(CAST(({expr}) AS text), 'UTF8'), 'hex') END"
+        f"ELSE 'V' || encode(convert_to(CAST(({expr}) AS text), 'UTF8'), 'hex') END"
     )
 
 
@@ -72,7 +72,7 @@ def encode_bytea_expression(expression: str) -> str:
     expr = _expression(expression)
     return (
         f"CASE WHEN ({expr}) IS NULL THEN 'N' "
-        f"ELSE 'V' ||encode(({expr}), 'hex') END"
+        f"ELSE 'V' || encode(({expr}), 'hex') END"
     )
 
 
