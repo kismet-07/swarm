@@ -2083,7 +2083,16 @@ def _generic_boolean_scalar_extractor(
             # The final exact-scalar verification below repeats the recovered
             # value predicate. Per-bit binary-search predicates need one request:
             # a transient classification error is caught by that final check.
-            range_predicate = f"({char_expr} NOT BETWEEN 32 AND 126)"
+            legacy_range = f"({char_expr}<32 OR {char_expr}>126)"
+            compact_range = f"({char_expr} NOT BETWEEN 32 AND 126)"
+            try:
+                legacy_candidate = (
+                    selected + build_predicate_suffix(legacy_range) + "-- "
+                )
+                use_legacy_range = len(legacy_candidate.encode("utf-8")) <= 512
+            except ValueError:
+                use_legacy_range = False
+            range_predicate = legacy_range if use_legacy_range else compact_range
             if predicate_once(range_predicate, "scalar_extraction"):
                 raise ValueError("Boolean metadata contained unsupported non-printable characters.")
             output.append(chr(lo))
@@ -2107,12 +2116,12 @@ def enumerate_boolean_current_database(
 
     def report(
         value: str, repetition: int, observation: ScannerObservation,
-        oracle_class: str = "UNKNOWN_CLASS",
+        oracle_class: str = "UNKNOWN_CLASS", *, phase: str = "probe",
     ) -> None:
         if probe_callback is not None:
             outcome, failure_reason, _has_error = _probe_characteristics(observation, value)
             probe_callback({
-                "phase": "probe", "technique": "enumeration", "repetition": repetition,
+                "phase": phase, "technique": "enumeration", "repetition": repetition,
                 "status": observation.status_code, "duration_ms": observation.duration_ms,
                 "response_bytes": observation.response_bytes, "outcome": outcome,
                 "failure_reason": failure_reason[:240],
@@ -2152,6 +2161,9 @@ def enumerate_boolean_current_database(
                 expression, profile.max_database_name_bytes,
                 length_function, substring_function,
             )
+            escaped_database = database_name.replace("'", "''")
+            if not predicate(f"COALESCE(({expression}),'') = '{escaped_database}'"):
+                continue
             if (not database_name
                     or len(database_name.encode("utf-8")) > profile.max_database_name_bytes):
                 continue
