@@ -1414,6 +1414,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
         ),
     }
     expressions = []
+    scalar_alphabets = []
     verification_predicates = []
 
     def fake_generic(url, parameter, selected, context, request, report, baseline,
@@ -1422,8 +1423,12 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
             verification_predicates.append(predicate_expression)
             return True
 
-        def scalar(expression, max_length, length_function, substring_function):
+        def scalar(
+            expression, max_length, length_function, substring_function,
+            *, character_alphabet=None,
+        ):
             expressions.append(expression)
+            scalar_alphabets.append(character_alphabet)
             if "FROM pg_database" in expression:
                 return values["databases"]
             if "FROM pg_namespace" in expression:
@@ -1451,6 +1456,11 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
     # recovered value through the Boolean oracle rather than repeating all
     # length and per-character binary-search requests.
     assert len(expressions) == 1
+    expected_alphabet = (
+        "0123456789abcdef," if operation in {"databases", "schemas", "tables"}
+        else None
+    )
+    assert scalar_alphabets == [expected_alphabet]
     # Non-database operations first verify that the requested database is the
     # current connection database, then verify the recovered catalog scalar.
     expected_predicates = 1 if operation == "databases" else 2
