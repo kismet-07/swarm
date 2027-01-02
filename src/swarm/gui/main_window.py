@@ -2195,7 +2195,7 @@ class MainWindow(QMainWindow):
                                 if stored_session.matches(
                                     target_id=str(record.target_id),
                                     finding_id=str(record.id),
-                                    target_url=persisted_target.base_url,
+                                    target_url=target_record.base_url,
                                     endpoint=record.endpoint,
                                     parameter=record.parameter,
                                 ):
@@ -3758,7 +3758,7 @@ class MainWindow(QMainWindow):
                                 persisted_extraction_session = ExtractionSession(
                                     target_id=str(selected_record.target_id),
                                     finding_id=str(selected_record.id),
-                                    target_url=target_record.base_url,
+                                    target_url=persisted_target.base_url,
                                     endpoint=self.sqli_url.text().strip(),
                                     parameter=self._sqli_assessment_parameter,
                                     dbms=assessed_dbms,
