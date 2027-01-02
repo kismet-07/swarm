@@ -2306,16 +2306,15 @@ def enumerate_postgresql_metadata(
     )
 
     def extract_repeatable(expression: str) -> str:
-        # PostgreSQL database/schema/table list expressions return a
-        # concatenation of two-digit character lengths and lowercase hex names.
-        # The length prefixes make the stream unambiguous without delimiters,
-        # reducing the extraction alphabet to 16 symbols (four predicates
-        # per character) while preserving full-value verification.
+        # Database/schema/table catalog lists use comma-delimited UTF-8 hex.
+        # The 17-symbol alphabet is retained because the delimiter is cheaper
+        # overall than adding a length prefix to every identifier. Full-scalar
+        # verification still protects against unstable or corrupted extraction.
         # Column metadata includes type names, so it keeps the general
         # printable-ASCII extractor. Both paths verify the complete recovered
         # scalar below, making a per-character printable-range probe redundant.
         character_alphabet = (
-            "0123456789abcdef" if operation in {"databases", "schemas", "tables"}
+            "0123456789abcdef," if operation in {"databases", "schemas", "tables"}
             else None
         )
         first = scalar(
@@ -2343,7 +2342,7 @@ def enumerate_postgresql_metadata(
 
     if operation == "databases":
         raw = extract_repeatable(POSTGRESQL_ADAPTER.database_list_expression(10))
-        databases = tuple(sorted(POSTGRESQL_ADAPTER.decode_length_prefixed_hex_list(raw, 10)))
+        databases = tuple(sorted(POSTGRESQL_ADAPTER.decode_hex_list(raw, 10)))
         return SqlMetadataResult(
             database_name="", schemas=databases, tables=(), columns=(),
             extraction_mode="boolean-postgresql",
@@ -2352,7 +2351,7 @@ def enumerate_postgresql_metadata(
         )
     if operation == "schemas":
         raw = extract_repeatable(POSTGRESQL_ADAPTER.schema_list_expression(20))
-        schemas = tuple(sorted(POSTGRESQL_ADAPTER.decode_length_prefixed_hex_list(raw, 20)))
+        schemas = tuple(sorted(POSTGRESQL_ADAPTER.decode_hex_list(raw, 20)))
         return SqlMetadataResult(
             database_name=current_database, schemas=schemas, tables=(), columns=(),
             extraction_mode="boolean-postgresql",
@@ -2361,7 +2360,7 @@ def enumerate_postgresql_metadata(
         )
     if operation == "tables":
         raw = extract_repeatable(POSTGRESQL_ADAPTER.table_list_expression(schema_name, 25))
-        tables = tuple(sorted(POSTGRESQL_ADAPTER.decode_length_prefixed_hex_list(raw, 25)))
+        tables = tuple(sorted(POSTGRESQL_ADAPTER.decode_hex_list(raw, 25)))
         return SqlMetadataResult(
             database_name=current_database, schemas=(), tables=tables, columns=(),
             extraction_mode="boolean-postgresql",
