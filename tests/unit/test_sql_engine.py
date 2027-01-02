@@ -1405,9 +1405,9 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
     from swarm.engines.sql import engine as sql_engine
 
     values = {
-        "databases": "".join(f"{256+len(name.encode('utf-8')):03x}{name.encode('utf-8').hex()}" for name in ("postgres", "swarm_lab")),
-        "schemas": "".join(f"{256+len(name.encode('utf-8')):03x}{name.encode('utf-8').hex()}" for name in ("public", "audit")),
-        "tables": "".join(f"{256+len(name.encode('utf-8')):03x}{name.encode('utf-8').hex()}" for name in ("articles", "audit_log")),
+        "databases": "".join(f"{64+len(name):02x}{name.encode('utf-8').hex()}" for name in ("postgres", "swarm_lab")),
+        "schemas": "".join(f"{64+len(name):02x}{name.encode('utf-8').hex()}" for name in ("public", "audit")),
+        "tables": "".join(f"{64+len(name):02x}{name.encode('utf-8').hex()}" for name in ("articles", "audit_log")),
         "columns": ",".join(
             f"{name.encode('utf-8').hex()}:{kind}"
             for name, kind in (("id", "bigint"), ("title", "text"))
@@ -2225,7 +2225,7 @@ def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verific
     # Corrupted character searches reconstruct a different hex stream; exact
     # full-value verification rejects it before catalog decoding.
     assert len(calls) == 30
-    assert sum("COALESCE((" in call and "= '00000'" in call for call in calls) == 2
+    assert sum("COALESCE((" in call and "= '0000'" in call for call in calls) == 2
 
 
 @pytest.mark.parametrize(
