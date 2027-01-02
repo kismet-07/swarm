@@ -2195,7 +2195,7 @@ class MainWindow(QMainWindow):
                                 if stored_session.matches(
                                     target_id=str(record.target_id),
                                     finding_id=str(record.id),
-                                    target_url=target_record.base_url,
+                                    target_url=persisted_target.base_url,
                                     endpoint=record.endpoint,
                                     parameter=record.parameter,
                                 ):
@@ -3541,7 +3541,8 @@ class MainWindow(QMainWindow):
                 checked_findings.append(item)
 
             with self.database.sessions.begin() as session:
-                if session.get(Target, self._scan_target_id) is None:
+                persisted_target = session.get(Target, self._scan_target_id)
+                if persisted_target is None:
                     raise ValueError("Target record no longer exists.")
                 if session.get(AuthorizationGrant, self._scan_authorization_id) is None:
                     raise ValueError("Authorization record no longer exists.")
