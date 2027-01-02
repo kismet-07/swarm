@@ -2210,10 +2210,6 @@ def enumerate_boolean_current_database(
             database_name = extract(
                 expression, profile.max_database_name_bytes,
                 length_function, substring_function,
-                # The exact recovered value is verified below with two
-                # independent Boolean predicates. A separate per-character
-                # printable-range predicate is therefore redundant here.
-                verify_printable_range=False,
             )
             escaped_database = database_name.replace("'", "''")
             if not predicate(f"COALESCE(({expression}),'') = '{escaped_database}'"):
