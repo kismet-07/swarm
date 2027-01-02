@@ -2135,6 +2135,7 @@ class MainWindow(QMainWindow):
         assessment_dbms = ""
         assessment_error_dbms = ""
         assessment_verified = False
+        extraction_session_data = None
         with self.database.sessions() as session:
             record = session.get(SecurityFinding, finding_id)
             if record is not None:
@@ -2185,6 +2186,22 @@ class MainWindow(QMainWindow):
                             assessment_dbms = _normalize_sqli_dbms_key(candidate_dbms)
                             boolean_true_suffix = candidate_true_suffix
                             boolean_false_suffix = candidate_false_suffix
+                        stored_session_data = assessment.get("extraction_session")
+                        target_record = session.get(Target, record.target_id)
+                        if isinstance(stored_session_data, dict) and target_record is not None:
+                            try:
+                                from swarm.engines.sql.extraction_context import ExtractionSession
+                                stored_session = ExtractionSession.from_dict(stored_session_data)
+                                if stored_session.matches(
+                                    target_id=str(record.target_id),
+                                    finding_id=str(record.id),
+                                    target_url=target_record.base_url,
+                                    endpoint=record.endpoint,
+                                    parameter=record.parameter,
+                                ):
+                                    extraction_session_data = stored_session.to_dict()
+                            except ValueError:
+                                extraction_session_data = None
         return {
             "id": str(finding_id),
             "url": str(item.data(Qt.ItemDataRole.UserRole + 1)),
@@ -2201,6 +2218,7 @@ class MainWindow(QMainWindow):
             "boolean_false_suffix": boolean_false_suffix,
             "error_dbms": assessment_error_dbms,
             "dbms": assessment_dbms,
+            "extraction_session": extraction_session_data,
             "assessment_verified": "true" if assessment_verified else "false",
         }
 
