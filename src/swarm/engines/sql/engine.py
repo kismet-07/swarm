@@ -2125,9 +2125,10 @@ def _generic_boolean_scalar_extractor(
                     raise ValueError("Boolean metadata contained unsupported non-printable characters.")
             else:
                 # Catalog list expressions are explicitly hex-encoded and
-                # comma-delimited. Binary-search the 17-symbol alphabet rather
-                # than all printable ASCII, reducing character predicates from
-                # seven to five while retaining an explicit membership check.
+                # comma-delimited. Five binary-search predicates identify one
+                # of the 17 symbols. The caller verifies the complete scalar
+                # against the database, so a separate membership request per
+                # character is redundant and only increases request volume.
                 lo, hi = 0, len(alphabet) - 1
                 while lo < hi:
                     middle = (lo + hi) // 2
@@ -2135,9 +2136,6 @@ def _generic_boolean_scalar_extractor(
                         lo = middle + 1
                     else:
                         hi = middle
-                allowed_codes = ",".join(str(ord(char)) for char in alphabet)
-                if predicate_once(f"{char_expr} NOT IN ({allowed_codes})", "scalar_extraction"):
-                    raise ValueError("Boolean metadata contained a character outside its declared alphabet.")
                 output.append(alphabet[lo])
                 continue
             output.append(chr(lo))
