@@ -1405,9 +1405,9 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
     from swarm.engines.sql import engine as sql_engine
 
     values = {
-        "databases": "".join(f"{64+len(name):02x}{name.encode('utf-8').hex()}" for name in ("postgres", "swarm_lab")),
-        "schemas": "".join(f"{64+len(name):02x}{name.encode('utf-8').hex()}" for name in ("public", "audit")),
-        "tables": "".join(f"{64+len(name):02x}{name.encode('utf-8').hex()}" for name in ("articles", "audit_log")),
+        "databases": ",".join(name.encode("utf-8").hex() for name in ("postgres", "swarm_lab")),
+        "schemas": ",".join(name.encode("utf-8").hex() for name in ("public", "audit")),
+        "tables": ",".join(name.encode("utf-8").hex() for name in ("articles", "audit_log")),
         "columns": ",".join(
             f"{name.encode('utf-8').hex()}:{kind}"
             for name, kind in (("id", "bigint"), ("title", "text"))
@@ -1462,7 +1462,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
     # length and per-character binary-search requests.
     assert len(expressions) == 1
     expected_alphabet = (
-        "0123456789abcdef" if operation in {"databases", "schemas", "tables"}
+        "0123456789abcdef," if operation in {"databases", "schemas", "tables"}
         else None
     )
     assert scalar_alphabets == [expected_alphabet]
@@ -2193,7 +2193,7 @@ def test_postgresql_catalog_exact_request_counts_for_hex_alphabet():
     from swarm.engines.sql.engine import enumerate_postgresql_metadata
 
     url = "http://127.0.0.1/item.php?id=1"
-    raw_value = "41614162"
+    raw_value = "61,62"
     request, calls, true_body = _postgresql_catalog_request(raw_value)
     result = enumerate_postgresql_metadata(
         url, "id", request, operation="databases",
@@ -2202,16 +2202,16 @@ def test_postgresql_catalog_exact_request_counts_for_hex_alphabet():
         boolean_false_suffix="' AND '1'='2",
     )
     assert result.schemas == ("a", "b")
-    # Four oracle controls + eight length-search predicates + 32 four-bit
-    # alphabet character predicates + two exact-value verification requests.
-    assert len(calls) == 46
+    # Four oracle controls + eight length-search predicates + 21 alphabet
+    # character predicates (the comma costs five) + two exact-value checks.
+    assert len(calls) == 35
 
 
 def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verification():
     from swarm.engines.sql.engine import enumerate_postgresql_metadata
 
     url = "http://127.0.0.1/item.php?id=1"
-    raw_value = "4161"
+    raw_value = "61"
     request, calls, true_body = _postgresql_catalog_request(
         raw_value, corrupt_character_search=True,
     )
@@ -2224,8 +2224,8 @@ def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verific
         )
     # Corrupted character searches reconstruct a different hex stream; exact
     # full-value verification rejects it before catalog decoding.
-    assert len(calls) == 30
-    assert sum("COALESCE((" in call and "= '0000'" in call for call in calls) == 2
+    assert len(calls) == 22
+    assert sum("COALESCE((" in call and ") = '" in call for call in calls) == 2
 
 
 @pytest.mark.parametrize(
@@ -2322,21 +2322,3 @@ def test_postgresql_catalog_null_column_result_verifies_empty_and_decodes_empty(
     assert result.columns == ()
     assert sum("COALESCE((" in call and "= ''" in call for call in calls) == 2
     assert len(calls) == 16
-
-
-
-def test_postgresql_length_prefixed_catalog_decoder_preserves_names_and_rejects_truncation():
-    from swarm.engines.sql.adapters.postgresql import decode_length_prefixed_hex_list
-
-    # Character-length-prefixed UTF-8 names: "foo" followed by "public".
-    assert decode_length_prefixed_hex_list("43666f6f467075626c6963", 10) == ("foo", "public")
-    assert decode_length_prefixed_hex_list("43e697a5e69cace8aa9e", 10) == ("日本語",)
-    oversized_identifier = "56" + ("e697a5" * 22)
-    with pytest.raises(ValueError, match="identifier byte limit"):
-        decode_length_prefixed_hex_list(oversized_identifier, 10)
-    assert decode_length_prefixed_hex_list("", 10) == ()
-    for malformed in ("0", "00", "016", "2000", "zz"):
-        with pytest.raises(ValueError):
-            decode_length_prefixed_hex_list(malformed, 10)
-    with pytest.raises(ValueError, match="item limit"):
-        decode_length_prefixed_hex_list("41614162", 1)
