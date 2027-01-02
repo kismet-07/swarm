@@ -122,11 +122,11 @@ def database_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL database limit must be between 1 and 50.")
     return (
-        "(SELECT string_agg(to_hex(256+octet_length(datname)) || "
-        "encode(convert_to(datname,'UTF8'),'hex'),'') FROM pg_database "
+        "array_to_string(ARRAY(SELECT to_hex(256+octet_length(datname)) || "
+        "encode(convert_to(datname,'UTF8'),'hex') FROM pg_database "
         "WHERE datallowconn AND NOT datistemplate "
         "AND has_database_privilege(datname,'CONNECT') "
-        f"LIMIT {limit})"
+        f"LIMIT {limit}),'')"
     )
 
 
@@ -135,10 +135,10 @@ def schema_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL schema limit must be between 1 and 50.")
     return (
-        "(SELECT string_agg(to_hex(256+octet_length(nspname)) || "
-        "encode(convert_to(nspname,'UTF8'),'hex'),'') FROM pg_namespace "
+        "array_to_string(ARRAY(SELECT to_hex(256+octet_length(nspname)) || "
+        "encode(convert_to(nspname,'UTF8'),'hex') FROM pg_namespace "
         "WHERE nspname<>'information_schema' AND left(nspname,3)<>'pg_' "
-        f"LIMIT {limit})"
+        f"LIMIT {limit}),'')"
     )
 
 
@@ -151,9 +151,9 @@ def table_list_expression(schema_name: str, limit: int = 100) -> str:
     # generated Boolean predicates below the 256-byte limit used by older
     # versions of the isolated PostgreSQL lab as well as the current 512 limit.
     return (
-        "(SELECT string_agg(to_hex(256+octet_length(tablename)) || "
-        "encode(convert_to(tablename,'UTF8'),'hex'),'') FROM pg_tables "
-        f"WHERE schemaname={schema} LIMIT {limit})"
+        "array_to_string(ARRAY(SELECT to_hex(256+octet_length(tablename)) || "
+        "encode(convert_to(tablename,'UTF8'),'hex') FROM pg_tables "
+        f"WHERE schemaname={schema} LIMIT {limit}),'')"
     )
 
 def column_list_expression(schema_name: str, table_name: str, limit: int = 100) -> str:
