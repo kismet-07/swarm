@@ -125,14 +125,17 @@ def test_postgresql_database_catalog_predicate_fits_legacy_lab_input_bound():
 
 
 
-def test_catalog_length_prefix_is_two_hex_digits_with_legacy_payload_bounds():
+def test_catalog_lists_use_delimiters_and_fit_legacy_payload_bounds():
     database = database_list_expression(10)
     schema = schema_list_expression(20)
     table = table_list_expression("x" * 63, 25)
 
-    assert "to_hex(64+length(datname))" in database
-    assert "to_hex(64+length(nspname))" in schema
-    assert "to_hex(64+length(tablename))" in table
+    assert "encode(convert_to(datname,'UTF8'),'hex')" in database
+    assert "encode(convert_to(nspname,'UTF8'),'hex')" in schema
+    assert "encode(convert_to(tablename,'UTF8'),'hex')" in table
+    assert "ORDER BY 1" in database
+    assert "ORDER BY 1" in schema
+    assert "ORDER BY 1" in table
 
     for expression in (database, schema, table):
         predicate = (
