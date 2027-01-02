@@ -2000,6 +2000,7 @@ def _generic_boolean_scalar_extractor(
         raise ValueError("Persisted Boolean syntax cannot accept generic scalar predicates.")
     true_hash = _digest(baseline, selected, selected)
     control_hashes = []
+    control_observations: list[tuple[str, int, ScannerObservation, str]] = []
     used = 0
     for suffix in (true_suffix, true_suffix, false_suffix, false_suffix):
         candidate = selected + suffix
@@ -2008,22 +2009,42 @@ def _generic_boolean_scalar_extractor(
         if observed.status_code != baseline.status_code or _body_has_sql_error(
             observed.body.decode("utf-8", errors="replace")
         ):
-            raise ValueError("Boolean oracle did not pass fresh response verification.")
+            report(candidate, used, observed, "UNKNOWN_CLASS", phase="oracle_revalidation")
+            raise ValueError(
+                "Stored Boolean oracle revalidation failed: a control request was rejected "
+                "or returned a SQL error; metadata extraction was not started."
+            )
         control_digest = _digest(observed, selected, candidate)
         control_hashes.append(control_digest)
-        # The true class is anchored to the unmodified baseline. False controls
-        # remain UNKNOWN until the duplicated false control establishes its class.
+        control_observations.append((candidate, used, observed, control_digest))
+
+    true_controls_match = (
+        control_hashes[0] == true_hash and control_hashes[1] == true_hash
+    )
+    false_controls_repeat = control_hashes[2] == control_hashes[3]
+    false_is_distinct = control_hashes[2] != true_hash
+    if not (true_controls_match and false_controls_repeat and false_is_distinct):
+        # Do not promote an unclassified or unstable response to a FALSE oracle.
+        # Emit telemetry before aborting so the operator can see why revalidation
+        # failed. No scalar/catalog predicate is sent after this gate.
+        for candidate, repetition, observed, digest in control_observations:
+            oracle_class = "TRUE_CLASS" if digest == true_hash else "UNKNOWN_CLASS"
+            report(candidate, repetition, observed, oracle_class, phase="oracle_revalidation")
+        raise ValueError(
+            "Stored Boolean oracle revalidation failed: TRUE controls must match the "
+            "fresh baseline, and repeated FALSE controls must match each other while "
+            "remaining distinct from TRUE. Metadata extraction was not started."
+        )
+
+    false_hash = control_hashes[2]
+    # Classify the false controls only after their repeated response establishes
+    # a stable class distinct from the fresh baseline.
+    for candidate, repetition, observed, digest in control_observations:
         report(
-            candidate, used, observed,
-            "TRUE_CLASS" if control_digest == true_hash else "UNKNOWN_CLASS",
+            candidate, repetition, observed,
+            "TRUE_CLASS" if digest == true_hash else "FALSE_CLASS",
             phase="oracle_revalidation",
         )
-    if (
-        control_hashes[0] != true_hash or control_hashes[1] != true_hash
-        or control_hashes[2] != control_hashes[3] or control_hashes[2] == true_hash
-    ):
-        raise ValueError("Boolean oracle response classes were not repeatable.")
-    false_hash = control_hashes[2]
 
     def predicate_once(predicate: str, phase: str) -> bool:
         nonlocal used
