@@ -1427,6 +1427,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
         def scalar(
             expression, max_length, length_function, substring_function,
             *, character_alphabet=None, verify_printable_range=True,
+            coalesce_expression=True,
         ):
             expressions.append(expression)
             scalar_alphabets.append(character_alphabet)
@@ -2136,7 +2137,7 @@ def _postgresql_catalog_request(raw_value, *, corrupt_character_search=False):
 @pytest.mark.parametrize(
     ("operation", "kwargs", "raw_value", "expected_column"),
     [
-        ("databases", {}, "1016110162", None),
+        ("databases", {}, "1016110262", None),
         ("schemas", {"database_name": "swarm_lab"}, "1067075626c6963", None),
         ("tables", {"database_name": "swarm_lab", "schema_name": "public"}, "10161", None),
         (
@@ -2165,9 +2166,9 @@ def test_postgresql_catalog_real_extractor_uses_restricted_or_verified_requests(
     else:
         field = {"databases": "schemas", "schemas": "schemas", "tables": "tables"}[operation]
         expected = {
-            "01610162": ("a", "b"),
-            "067075626c6963": ("public",),
-            "0161": ("a",),
+            "1016110262": ("a", "b"),
+            "1067075626c6963": ("public",),
+            "10161": ("a",),
         }[raw_value]
         assert getattr(result, field) == expected
     # Every scalar predicate is sent once; exact full-scalar equality is sent
@@ -2221,7 +2222,7 @@ def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verific
     # Corrupted character searches reconstruct a different hex stream; exact
     # full-value verification rejects it before catalog decoding.
     assert len(calls) == 30
-    assert sum("COALESCE((" in call and "= '0000'" in call for call in calls) == 2
+    assert sum("COALESCE((" in call and "= '00000'" in call for call in calls) == 2
 
 
 @pytest.mark.parametrize(
@@ -2331,4 +2332,4 @@ def test_postgresql_length_prefixed_catalog_decoder_preserves_names_and_rejects_
         with pytest.raises(ValueError):
             decode_length_prefixed_hex_list(malformed, 10)
     with pytest.raises(ValueError, match="item limit"):
-        decode_length_prefixed_hex_list("1016110162", 1)
+        decode_length_prefixed_hex_list("1016110262", 1)
