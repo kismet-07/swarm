@@ -1444,8 +1444,11 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
     # recovered value through the Boolean oracle rather than repeating all
     # length and per-character binary-search requests.
     assert len(expressions) == 1
-    assert len(verification_predicates) == 1
-    assert expressions[0] in verification_predicates[0]
+    # Non-database operations first verify that the requested database is the
+    # current connection database, then verify the recovered catalog scalar.
+    expected_predicates = 1 if operation == "databases" else 2
+    assert len(verification_predicates) == expected_predicates
+    assert expressions[0] in verification_predicates[-1]
     if expected_field == "columns":
         assert result.columns == (("id", "bigint"), ("title", "text"))
     else:
