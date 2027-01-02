@@ -2140,9 +2140,9 @@ def _postgresql_catalog_request(raw_value, *, corrupt_character_search=False):
 @pytest.mark.parametrize(
     ("operation", "kwargs", "raw_value", "expected_column"),
     [
-        ("databases", {}, "1016110162", None),
-        ("schemas", {"database_name": "swarm_lab"}, "1067075626c6963", None),
-        ("tables", {"database_name": "swarm_lab", "schema_name": "public"}, "10161", None),
+        ("databases", {}, "41614162", None),
+        ("schemas", {"database_name": "swarm_lab"}, "467075626c6963", None),
+        ("tables", {"database_name": "swarm_lab", "schema_name": "public"}, "4161", None),
         (
             "columns",
             {"database_name": "swarm_lab", "schema_name": "public", "table_name": "articles"},
@@ -2169,9 +2169,9 @@ def test_postgresql_catalog_real_extractor_uses_restricted_or_verified_requests(
     else:
         field = {"databases": "schemas", "schemas": "schemas", "tables": "tables"}[operation]
         expected = {
-            "1016110162": ("a", "b"),
-            "1067075626c6963": ("public",),
-            "10161": ("a",),
+            "41614162": ("a", "b"),
+            "467075626c6963": ("public",),
+            "4161": ("a",),
         }[raw_value]
         assert getattr(result, field) == expected
     # Every scalar predicate is sent once; exact full-scalar equality is sent
@@ -2193,7 +2193,7 @@ def test_postgresql_catalog_exact_request_counts_for_hex_alphabet():
     from swarm.engines.sql.engine import enumerate_postgresql_metadata
 
     url = "http://127.0.0.1/item.php?id=1"
-    raw_value = "1016110162"
+    raw_value = "41614162"
     request, calls, true_body = _postgresql_catalog_request(raw_value)
     result = enumerate_postgresql_metadata(
         url, "id", request, operation="databases",
@@ -2211,7 +2211,7 @@ def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verific
     from swarm.engines.sql.engine import enumerate_postgresql_metadata
 
     url = "http://127.0.0.1/item.php?id=1"
-    raw_value = "10161"
+    raw_value = "4161"
     request, calls, true_body = _postgresql_catalog_request(
         raw_value, corrupt_character_search=True,
     )
@@ -2329,9 +2329,9 @@ def test_postgresql_length_prefixed_catalog_decoder_preserves_names_and_rejects_
     from swarm.engines.sql.adapters.postgresql import decode_length_prefixed_hex_list
 
     # 3-byte "foo" followed by 6-byte "public".
-    assert decode_length_prefixed_hex_list("103666f6f1067075626c6963", 10) == ("foo", "public")
-    assert decode_length_prefixed_hex_list("103e697a5e69cace8aa9e", 10) == ("日本語",)
-    oversized_identifier = "116" + ("e697a5" * 22)
+    assert decode_length_prefixed_hex_list("43666f6f467075626c6963", 10) == ("foo", "public")
+    assert decode_length_prefixed_hex_list("43e697a5e69cace8aa9e", 10) == ("日本語",)
+    oversized_identifier = "56" + ("e697a5" * 22)
     with pytest.raises(ValueError, match="identifier byte limit"):
         decode_length_prefixed_hex_list(oversized_identifier, 10)
     assert decode_length_prefixed_hex_list("", 10) == ()
@@ -2339,4 +2339,4 @@ def test_postgresql_length_prefixed_catalog_decoder_preserves_names_and_rejects_
         with pytest.raises(ValueError):
             decode_length_prefixed_hex_list(malformed, 10)
     with pytest.raises(ValueError, match="item limit"):
-        decode_length_prefixed_hex_list("1016110162", 1)
+        decode_length_prefixed_hex_list("41614162", 1)
