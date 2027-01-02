@@ -124,6 +124,23 @@ def test_postgresql_database_catalog_predicate_fits_legacy_lab_input_bound():
     assert len(predicate.encode("ascii")) <= 256
 
 
+
+def test_catalog_length_prefix_is_two_hex_digits_with_legacy_payload_bounds():
+    database = database_list_expression(10)
+    schema = schema_list_expression(20)
+    table = table_list_expression("x" * 63, 25)
+
+    assert "to_hex(64+length(datname))" in database
+    assert "to_hex(64+length(nspname))" in schema
+    assert "to_hex(64+length(tablename))" in table
+
+    for expression in (database, schema, table):
+        predicate = (
+            "1' AND (ASCII(SUBSTRING((" + expression + "),1,1))>109)-- "
+        )
+        assert len(predicate.encode("ascii")) <= 256
+
+
 def test_hex_metadata_decoding_preserves_duplicates_and_unicode():
     encoded = "616c706861,616c706861,e697a5e69cace8aa9e"
     assert decode_hex_list(encoded, 3) == ("alpha", "alpha", "日本語")
