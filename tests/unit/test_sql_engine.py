@@ -2004,7 +2004,7 @@ def test_boolean_scalar_hex_alphabet_reduces_character_predicates():
             return response(candidate, b"TRUE")
         if submitted.endswith("' AND '1'='2"):
             return response(candidate, b"FALSE")
-        match = __import__("re").search(r" AND \\((.*)\\)-- $", submitted)
+        match = __import__("re").search(r" AND \((.*)\)-- $", submitted)
         assert match, submitted
         predicate = match.group(1)
         length_match = __import__("re").fullmatch(
