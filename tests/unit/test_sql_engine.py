@@ -1416,6 +1416,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
     expressions = []
     scalar_alphabets = []
     scalar_range_flags = []
+    scalar_coalesce_flags = []
     verification_predicates = []
 
     def fake_generic(url, parameter, selected, context, request, report, baseline,
@@ -1432,6 +1433,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
             expressions.append(expression)
             scalar_alphabets.append(character_alphabet)
             scalar_range_flags.append(verify_printable_range)
+            scalar_coalesce_flags.append(coalesce_expression)
             if "FROM pg_database" in expression:
                 return values["databases"]
             if "FROM pg_namespace" in expression:
@@ -1465,6 +1467,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
     )
     assert scalar_alphabets == [expected_alphabet]
     assert scalar_range_flags == [False]
+    assert scalar_coalesce_flags == [operation == "columns"]
     # Non-database operations first verify that the requested database is the
     # current connection database, then verify the recovered catalog scalar.
     expected_predicates = 1 if operation == "databases" else 2
@@ -2108,7 +2111,7 @@ def _postgresql_catalog_request(raw_value, *, corrupt_character_search=False):
             result = True
         else:
             length_match = re.fullmatch(
-                r"LENGTH\(COALESCE\(\(.*\),''\)\)>(\d+)", predicate
+                r"LENGTH\(.*\)>(\d+)", predicate
             )
             char_match = re.fullmatch(
                 r"ASCII\(SUBSTRING\(\(.*\),(\d+),1\)\)>(\d+)", predicate
@@ -2190,7 +2193,7 @@ def test_postgresql_catalog_exact_request_counts_for_hex_alphabet():
     from swarm.engines.sql.engine import enumerate_postgresql_metadata
 
     url = "http://127.0.0.1/item.php?id=1"
-    raw_value = "01610162"
+    raw_value = "1016110162"
     request, calls, true_body = _postgresql_catalog_request(raw_value)
     result = enumerate_postgresql_metadata(
         url, "id", request, operation="databases",
@@ -2208,7 +2211,7 @@ def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verific
     from swarm.engines.sql.engine import enumerate_postgresql_metadata
 
     url = "http://127.0.0.1/item.php?id=1"
-    raw_value = "0161"
+    raw_value = "10161"
     request, calls, true_body = _postgresql_catalog_request(
         raw_value, corrupt_character_search=True,
     )
