@@ -850,6 +850,9 @@ def sqli_metadata_process_entry(
         def request(candidate_url: str):
             nonlocal explorer_requests
             explorer_requests += 1
+            # Every actual HTTP request is counted immediately. Probe telemetry
+            # reclassifies this request after the engine reports its phase.
+            request_breakdown["other_enumeration"] += 1
             observation = fetch_scanner_observation(target, candidate_url, settings, cookie_header)
             if observation.status_code in blocked_statuses:
                 # Do not let the dialect-probing loop interpret a transport or
@@ -869,7 +872,9 @@ def sqli_metadata_process_entry(
                         "oracle_revalidation", "scalar_extraction", "result_verification",
                     } else "other_enumeration"
                 )
-                request_breakdown[bucket] += 1
+                if bucket != "other_enumeration" and request_breakdown["other_enumeration"]:
+                    request_breakdown["other_enumeration"] -= 1
+                    request_breakdown[bucket] += 1
                 event_queue.put(safe)
 
         event_queue.put({
@@ -993,7 +998,13 @@ def sqli_metadata_process_entry(
             "message": (
                 f"SQLi {operation} enumeration completed · {result_count} "
                 f"{'databases' if operation == 'databases' else 'schemas' if operation == 'schemas' else 'tables' if operation == 'tables' else 'columns' if operation == 'columns' else 'rows'} returned"
-                f" · {explorer_requests} requests · {explorer_duration} ms."
+                f" · {explorer_requests} requests "
+                f"(baseline={request_breakdown['baseline']}, "
+                f"oracle revalidation={request_breakdown['oracle_revalidation']}, "
+                f"scalar extraction={request_breakdown['scalar_extraction']}, "
+                f"result verification={request_breakdown['result_verification']}, "
+                f"other={request_breakdown['other_enumeration']}) "
+                f"· {explorer_duration} ms."
             ),
         })
     except Exception as exc:
