@@ -198,7 +198,7 @@ def decode_hex_list(raw: str, limit: int) -> tuple[str, ...]:
 
 
 def decode_length_prefixed_hex_list(raw: str, limit: int) -> tuple[str, ...]:
-    """Decode concatenated two-hex-digit byte-length-prefixed UTF-8 hex names."""
+    """Decode concatenated three-hex-digit character-length-prefixed UTF-8 names."""
     if not isinstance(raw, str):
         raise TypeError("PostgreSQL metadata result must be a string.")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _MAX_METADATA_ITEMS:
@@ -215,16 +215,16 @@ def decode_length_prefixed_hex_list(raw: str, limit: int) -> tuple[str, ...]:
         length_token = raw[offset:offset + 3]
         if not length_token.startswith("1"):
             raise ValueError("PostgreSQL metadata item has an invalid encoded byte length.")
-        byte_length = int(length_token, 16) - 256
+        character_length = int(length_token, 16) - 256
         offset += 3
-        if not 1 <= byte_length <= _MAX_IDENTIFIER_BYTES:
+        if not 1 <= character_length <= _MAX_IDENTIFIER_BYTES:
             raise ValueError("PostgreSQL metadata item has an invalid encoded byte length.")
         # PostgreSQL length(text) counts Unicode characters, while the
         # following payload is UTF-8 hex. Consume complete UTF-8 code points
         # until the declared character count has been reached.
         decoded = bytearray()
         characters_read = 0
-        while characters_read < byte_length:
+        while characters_read < character_length:
             if offset + 2 > len(raw):
                 raise ValueError("PostgreSQL metadata result contained a truncated item.")
             first_byte = int(raw[offset:offset + 2], 16)
