@@ -205,7 +205,7 @@ def decode_length_prefixed_hex_list(raw: str, limit: int) -> tuple[str, ...]:
         raise ValueError("PostgreSQL metadata result limit is invalid.")
     if raw == "":
         return ()
-    if not _HEX.fullmatch(raw) or len(raw) % 2:
+    if not re.fullmatch(r"[0-9a-fA-F]+", raw):
         raise ValueError("PostgreSQL metadata result contained malformed length-prefixed hex.")
     values: list[str] = []
     offset = 0
