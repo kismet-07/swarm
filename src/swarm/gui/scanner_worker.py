@@ -736,6 +736,7 @@ def sqli_metadata_process_entry(
     boolean_dbms: str | None = None,
     error_dbms: str | None = None,
     schema_name: str = "",
+    extraction_session: dict[str, Any] | None = None,
 ) -> None:
     """Run explicitly requested, bounded DBMS metadata enumeration."""
     cookie_header = ""
@@ -749,6 +750,23 @@ def sqli_metadata_process_entry(
         target = ScannerTarget.from_url(target_url)
         from swarm.engines.scanner.engine import fetch_scanner_observation
         from swarm.engines.sql.engine import MAX_UNION_COLUMNS, enumerate_mysql_metadata
+
+        if extraction_session is not None:
+            from swarm.engines.sql.extraction_context import ExtractionSession, endpoint_identity
+            stored_session = ExtractionSession.from_dict(extraction_session)
+            if (
+                endpoint_identity(stored_session.target_url) != endpoint_identity(target_url)
+                or endpoint_identity(stored_session.endpoint) != endpoint_identity(endpoint_url)
+                or stored_session.parameter != parameter
+                or stored_session.dbms != boolean_dbms
+            ):
+                raise ValueError("Stored SQLi extraction context does not match the worker request.")
+            # Use only values from the validated, identity-bound session.
+            union_columns = stored_session.union_columns
+            union_quote_style = stored_session.union_quote_style
+            boolean_true_suffix = stored_session.boolean_true_suffix
+            boolean_false_suffix = stored_session.boolean_false_suffix
+            error_dbms = stored_session.error_dbms
 
         union_ready = (
             isinstance(union_columns, int) and not isinstance(union_columns, bool)
