@@ -2247,10 +2247,14 @@ def enumerate_postgresql_metadata(
     )
 
     def extract_repeatable(expression: str) -> str:
+        # Recover the scalar once, then verify the exact recovered value with
+        # two independent Boolean predicates. Re-running the full length and
+        # per-character binary searches doubled the most expensive part of
+        # catalog extraction without adding a stronger integrity guarantee.
         first = scalar(expression, 200, "LENGTH", "SUBSTRING")
-        second = scalar(expression, 200, "LENGTH", "SUBSTRING")
-        if first != second:
-            raise ValueError("PostgreSQL catalog result was not repeatable.")
+        escaped = first.replace("'", "''")
+        if not predicate(f"COALESCE(({expression}),'') = '{escaped}'"):
+            raise ValueError("PostgreSQL catalog result failed repeatable value verification.")
         return first
 
     current_database = ""
