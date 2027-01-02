@@ -1986,3 +1986,64 @@ def test_generic_boolean_oracle_revalidation_aborts_before_scalar_extraction():
     assert [item[0][3] for item in reports] == [
         "TRUE_CLASS", "TRUE_CLASS", "UNKNOWN_CLASS", "TRUE_CLASS",
     ]
+
+
+def test_boolean_scalar_hex_alphabet_reduces_character_predicates():
+    from urllib.parse import parse_qs, urlsplit
+    from swarm.engines.sql.engine import _generic_boolean_scalar_extractor
+
+    url = "http://127.0.0.1/item.php?id=1"
+    value = "a,9"
+    baseline = response(url, b"TRUE")
+    requests = []
+
+    def request(candidate):
+        requests.append(candidate)
+        submitted = parse_qs(urlsplit(candidate).query)["id"][0]
+        if submitted.endswith("' AND '1'='1"):
+            return response(candidate, b"TRUE")
+        if submitted.endswith("' AND '1'='2"):
+            return response(candidate, b"FALSE")
+        match = __import__("re").search(r" AND ((.*))-- $", submitted)
+        assert match, submitted
+        predicate = match.group(1)
+        length_match = __import__("re").fullmatch(
+            r"LENGTH\(COALESCE\(\('a,9'\),''\)\)>(\d+)", predicate
+        )
+        char_match = __import__("re").fullmatch(
+            r"ASCII\(SUBSTRING\(\('a,9'\),(\d+),1\)\)>(\d+)", predicate
+        )
+        membership_match = __import__("re").fullmatch(
+            r"ASCII\(SUBSTRING\(\('a,9'\),(\d+),1\)\) NOT IN \(([\d,]+)\)",
+            predicate,
+        )
+        if length_match:
+            result = len(value) > int(length_match.group(1))
+        elif char_match:
+            position, threshold = map(int, char_match.groups())
+            result = ord(value[position - 1]) > threshold
+        elif membership_match:
+            position = int(membership_match.group(1))
+            allowed = {int(item) for item in membership_match.group(2).split(",")}
+            result = ord(value[position - 1]) not in allowed
+        else:
+            raise AssertionError(f"Unexpected scalar predicate: {predicate}")
+        return response(candidate, b"TRUE" if result else b"FALSE")
+
+    def report(*args, **kwargs):
+        pass
+
+    _predicate, scalar = _generic_boolean_scalar_extractor(
+        url, "id", "1", classify_parameter_context("id", "1"),
+        request, report, baseline,
+        "' AND '1'='1", "' AND '1'='2",
+    )
+    recovered = scalar(
+        "'a,9'", 10, "LENGTH", "SUBSTRING",
+        character_alphabet="0123456789abcdef,",
+    )
+
+    assert recovered == value
+    # Four controls, four length-search requests, and six requests per
+    # character (five alphabet-search predicates plus one membership check).
+    assert len(requests) == 4 + 4 + (len(value) * 6)
