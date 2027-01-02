@@ -2140,9 +2140,9 @@ def _postgresql_catalog_request(raw_value, *, corrupt_character_search=False):
 @pytest.mark.parametrize(
     ("operation", "kwargs", "raw_value", "expected_column"),
     [
-        ("databases", {}, "41614162", None),
-        ("schemas", {"database_name": "swarm_lab"}, "467075626c6963", None),
-        ("tables", {"database_name": "swarm_lab", "schema_name": "public"}, "4161", None),
+        ("databases", {}, "706f737467726573,737761726d5f6c6162", None),
+        ("schemas", {"database_name": "swarm_lab"}, "7075626c6963", None),
+        ("tables", {"database_name": "swarm_lab", "schema_name": "public"}, "61", None),
         (
             "columns",
             {"database_name": "swarm_lab", "schema_name": "public", "table_name": "articles"},
@@ -2169,9 +2169,9 @@ def test_postgresql_catalog_real_extractor_uses_restricted_or_verified_requests(
     else:
         field = {"databases": "schemas", "schemas": "schemas", "tables": "tables"}[operation]
         expected = {
-            "41614162": ("a", "b"),
-            "467075626c6963": ("public",),
-            "4161": ("a",),
+            "706f737467726573,737761726d5f6c6162": ("postgres", "swarm_lab"),
+            "7075626c6963": ("public",),
+            "61": ("a",),
         }[raw_value]
         assert getattr(result, field) == expected
     # Every scalar predicate is sent once; exact full-scalar equality is sent
@@ -2224,7 +2224,7 @@ def test_postgresql_catalog_rejects_incorrect_extraction_by_exact_scalar_verific
         )
     # Corrupted character searches reconstruct a different hex stream; exact
     # full-value verification rejects it before catalog decoding.
-    assert len(calls) == 22
+    assert len(calls) == 24
     assert sum("COALESCE((" in call and ") = '" in call for call in calls) == 2
 
 
