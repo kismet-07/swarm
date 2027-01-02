@@ -63,6 +63,19 @@ MAX_GUI_DUMP_COLUMNS = 100
 # 0x-prefixed hex, so their rendered cell can be slightly over 128 KiB.
 MAX_GUI_DUMP_CELL_CHARS = 131074
 
+_SUPPORTED_SQLI_DBMS_KEYS = frozenset({
+    "mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2",
+})
+
+
+def _normalize_sqli_dbms_key(value: object) -> str:
+    """Preserve only DBMS keys with an explicit capability-registry entry."""
+    if not isinstance(value, str):
+        return ""
+    normalized = value.strip().lower()
+    return normalized if normalized in _SUPPORTED_SQLI_DBMS_KEYS else ""
+
+
 
 def _valid_dbms_database_metadata_evidence(evidence: dict) -> bool:
     """Validate database-name evidence emitted by each supported extraction channel."""
@@ -1110,11 +1123,12 @@ class MainWindow(QMainWindow):
             item = item.parent()
             kind = "table"
         selected_column_count = len(self._selected_sqli_columns(item)) if item is not None else 0
-        has_valid_column_selection = 1 <= selected_column_count <= 100
         from swarm.engines.sql.dbms import get_extraction_capabilities
 
-        union_ready = ready and self._verified_union_column_count(context) is not None
         capabilities = get_extraction_capabilities(context.get("dbms"))
+        dump_column_limit = 8 if capabilities.dump_adapter == "postgresql" else 100
+        has_valid_column_selection = 1 <= selected_column_count <= dump_column_limit
+        union_ready = ready and self._verified_union_column_count(context) is not None
         error_capabilities = get_extraction_capabilities(context.get("error_dbms"))
         boolean_ready = (
             ready and isinstance(context.get("boolean_true_suffix"), str)
@@ -1311,8 +1325,10 @@ class MainWindow(QMainWindow):
                 "EXPLORER · Channel: MySQL error-based extraction; current database identification only."
             )
         elif union_columns is None and boolean_ready:
+            dump_row_limit = 5 if capabilities.dump_adapter == "postgresql" else 10
             self.sqli_activity.append(
-                "EXPLORER · Channel: repeatably verified Boolean-blind extraction; any data dump is bounded to 10 rows."
+                "EXPLORER · Channel: repeatably verified Boolean-blind extraction; "
+                f"any data dump is bounded to {dump_row_limit} rows."
             )
         self.sqli_metadata_tree.setEnabled(False)
         for button in (self.sqli_get_databases_button, self.sqli_get_schemas_button, self.sqli_get_tables_button, self.sqli_get_columns_button, self.sqli_dump_button):
@@ -2147,7 +2163,7 @@ class MainWindow(QMainWindow):
                             and candidate_true_suffix.isascii() and candidate_false_suffix.isascii()
                             and not any(ord(ch) < 0x20 for ch in candidate_true_suffix + candidate_false_suffix)
                         ):
-                            assessment_dbms = candidate_dbms if candidate_dbms in {"mysql", "postgresql", "microsoft_sql_server", "oracle", "sqlite", "ibm_db2"} else ""
+                            assessment_dbms = _normalize_sqli_dbms_key(candidate_dbms)
                             boolean_true_suffix = candidate_true_suffix
                             boolean_false_suffix = candidate_false_suffix
         return {
@@ -3612,7 +3628,7 @@ class MainWindow(QMainWindow):
                             assessment_report.get("dbms", "")
                             if isinstance(assessment_report, dict) else ""
                         )
-                        assessed_dbms = "mysql" if isinstance(assessed_dbms, str) and assessed_dbms.lower() == "mysql" else ""
+                        assessed_dbms = _normalize_sqli_dbms_key(assessed_dbms)
                         for assessed_item in checked_findings:
                             if (
                                 assessed_item.get("vulnerability_type") != "sql_injection"

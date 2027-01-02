@@ -453,6 +453,15 @@ def test_sqli_explorer_accepts_bounded_verified_union_column_count(window):
     assert window._verified_union_column_count({"union_columns": 7}) == 7
 
 
+def test_supported_dbms_key_normalization_preserves_postgresql():
+    from swarm.gui.main_window import _normalize_sqli_dbms_key
+
+    assert _normalize_sqli_dbms_key("PostgreSQL") == "postgresql"
+    assert _normalize_sqli_dbms_key("MYSQL") == "mysql"
+    assert _normalize_sqli_dbms_key("postgres") == ""
+    assert _normalize_sqli_dbms_key(None) == ""
+
+
 def test_selected_finding_context_reads_union_shape_from_persisted_evidence(window):
     finding_id = _insert_finding(window)
     evidence = {
@@ -466,6 +475,9 @@ def test_selected_finding_context_reads_union_shape_from_persisted_evidence(wind
             "parameter": "q",
             "database_name": "",
             "union_columns": 20,
+            "dbms": "PostgreSQL",
+            "boolean_true_suffix": "' AND '1'='1",
+            "boolean_false_suffix": "' AND '1'='2",
         },
     }
     with window.database.sessions.begin() as session:
@@ -477,6 +489,9 @@ def test_selected_finding_context_reads_union_shape_from_persisted_evidence(wind
     context = window._selected_finding_context(0)
     assert context is not None
     assert context["union_columns"] == "20"
+    assert context["dbms"] == "postgresql"
+    assert context["boolean_true_suffix"] == "' AND '1'='1"
+    assert context["boolean_false_suffix"] == "' AND '1'='2"
 
 
 def test_sqli_workbench_has_editable_get_post_request_context(window):

@@ -33,6 +33,18 @@ Open:
 
 The database is ready before the web container starts. The initial SQL fixture runs only when the named volume is first created.
 
+## SQLi request-size compatibility
+
+The vulnerable `id` parameter accepts bounded test inputs up to 512 bytes.
+PostgreSQL catalog extraction keeps its first generated Boolean scalar predicate
+within 256 bytes so it remains compatible with older local lab images that
+used the smaller input bound. PostgreSQL row-dump predicates stay within the
+current 512-byte bound for the lab fixture identifiers by using the
+semantically equivalent `NOT BETWEEN 32 AND 126` character-range guard when the
+duplicated-expression form would be too long. HTTP 400 responses are treated as
+rejected requests, not as a Boolean false result or a PostgreSQL syntax
+diagnosis.
+
 ## Known fixture coverage
 
 The `public.articles`, `public.lab_accounts`, and `public.lab_binary` tables include known records, NULL, empty strings, duplicate values, Unicode, a large text field, and binary data. The `reporting.monthly_summary` table provides a second schema.

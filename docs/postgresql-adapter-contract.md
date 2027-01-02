@@ -105,10 +105,24 @@ access to another database's schemas or tables. SWARM verifies the selected
 database against `current_database()` and rejects cross-database catalog
 requests rather than implying that the current connection can inspect them.
 
-PostgreSQL row dumping remains disabled. It requires a separate row codec,
-bounded pagination, NULL/empty/binary preservation, repeatability and
-end-to-end lab validation. PostgreSQL UNION, error-based and time-based
-extraction are not enabled by this catalog implementation. New DBMS support
-must be added as a profile/adapter with its own syntax, codecs, bounds, and lab
-coverage; do not add vendor conditionals throughout the shared transport or
-verification engine.
+PostgreSQL Boolean-blind selected-row dumping is implemented through the
+adapter's `dump_cell_expression` codec and the shared repeatable Boolean scalar
+reader. It supports one to eight explicitly selected columns and at most five
+rows per operation, with a 7,000-request budget and a 1,024-character token
+ceiling. `N` preserves SQL NULL, `V` plus UTF-8 hex preserves text including
+empty strings and Unicode, and `B` plus hex preserves BYTEA without text
+coercion. Row presence and every cell value are extracted twice and must match
+exactly; malformed tokens, invalid UTF-8, oversized tokens and non-repeatable
+responses are rejected rather than truncated or guessed.
+
+The BYTEA type check uses `pg_typeof(column)::text='bytea'`. Comparing
+`pg_typeof(column)='bytea'` directly makes PostgreSQL resolve the untyped
+literal as `oid` and fail with `invalid input syntax for type oid: "bytea"`.
+When the legacy duplicated character-range predicate would exceed the current
+lab's 512-byte input bound, the shared scalar reader uses the semantically
+equivalent `NOT BETWEEN 32 AND 126` form instead.
+
+PostgreSQL UNION, error-based and time-based extraction are not enabled by
+this implementation. New DBMS support must be added as a profile/adapter with
+its own syntax, codecs, bounds, and lab coverage; do not add vendor conditionals
+throughout the shared transport or verification engine.

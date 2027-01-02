@@ -135,7 +135,9 @@ _EXTRACTION_CAPABILITIES = {
     "postgresql": DbmsExtractionCapabilities(
         boolean_current_database=True,
         boolean_catalog=True,
+        boolean_dump=True,
         metadata_adapter="postgresql",
+        dump_adapter="postgresql",
     ),
 }
 

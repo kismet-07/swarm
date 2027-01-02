@@ -67,21 +67,61 @@ def test_identifier_and_literal_quoting():
 
 
 def test_metadata_expressions_are_bounded_and_escape_selected_schema():
-    assert "pg_catalog.pg_database" in database_list_expression()
-    assert "has_database_privilege(datname, 'CONNECT')" in database_list_expression()
-    assert "information_schema.schemata" in schema_list_expression()
+    database_expression = database_list_expression(10)
+    assert "FROM pg_database" in database_expression
+    assert "has_database_privilege(datname,'CONNECT')" in database_expression
+    assert "LIMIT 10" in database_expression
+    assert "FROM pg_namespace" in schema_list_expression()
     expression = table_list_expression("owner's schema")
     assert "owner''s schema" in expression
-    assert "table_schema NOT IN ('information_schema', 'pg_catalog')" in expression
+    assert "FROM pg_tables" in expression
+    assert "schemaname=E'owner''s schema'" in expression
     assert "LIMIT 100" in expression
     columns = column_list_expression("public", "articles")
-    assert "ordinal_position" in columns
-    assert "table_schema NOT IN ('information_schema', 'pg_catalog')" in columns
-    assert "table_name = E'articles'" in columns
+    assert "pg_attribute" in columns
+    assert "attisdropped" in columns
+    assert "attnum" in columns
+    assert "::regclass" in columns
+    predicate = (
+        "1' AND (ASCII(SUBSTRING((" + columns + "),1,1))>109)-- "
+    )
+    assert len(predicate.encode("ascii")) <= 256
     with pytest.raises(ValueError):
         database_list_expression(51)
     with pytest.raises(ValueError):
         table_list_expression("public", 101)
+
+
+def test_postgresql_table_catalog_predicates_fit_legacy_lab_input_bound():
+    expression = table_list_expression("reporting", 25)
+    length_predicate = (
+        "1' AND (LENGTH(COALESCE((" + expression + "),''))>=0)-- "
+    )
+    character_predicate = (
+        "1' AND (ASCII(SUBSTRING(COALESCE((" + expression
+        + "),''),1,1))>109)-- "
+    )
+    assert len(length_predicate.encode("ascii")) <= 256
+    assert len(character_predicate.encode("ascii")) <= 256
+
+def test_postgresql_schema_catalog_predicate_fits_legacy_lab_input_bound():
+    expression = schema_list_expression(20)
+    predicate = (
+        "1' AND (ASCII(SUBSTRING(COALESCE((" + expression
+        + "),''),1,1))>109)-- "
+    )
+    assert len(predicate.encode("ascii")) <= 256
+
+
+def test_postgresql_database_catalog_predicate_fits_legacy_lab_input_bound():
+    expression = database_list_expression(10)
+    predicate = (
+        "1' AND (ASCII(SUBSTRING(COALESCE((" + expression
+        + "),''),1,1))>109)-- "
+    )
+    # Older local lab images rejected id values longer than 256 bytes.
+    # Keep the first Boolean scalar predicate within that compatibility bound.
+    assert len(predicate.encode("ascii")) <= 256
 
 
 def test_hex_metadata_decoding_preserves_duplicates_and_unicode():
@@ -93,10 +133,57 @@ def test_hex_metadata_decoding_preserves_duplicates_and_unicode():
         decode_hex_list("61,,62", 3)
 
 
+
+def test_dump_cell_expression_is_bounded_and_quotes_selected_identifiers():
+    from swarm.engines.sql.adapters.postgresql import dump_cell_expression
+
+    expression = dump_cell_expression("public", "lab_accounts", "display_name", 2)
+    assert '"public"."lab_accounts"' in expression
+    assert '"display_name"' in expression
+    assert "ORDER BY ctid LIMIT 1 OFFSET 2" in expression
+    assert "pg_typeof" in expression
+    # pg_typeof() returns regtype. Comparing it directly with an untyped
+    # 'bytea' literal makes PostgreSQL resolve the comparison against oid and
+    # fail with: invalid input syntax for type oid: "bytea".
+    assert "pg_typeof(\"display_name\")::text='bytea'" in expression
+    assert "pg_typeof(\"display_name\")='bytea'" not in expression
+    assert "THEN 'N'" in expression
+    assert "THEN 'B'||substr(" in expression
+    assert "::text,3)" in expression
+    assert "convert_to(" in expression
+    assert "encode(convert_to(" in expression
+    # Expression size is not the HTTP input size: URL encoding and Boolean
+    # predicate wrapping happen in the shared extractor. Validate the SQL
+    # structure here; end-to-end request limits belong to extractor tests.
+
+
+def test_dump_cell_expression_rejects_invalid_offset_and_identifiers():
+    from swarm.engines.sql.adapters.postgresql import dump_cell_expression
+
+    with pytest.raises(ValueError):
+        dump_cell_expression("public", "lab_accounts", "id", 5)
+    with pytest.raises(ValueError):
+        dump_cell_expression("public", "lab_accounts", "id", True)
+    with pytest.raises(ValueError):
+        dump_cell_expression("public", "lab_accounts", "bad\x00name", 0)
+
+
 def test_column_metadata_decoding_is_strict_and_ordered():
-    encoded = "6964:626967696e74,7469746c65:74657874"
+    encoded = "6964:bigint,7469746c65:text"
     assert decode_column_list(encoded) == (("id", "bigint"), ("title", "text"))
     with pytest.raises(ValueError):
         decode_column_list("6964:626967696e74:bad")
     with pytest.raises(ValueError):
         decode_column_list("zz:74657874")
+
+
+def test_postgresql_dump_capability_is_registered_without_changing_mysql():
+    from swarm.engines.sql.dbms import get_extraction_capabilities
+
+    postgres = get_extraction_capabilities("postgresql")
+    mysql = get_extraction_capabilities("mysql")
+    assert postgres.boolean_dump is True
+    assert postgres.dump_adapter == "postgresql"
+    assert mysql.boolean_dump is True
+    assert mysql.dump_adapter == "mysql"
+

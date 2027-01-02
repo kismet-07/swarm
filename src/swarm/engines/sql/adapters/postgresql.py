@@ -122,10 +122,10 @@ def database_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL database limit must be between 1 and 50.")
     return (
-        "COALESCE((SELECT string_agg(encode(convert_to(datname, 'UTF8'), 'hex'), ',' "
-        "ORDER BY datname) FROM (SELECT datname FROM pg_catalog.pg_database "
-        "WHERE datistemplate IS FALSE AND datallowconn IS TRUE AND has_database_privilege(datname, 'CONNECT') "
-        f"ORDER BY datname LIMIT {limit}) AS swarm_rows), '')"
+        "array_to_string(ARRAY(SELECT encode(convert_to(datname,'UTF8'),'hex') "
+        "FROM pg_database WHERE datallowconn AND NOT datistemplate "
+        "AND has_database_privilege(datname,'CONNECT') ORDER BY 1 "
+        f"LIMIT {limit}),',')"
     )
 
 
@@ -134,45 +134,40 @@ def schema_list_expression(limit: int = 50) -> str:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         raise ValueError("PostgreSQL schema limit must be between 1 and 50.")
     return (
-        "COALESCE((SELECT string_agg(encode(convert_to(schema_name, 'UTF8'), 'hex'), ',' "
-        "ORDER BY schema_name) FROM (SELECT schema_name FROM information_schema.schemata "
-        "WHERE schema_name NOT IN ('information_schema', 'pg_catalog') "
-        "AND schema_name NOT LIKE 'pg_toast%' AND schema_name NOT LIKE 'pg_temp_%' "
-        f"ORDER BY schema_name LIMIT {limit}) AS swarm_rows), '')"
+        "array_to_string(ARRAY(SELECT encode(convert_to(nspname,'UTF8'),'hex') "
+        "FROM pg_namespace WHERE nspname <> 'information_schema' "
+        "AND left(nspname,3)<>'pg_' ORDER BY 1 "
+        f"LIMIT {limit}),',')"
     )
 
 
 def table_list_expression(schema_name: str, limit: int = 100) -> str:
-    """Return bounded table/view names for one explicitly selected schema."""
+    """Return bounded table names for one explicitly selected PostgreSQL schema."""
     schema = quote_literal(schema_name)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("PostgreSQL table limit must be between 1 and 100.")
+    # pg_tables is substantially shorter than a joined pg_class query. Keep
+    # generated Boolean predicates below the 256-byte limit used by older
+    # versions of the isolated PostgreSQL lab as well as the current 512 limit.
     return (
-        "COALESCE((SELECT string_agg(encode(convert_to(table_name, 'UTF8'), 'hex'), ',' "
-        "ORDER BY table_name) FROM (SELECT table_name FROM information_schema.tables "
-        f"WHERE table_schema = {schema} AND table_schema NOT IN ('information_schema', 'pg_catalog') "
-        "AND table_schema NOT LIKE 'pg_toast%' AND table_schema NOT LIKE 'pg_temp_%' "
-        f"AND table_type IN ('BASE TABLE', 'VIEW') "
-        f"ORDER BY table_name LIMIT {limit}) AS swarm_rows), '')"
+        "array_to_string(ARRAY(SELECT encode(convert_to(tablename,'UTF8'),'hex') "
+        f"FROM pg_tables WHERE schemaname={schema} "
+        f"ORDER BY tablename LIMIT {limit}),',')"
     )
 
-
 def column_list_expression(schema_name: str, table_name: str, limit: int = 100) -> str:
-    """Return ordered hex-encoded column-name/type pairs for one selected table."""
-    schema = quote_literal(schema_name)
-    table = quote_literal(table_name)
+    """Return ordered hex-encoded column names and PostgreSQL type names."""
+    relation = quote_literal(
+        quote_identifier(schema_name) + "." + quote_identifier(table_name)
+    )
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("PostgreSQL column limit must be between 1 and 100.")
+    # Compact catalog expression: attnum > 0 excludes system columns; the
+    # explicit dropped-column check preserves correct visible ordinal order.
     return (
-        "COALESCE((SELECT string_agg("
-        "encode(convert_to(column_name, 'UTF8'), 'hex') || ':' || "
-        "encode(convert_to(data_type, 'UTF8'), 'hex'), ',' ORDER BY ordinal_position) "
-        "FROM (SELECT column_name, data_type, ordinal_position "
-        "FROM information_schema.columns "
-        f"WHERE table_schema = {schema} AND table_name = {table} "
-        "AND table_schema NOT IN ('information_schema', 'pg_catalog') "
-        "AND table_schema NOT LIKE 'pg_toast%' AND table_schema NOT LIKE 'pg_temp_%' "
-        f"ORDER BY ordinal_position LIMIT {limit}) AS swarm_rows), '')"
+        "(SELECT string_agg(encode(convert_to(attname,'UTF8'),'hex')||':'||"
+        "atttypid::regtype,',' ORDER BY attnum) FROM pg_attribute "
+        f"WHERE attrelid={relation}::regclass AND attnum>0 AND NOT attisdropped)"
     )
 
 
@@ -219,17 +214,36 @@ def decode_column_list(raw: str, limit: int = 100) -> tuple[tuple[str, str], ...
         name_hex, type_hex = token.split(":", 1)
         if (not name_hex or not type_hex or len(name_hex) > 126
                 or len(type_hex) > _MAX_METADATA_TOKEN_CHARS
-                or not _HEX.fullmatch(name_hex) or not _HEX.fullmatch(type_hex)):
-            raise ValueError("PostgreSQL column result contained malformed hex.")
+                or not _HEX.fullmatch(name_hex)
+                or not re.fullmatch(r'[A-Za-z0-9_ .\[\]"()+-]+', type_hex)):
+            raise ValueError("PostgreSQL column result contained malformed metadata.")
         try:
             name = bytes.fromhex(name_hex).decode("utf-8")
-            data_type = bytes.fromhex(type_hex).decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise ValueError("PostgreSQL column metadata is not valid UTF-8.") from exc
+            raise ValueError("PostgreSQL column name is not valid UTF-8.") from exc
+        data_type = type_hex
         if not name or not data_type or len(name.encode("utf-8")) > _MAX_IDENTIFIER_BYTES:
             raise ValueError("PostgreSQL column metadata contained an invalid identifier or type.")
         columns.append((name, data_type))
     return tuple(columns)
+
+
+def dump_cell_expression(schema_name: str, table_name: str, column_name: str, offset: int) -> str:
+    """Return one NULL-aware, lossless text/BYTEA token from a bounded table row."""
+    relation = quote_identifier(schema_name) + "." + quote_identifier(table_name)
+    column = quote_identifier(column_name)
+    if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset < 5:
+        raise ValueError("PostgreSQL dump row offset must be between 0 and 4.")
+    # ctid is used only to enumerate a bounded snapshot in physical row order;
+    # no write operation is performed. BYTEA stays byte-exact, other types use
+    # their PostgreSQL text representation, and NULL is distinct from empty.
+    return (
+        "(SELECT CASE WHEN " + column + " IS NULL THEN 'N' "
+        "WHEN pg_typeof(" + column + ")::text='bytea' THEN "
+        "'B'||substr(" + column + "::text,3) ELSE 'V'||encode(convert_to("
+        + column + "::text,'UTF8'),'hex') END FROM " + relation
+        + " ORDER BY ctid LIMIT 1 OFFSET " + str(offset) + ")"
+    )
 
 
 class PostgreSQLAdapter:
@@ -248,6 +262,7 @@ class PostgreSQLAdapter:
     column_list_expression = staticmethod(column_list_expression)
     decode_hex_list = staticmethod(decode_hex_list)
     decode_column_list = staticmethod(decode_column_list)
+    dump_cell_expression = staticmethod(dump_cell_expression)
     quote_identifier = staticmethod(quote_identifier)
     quote_literal = staticmethod(quote_literal)
 

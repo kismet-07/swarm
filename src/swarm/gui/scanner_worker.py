@@ -793,7 +793,7 @@ def sqli_metadata_process_entry(
         explorer_requests = 0
         baseline = fetch_scanner_observation(target, endpoint_url, settings, cookie_header)
         explorer_requests += 1
-        blocked_statuses = {403, 406, 429, 503}
+        blocked_statuses = {400, 403, 406, 429, 503}
         if baseline.status_code in blocked_statuses:
             raise ValueError(
                 f"Explorer stopped: HTTP {baseline.status_code} on the baseline request; "
@@ -807,9 +807,9 @@ def sqli_metadata_process_entry(
             if observation.status_code in blocked_statuses:
                 # Do not let the dialect-probing loop interpret a transport or
                 # security-control block as an unsupported SQL expression.
-                raise RuntimeError(
+                raise ValueError(
                     f"Explorer stopped immediately after HTTP {observation.status_code}; "
-                    "the endpoint or an upstream security control blocked an enumeration request."
+                    "the endpoint rejected the enumeration request before a Boolean result could be classified."
                 )
             return observation
 
@@ -819,17 +819,27 @@ def sqli_metadata_process_entry(
                 event_queue.put(safe)
 
         if operation == "dump":
-            if capabilities.dump_adapter != "mysql":
+            if capabilities.dump_adapter == "mysql":
+                from swarm.engines.sql.engine import dump_mysql_table_data
+                rows = dump_mysql_table_data(
+                    endpoint_url, parameter, request, database_name=database_name,
+                    table_name=table_name, columns=selected_columns,
+                    union_columns=union_columns, union_quote_style=union_quote_style,
+                    boolean_true_suffix=boolean_true_suffix if not union_ready else None,
+                    boolean_false_suffix=boolean_false_suffix if not union_ready else None,
+                    baseline=baseline, probe_callback=report_probe,
+                )
+            elif capabilities.dump_adapter == "postgresql":
+                from swarm.engines.sql.engine import dump_postgresql_table_data
+                rows = dump_postgresql_table_data(
+                    endpoint_url, parameter, request, schema_name=schema_name,
+                    table_name=table_name, columns=selected_columns,
+                    boolean_true_suffix=boolean_true_suffix,
+                    boolean_false_suffix=boolean_false_suffix,
+                    baseline=baseline, probe_callback=report_probe,
+                )
+            else:
                 raise ValueError("No dump executor is registered for the selected DBMS adapter.")
-            from swarm.engines.sql.engine import dump_mysql_table_data
-            rows = dump_mysql_table_data(
-                endpoint_url, parameter, request, database_name=database_name,
-                table_name=table_name, columns=selected_columns,
-                union_columns=union_columns, union_quote_style=union_quote_style,
-                boolean_true_suffix=boolean_true_suffix if not union_ready else None,
-                boolean_false_suffix=boolean_false_suffix if not union_ready else None,
-                baseline=baseline, probe_callback=report_probe,
-            )
             event_queue.put({
                 "type": "dump_result", "columns": list(selected_columns),
                 "rows": [list(row) for row in rows],

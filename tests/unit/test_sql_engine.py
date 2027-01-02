@@ -44,7 +44,8 @@ def test_boolean_metadata_profile_registry_is_extensible_and_only_enables_verifi
     assert mysql.metadata_adapter == "mysql" and mysql.dump_adapter == "mysql"
     assert postgresql.boolean_current_database
     assert postgresql.boolean_catalog and postgresql.metadata_adapter == "postgresql"
-    assert not postgresql.union_catalog and not postgresql.boolean_dump
+    assert not postgresql.union_catalog and postgresql.boolean_dump
+    assert postgresql.dump_adapter == "postgresql"
     assert not sql_server.boolean_current_database and not sql_server.union_catalog
 
 
@@ -451,15 +452,15 @@ def test_mysql_metadata_enumeration_supports_verified_boolean_oracle_without_uni
         if "LENGTH(COALESCE((" in payload:
             threshold = int(re.search(r"\)\)>(\d+)", payload).group(1))
             return response(candidate, true_body if len(schema_value) > threshold else false_body)
-        match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)+>(\d+)", payload)
+        match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>(\d+)", payload)
         if match:
             position, threshold = map(int, match.groups())
             return response(candidate, true_body if ord(schema_value[position - 1]) > threshold else false_body)
-        below = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)+<32", payload)
+        below = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+<32", payload)
         if below:
             position = int(below.group(1))
             return response(candidate, true_body if ord(schema_value[position - 1]) < 32 else false_body)
-        above = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)+>126", payload)
+        above = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>126", payload)
         if above:
             position = int(above.group(1))
             return response(candidate, true_body if ord(schema_value[position - 1]) > 126 else false_body)
@@ -1166,17 +1167,19 @@ def test_mysql_boolean_dump_extracts_selected_row_with_bounded_oracle():
         length_match = re.search(r"LENGTH\(COALESCE\(\(.*?\),''\)\)>(\d+)", payload)
         if length_match:
             return response(candidate, baseline_body if len(encoded) > int(length_match.group(1)) else false_body)
-        char_match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)+>(\d+)", payload)
+        char_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+([<>])(\d+)", payload)
         if char_match:
-            position, threshold = map(int, char_match.groups())
+            position, operator, threshold = char_match.groups()
+            position, threshold = int(position), int(threshold)
             value = ord(encoded[position - 1]) if position <= len(encoded) else 0
-            return response(candidate, baseline_body if value > threshold else false_body)
-        below_match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)<32", payload)
+            matched = value > threshold if operator == ">" else value < threshold
+            return response(candidate, baseline_body if matched else false_body)
+        below_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>(\d+)", payload)
         if below_match:
             position = int(below_match.group(1))
             value = ord(encoded[position - 1]) if position <= len(encoded) else 0
             return response(candidate, baseline_body if value < 32 else false_body)
-        above_match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>126", payload)
+        above_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>(\d+)", payload)
         if above_match:
             position = int(above_match.group(1))
             value = ord(encoded[position - 1]) if position <= len(encoded) else 0
@@ -1225,15 +1228,15 @@ def test_boolean_current_database_detects_postgresql_without_error_fingerprint()
             result = length >= threshold if op == ">=" else length < threshold if op == "<" else length > threshold
             return response(candidate, baseline_body if result else false_body)
         range_match = re.search(
-            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)<32 OR "
-            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>126",
+            r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+<32.*OR.*"
+            r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+>126",
             payload,
         )
         if range_match:
             first, second = map(int, range_match.groups())
             code = ord(database[first - 1]) if first == second and first <= len(database) else 0
             return response(candidate, false_body if 32 <= code <= 126 else baseline_body)
-        char_match = re.search(r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)(<|>)(\d+)", payload)
+        char_match = re.search(r"ASCII\(SUBSTRING\(.*?,(\d+),1\)\)+([<>])(\d+)", payload)
         if char_match:
             position, op, threshold = char_match.groups()
             code = ord(database[int(position) - 1]) if int(position) <= len(database) else 0
@@ -1339,8 +1342,8 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
             return response(candidate, baseline_body if matched else false_body)
 
         range_match = re.search(
-            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)<32 OR "
-            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)>126",
+            r"ASCII\(SUBSTRING\((?:COALESCE\(\(.*?\),''\)|\(.*?\)),(\d+),1\)\)<32 OR "
+            r"ASCII\(SUBSTRING\((?:COALESCE\(\(.*?\),''\)|\(.*?\)),(\d+),1\)\)>126",
             payload,
         )
         if range_match:
@@ -1348,7 +1351,7 @@ def test_assessment_identifies_postgresql_and_extracts_current_database_from_boo
             actual = ord(database[first - 1]) if first == second and first <= len(database) else 0
             return response(candidate, false_body if 32 <= actual <= 126 else baseline_body)
         char_match = re.search(
-            r"ASCII\(SUBSTRING\(COALESCE\(\(.*?\),''\),(\d+),1\)\)(<|>)(\d+)",
+            r"ASCII\(SUBSTRING\((?:COALESCE\(\(.*?\),''\)|\(.*?\)),(\d+),1\)\)(<|>)(\d+)",
             payload,
         )
         if char_match:
@@ -1399,7 +1402,7 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
         "schemas": ",".join(name.encode("utf-8").hex() for name in ("public", "audit")),
         "tables": ",".join(name.encode("utf-8").hex() for name in ("articles", "audit_log")),
         "columns": ",".join(
-            f"{name.encode('utf-8').hex()}:{kind.encode('utf-8').hex()}"
+            f"{name.encode('utf-8').hex()}:{kind}"
             for name, kind in (("id", "bigint"), ("title", "text"))
         ),
     }
@@ -1412,13 +1415,13 @@ def test_postgresql_catalog_enumerator_uses_adapter_expressions_and_strict_decod
 
         def scalar(expression, max_length, length_function, substring_function):
             expressions.append(expression)
-            if "pg_catalog.pg_database" in expression:
+            if "FROM pg_database" in expression:
                 return values["databases"]
-            if "information_schema.schemata" in expression:
+            if "FROM pg_namespace" in expression:
                 return values["schemas"]
-            if "information_schema.tables" in expression:
+            if "FROM pg_tables" in expression:
                 return values["tables"]
-            if "information_schema.columns" in expression:
+            if "pg_attribute" in expression:
                 return values["columns"]
             raise AssertionError(f"Unexpected PostgreSQL catalog expression: {expression}")
 
@@ -1719,6 +1722,186 @@ def test_mysql_dump_accepts_large_text_field_within_safety_limit():
     encoded = "V" + raw.hex()
     decoded = _decode_mysql_dump_fields(encoded, 1)
     assert decoded == (raw.decode("utf-8"),)
+
+
+
+def test_postgresql_boolean_dump_preserves_null_text_and_bytea(monkeypatch):
+    from swarm.engines.sql import engine as sql_engine
+
+    endpoint = "https://example.test/item?id=1"
+    baseline = response(endpoint, b"<html>record</html>")
+    seen = []
+
+    def fake_extractor(*args, **kwargs):
+        def predicate(_expression):
+            return True
+
+        def scalar(expression, max_length, length_function, substring_function):
+            seen.append(expression)
+            if "SELECT 'R'" in expression:
+                return "R" if "OFFSET 0" in expression else ""
+            if '"id"' in expression:
+                return "V31"
+            if '"username"' in expression:
+                return "V616c696365"
+            if '"display_name"' in expression:
+                return "N"
+            if '"avatar"' in expression:
+                return "B00FF"
+            raise AssertionError(expression)
+        return predicate, scalar
+
+    monkeypatch.setattr(sql_engine, "_generic_boolean_scalar_extractor", fake_extractor)
+    rows = sql_engine.dump_postgresql_table_data(
+        endpoint, "id", lambda _url: baseline,
+        schema_name="public", table_name="lab_accounts",
+        columns=("id", "username", "display_name", "avatar"),
+        boolean_true_suffix=" AND 1=1",
+        boolean_false_suffix=" AND 1=2",
+        baseline=baseline,
+    )
+    assert rows == (("1", "alice", "[NULL]", "0x00FF"),)
+    assert any("ORDER BY ctid LIMIT 1 OFFSET 0" in expression for expression in seen)
+
+
+def test_postgresql_dump_predicates_fit_current_lab_limit_with_compact_range():
+    import re
+    from urllib.parse import parse_qs, urlsplit
+    from swarm.engines.sql import engine as sql_engine
+    from swarm.engines.sql.adapters.postgresql import dump_cell_expression
+
+    url = "http://127.0.0.1:8080/?id=1"
+    true_body = b"<html>record found</html>"
+    false_body = b"<html>no record</html>"
+    baseline = response(url, true_body)
+    expression = dump_cell_expression("public", "lab_accounts", "display_name", 2)
+    token = "V"
+    payloads = []
+
+    def request(candidate):
+        value = parse_qs(urlsplit(candidate).query)["id"][0]
+        payloads.append(value)
+        assert len(value.encode("utf-8")) <= 512
+        if "LENGTH(COALESCE" in value:
+            threshold = int(re.search(r"\)\)>(\d+)\)-- $", value).group(1))
+            matched = len(token) > threshold
+        elif "NOT BETWEEN 32 AND 126" in value:
+            matched = False
+        elif "<32 OR" in value:
+            matched = False
+        elif "ASCII(SUBSTRING" in value:
+            match = re.search(r",(\d+),1\)\)>(\d+)\)-- $", value)
+            assert match is not None
+            position, threshold = map(int, match.groups())
+            code = ord(token[position - 1]) if position <= len(token) else 0
+            matched = code > threshold
+        else:
+            matched = value.endswith("'1'='1")
+        return response(candidate, true_body if matched else false_body)
+
+    context = classify_parameter_context("id", "1")
+    _predicate, scalar = sql_engine._generic_boolean_scalar_extractor(
+        url, "id", "1", context, request, lambda *_args: None, baseline,
+        "' AND '1'='1", "' AND '1'='2",
+    )
+    assert scalar(expression, 1024, "LENGTH", "SUBSTRING") == "V"
+    assert any("NOT BETWEEN 32 AND 126" in value for value in payloads)
+    assert not any("<32 OR" in value for value in payloads)
+
+
+def test_postgresql_boolean_dump_preserves_empty_unicode_and_binary_and_repeats(monkeypatch):
+    from swarm.engines.sql import engine as sql_engine
+
+    endpoint = "https://example.test/item?id=1"
+    baseline = response(endpoint, b"<html>record</html>")
+    tokens = {
+        '"id"': "V2d3432",
+        '"text_value"': "V" + "Cebu · 日本語".encode("utf-8").hex(),
+        '"empty_text"': "V",
+        '"nullable"': "N",
+        '"raw"': "B00ff",
+    }
+    calls = {}
+
+    def fake_extractor(*args, **kwargs):
+        def predicate(_expression):
+            return True
+
+        def scalar(expression, max_length, length_function, substring_function):
+            if "SELECT 'R'" in expression:
+                return "R" if "OFFSET 0" in expression else ""
+            for fragment, token in tokens.items():
+                if fragment in expression:
+                    calls[fragment] = calls.get(fragment, 0) + 1
+                    return token
+            raise AssertionError(expression)
+        return predicate, scalar
+
+    monkeypatch.setattr(sql_engine, "_generic_boolean_scalar_extractor", fake_extractor)
+    rows = sql_engine.dump_postgresql_table_data(
+        endpoint, "id", lambda _url: baseline,
+        schema_name="public", table_name="edge_values",
+        columns=("id", "text_value", "empty_text", "nullable", "raw"),
+        boolean_true_suffix=" AND 1=1",
+        boolean_false_suffix=" AND 1=2",
+        baseline=baseline,
+    )
+    assert rows == (("-42", "Cebu · 日本語", "", "[NULL]", "0x00FF"),)
+    assert set(calls) == set(tokens)
+    assert all(count == 2 for count in calls.values())
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "message"),
+    [
+        ("V31", "V32", "not repeatable"),
+        ("Vzz", "Vzz", "malformed cell metadata"),
+        ("Vff", "Vff", "not valid UTF-8"),
+    ],
+)
+def test_postgresql_boolean_dump_rejects_untrusted_cell_results(
+    monkeypatch, first, second, message
+):
+    from swarm.engines.sql import engine as sql_engine
+
+    endpoint = "https://example.test/item?id=1"
+    baseline = response(endpoint, b"<html>record</html>")
+    cell_values = iter((first, second))
+
+    def fake_extractor(*args, **kwargs):
+        def predicate(_expression):
+            return True
+
+        def scalar(expression, max_length, length_function, substring_function):
+            if "SELECT 'R'" in expression:
+                return "R" if "OFFSET 0" in expression else ""
+            return next(cell_values)
+        return predicate, scalar
+
+    monkeypatch.setattr(sql_engine, "_generic_boolean_scalar_extractor", fake_extractor)
+    with pytest.raises(ValueError, match=message):
+        sql_engine.dump_postgresql_table_data(
+            endpoint, "id", lambda _url: baseline,
+            schema_name="public", table_name="edge_values",
+            columns=("id",), boolean_true_suffix=" AND 1=1",
+            boolean_false_suffix=" AND 1=2", baseline=baseline,
+        )
+
+
+def test_postgresql_boolean_dump_rejects_more_than_eight_columns():
+    from swarm.engines.sql.engine import dump_postgresql_table_data
+
+    endpoint = "https://example.test/item?id=1"
+    baseline = response(endpoint, b"<html>record</html>")
+    with pytest.raises(ValueError, match="one to eight"):
+        dump_postgresql_table_data(
+            endpoint, "id", lambda _url: baseline,
+            schema_name="public", table_name="lab_accounts",
+            columns=tuple(f"column_{index}" for index in range(9)),
+            boolean_true_suffix=" AND 1=1",
+            boolean_false_suffix=" AND 1=2",
+            baseline=baseline,
+        )
 
 
 def test_mysql_dump_rejects_field_over_65536_byte_safety_limit():
