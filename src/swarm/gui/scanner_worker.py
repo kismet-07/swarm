@@ -803,9 +803,24 @@ def sqli_metadata_process_entry(
         ):
             raise ValueError("Dump Data requires a registered DBMS adapter with a bounded dump implementation.")
 
+        channel_name = (
+            f"UNION ({union_columns} columns)" if union_ready else
+            "Boolean-blind" if boolean_ready else
+            "MySQL error-based" if error_ready else "unknown"
+        )
         event_queue.put({
             "type": "sqli_stage",
-            "message": "EXPLORER · Checking the selected endpoint and preparing DBMS metadata enumeration...",
+            "message": (
+                f"EXPLORER · Reusing persisted {boolean_dbms} {channel_name} profile; "
+                "initial SQLi technique discovery is skipped."
+            ),
+        })
+        event_queue.put({
+            "type": "sqli_stage",
+            "message": (
+                "EXPLORER · Phase 1/3: fresh baseline and stored-oracle "
+                "revalidation. Enumeration probes are reported separately."
+            ),
         })
         explorer_started = time.monotonic()
         explorer_requests = 0
@@ -836,6 +851,14 @@ def sqli_metadata_process_entry(
             if safe is not None:
                 event_queue.put(safe)
 
+        event_queue.put({
+            "type": "sqli_stage",
+            "message": (
+                "EXPLORER · Phase 2/3: extracting requested metadata with the "
+                "persisted channel; repeated TRUE/FALSE probes are data predicates, "
+                "not technique discovery."
+            ),
+        })
         if operation == "dump":
             if capabilities.dump_adapter == "mysql":
                 from swarm.engines.sql.engine import dump_mysql_table_data
@@ -927,6 +950,14 @@ def sqli_metadata_process_entry(
             len(rows)
         )
         explorer_duration = max(0, int(round((time.monotonic() - explorer_started) * 1000)))
+        event_queue.put({
+            "type": "sqli_stage",
+            "message": (
+                f"EXPLORER · Phase 3/3: metadata result validated; "
+                f"{explorer_requests} HTTP requests were used across baseline, "
+                "oracle revalidation, and extraction."
+            ),
+        })
         event_queue.put({
             "type": "explorer_completed",
             "operation": operation,
