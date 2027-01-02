@@ -1810,7 +1810,7 @@ def test_postgresql_dump_predicates_fit_current_lab_limit_with_compact_range():
 
     context = classify_parameter_context("id", "1")
     _predicate, scalar = sql_engine._generic_boolean_scalar_extractor(
-        url, "id", "1", context, request, lambda *_args: None, baseline,
+        url, "id", "1", context, request, lambda *_args, **_kwargs: None, baseline,
         "' AND '1'='1", "' AND '1'='2",
     )
     assert scalar(expression, 1024, "LENGTH", "SUBSTRING") == "V"
