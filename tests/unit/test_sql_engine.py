@@ -2331,6 +2331,9 @@ def test_postgresql_length_prefixed_catalog_decoder_preserves_names_and_rejects_
     # 3-byte "foo" followed by 6-byte "public".
     assert decode_length_prefixed_hex_list("1036666f6f1067075626c6963", 10) == ("foo", "public")
     assert decode_length_prefixed_hex_list("103e697a5e69cace8aa9e", 10) == ("日本語",)
+    oversized_identifier = "116" + ("e697a5" * 22)
+    with pytest.raises(ValueError, match="identifier byte limit"):
+        decode_length_prefixed_hex_list(oversized_identifier, 10)
     assert decode_length_prefixed_hex_list("", 10) == ()
     for malformed in ("0", "00", "016", "2000", "zz"):
         with pytest.raises(ValueError):
